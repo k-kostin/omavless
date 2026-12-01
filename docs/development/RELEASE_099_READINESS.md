@@ -143,14 +143,20 @@ November 12 pair remains historical approval, not approval of these added lines.
 ## Completion matrix
 
 New reporter compatibility issue [#850](https://github.com/k-kostin/omavless/issues/850)
-remains open: the current resolved adapter intentionally refuses effective
-DNSOverTLS=opportunistic and non-Off DNSSEC. Its existing negative tests and
-plaintext resolver contract retain that boundary; source presence of a parsed
-enum is not support. Omarchy's global Cloudflare policy may expose this limit.
-The candidate guides distinguish it from the in-app provider preset. No host
-DNS policy or broker admission was changed. Decide this compatibility disposition
-before final release; a broader DNS-policy change needs its own review and
-installed proof, not another historical DNS campaign.
+remains open. On December 1 the owner selected its concrete compatibility fix
+for 0.9.9, with the live primary PC's network preserved until the owner returns.
+Selected producer 58f3c1c still refuses effective DNSOverTLS=opportunistic;
+the last usable offline candidate 64235a2c therefore retains that limitation
+and truthful EN/RU guidance. It is not replaced by unbuilt source.
+
+The native source successor admits preserved opportunistic TLS with DNSSEC Off,
+matching systemd's explicit plaintext fallback contract. Mandatory TLS and
+DNSSEC remain refused. No setter, root IPC method, global resolver change or
+other-interface write is added. Private-bus regressions cover apply/reset and
+mode drift; actual systemd fallback/timing/routing with the selected core remains
+**UNRUN**. Before claiming #850 fixed, earn independent source review, matching
+new native producer/pins and isolated installed proof. Do not relabel old
+packages or the #851-only offline kit as carrying this native correction.
 
 The same report's QML TypeError was reproduced in the actual hidden-row text
 binding during subscription refresh. A profile row has no subscription object;

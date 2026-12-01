@@ -1,9 +1,10 @@
-# Resolved wire conformance boundary (uninstalled)
+# Resolved wire and managed-link boundary
 
 This crate exercises actual typed D-Bus messages against a mock resolved service
 on a disposable `dbus-daemon`. It is not a root helper, lease implementation,
-installed runtime integration or permission policy. Development broker
-composition may use its trusted-library bridge, but there is no binary or
+standalone service or permission policy. The enrolled DNS broker uses its
+trusted-library bridge; the private test suite does not establish installed
+runtime acceptance. There is no binary or
 system/session-bus discovery in this crate. Tests discover neither the host bus
 nor the user's private store. No host resolver call is made by this suite.
 
@@ -19,12 +20,12 @@ methods, not a boolean transport stub. The test admission discovers the well-kno
 service's unique owner and pins that owner; a replacement cannot be silently
 adopted during the same instance.
 
-The synthetic fixed policy is IPv4 `198.18.0.2`, route-only root domain and
-default route true. This is only a credential-free namespace policy, **not an
-accepted production TUN/address/routing policy**. There are no public arbitrary
-DNS values, domains, service paths, commands or method arguments. The internal
-interface index will eventually have to come from a trusted creator-held lease,
-not client IPC or a name-based lookup.
+The fixed policy is IPv4 `198.18.0.2`, route-only root domain and default route
+true. The enrolled broker composes it with its independently admitted held TUN;
+tests use the same shape with a credential-free mock. There are no public
+arbitrary DNS values, domains, service paths, commands or method arguments.
+The internal interface index comes from the trusted creator-held lease, not
+client IPC or a name-based lookup.
 
 Calls request no interactive authorization. A future enrolled privileged
 adapter must already have narrow authority; a missing permission is an error,
@@ -76,11 +77,22 @@ The returned opaque `Baseline` is bound to the pinned unique owner, link path
 and internal index. It records comparison values, not setters or arbitrary
 restoration arguments. Capture rejects nonempty DNS/DNSEx/domains/negative trust
 anchors and an effective DefaultRoute of true. The first fixed plaintext/fake-IP
-policy accepts only DNSOverTLS=no and DNSSEC=no. TLS=yes is incompatible with
-the plaintext virtual resolver; TLS=opportunistic and DNSSEC=yes/allow-downgrade
-remain separate compatibility-review cases. **No additional privileged setter
-turns these settings off to force acceptance.** These conservative refusals do
-not mean the corresponding OS features are insecure or generally unsupported.
+policy accepts DNSOverTLS=no or opportunistic with DNSSEC=no. Mandatory TLS=yes
+is incompatible with the plaintext virtual resolver, while DNSSEC=yes and
+allow-downgrade remain separate compatibility-review cases. **No privileged
+setter turns these settings off to force acceptance.** These refusals do not
+mean the corresponding OS features are insecure or generally unsupported.
+
+For #850, opportunistic mode is admitted without changing its effective value:
+[resolved.conf](https://www.freedesktop.org/software/systemd/man/latest/resolved.conf.html#DNSOverTLS=)
+defines it to try TLS and fall back when the DNS server does not support TLS.
+This is distinct from mandatory encryption. Apply/readback/reset still compare
+the exact captured TLS/DNSSEC values; even drift to another admitted mode
+refuses verification and reset. Private-bus regressions establish this protocol
+and no-extra-write boundary. Actual systemd fallback, timing and DNS routing
+with the packaged VPN core still require isolated installed acceptance before
+claiming the user-visible connection problem resolved. The candidate does not
+change global resolver settings or other interfaces.
 
 `verify_policy_preserves_baseline` checks both the exact applied DNS policy and
 all unmodified effective settings. `verify_reset` checks empty DNS and unchanged

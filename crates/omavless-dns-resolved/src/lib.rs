@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-//! Uninstalled resolved D-Bus conformance boundary, not a DNS host broker.
+//! Fixed-purpose resolved D-Bus boundary, not an independent DNS host broker.
 //!
 //! No system/session-bus discovery, privileged binary or IPC-selected targets.
 //! ManagedResolved composes an already admitted real TUN with a trusted caller's
 //! pre-authenticated connection/pinned owner. Its caller must prove enrollment,
 //! retention, exclusive DNS ownership and fixed bus/policy admission separately.
-//! The fixed synthetic policy below is not an adopted production policy.
+//! The enrolled broker owns production admission; private tests use the same
+//! fixed DNS policy against their own mock service, never the host resolver.
 
 use std::{
     fmt,
@@ -26,7 +27,7 @@ const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 const MAX_REPLY: usize = 16 * 1024;
 const MAX_ENTRIES: usize = 8;
 const MAX_DOMAIN_BYTES: usize = 253;
-// Synthetic namespace policy only. No host installation consumes this crate.
+// Fixed managed-link policy, shared with the admitted broker composition.
 const FIXED_DNS: [u8; 4] = [198, 18, 0, 2];
 
 type Servers = Vec<(i32, Vec<u8>)>;
@@ -142,9 +143,12 @@ impl Observation {
     }
 
     fn compatible_policy(&self) -> bool {
-        // No extra privileged setter silently disables TLS or DNSSEC. Other
-        // modes need a separately reviewed fake-IP/plaintext compatibility gate.
-        self.unchanged.dns_over_tls == "no" && self.unchanged.dnssec == "no"
+        // Opportunistic TLS explicitly permits plaintext fallback for a server
+        // without TLS (resolved.conf). Preserve that effective setting exactly;
+        // never turn it off via a setter. Mandatory TLS cannot use this resolver,
+        // and fake-IP answers do not provide DNSSEC validation.
+        matches!(self.unchanged.dns_over_tls.as_str(), "no" | "opportunistic")
+            && self.unchanged.dnssec == "no"
     }
 
     fn empty_dns(&self) -> bool {

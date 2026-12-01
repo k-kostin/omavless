@@ -690,12 +690,78 @@ fn nonempty_baselines_refuse_before_any_mutation() {
 }
 
 #[test]
+fn opportunistic_tls_preserves_policy_across_apply_and_reset() {
+    let mut fixture = Fixture::new(State {
+        unchanged: Unchanged {
+            dns_over_tls: "opportunistic".into(),
+            ..Unchanged::default()
+        },
+        ..State::default()
+    });
+    let baseline = fixture.resolved.capture_baseline(&ownership()).unwrap();
+    assert!(fixture.state.lock().unwrap().calls.is_empty());
+    fixture.apply().unwrap();
+    fixture
+        .resolved
+        .verify_policy_preserves_baseline(&baseline)
+        .unwrap();
+    fixture
+        .resolved
+        .revert_preserving_untouched(&baseline)
+        .unwrap();
+    fixture.resolved.verify_reset(&baseline).unwrap();
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.unchanged.dns_over_tls, "opportunistic");
+    assert_eq!(state.unchanged.dnssec, "no");
+    assert_eq!(
+        state.calls,
+        [
+            "SetLinkDNS",
+            "SetLinkDomains",
+            "SetLinkDefaultRoute",
+            "RevertLink"
+        ]
+    );
+}
+
+#[test]
+fn opportunistic_tls_drift_is_not_adopted_or_erased_by_reset() {
+    for changed in ["no", "yes"] {
+        let mut fixture = Fixture::new(State {
+            unchanged: Unchanged {
+                dns_over_tls: "opportunistic".into(),
+                ..Unchanged::default()
+            },
+            ..State::default()
+        });
+        let baseline = fixture.resolved.capture_baseline(&ownership()).unwrap();
+        fixture.apply().unwrap();
+        fixture.state.lock().unwrap().unchanged.dns_over_tls = changed.into();
+        assert_eq!(
+            fixture.resolved.verify_policy_preserves_baseline(&baseline),
+            Err(Error::OwnershipChanged)
+        );
+        assert_eq!(
+            fixture.resolved.revert_preserving_untouched(&baseline),
+            Err(Error::OwnershipChanged)
+        );
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(state.unchanged.dns_over_tls, changed);
+        assert_eq!(
+            state.calls,
+            ["SetLinkDNS", "SetLinkDomains", "SetLinkDefaultRoute"]
+        );
+    }
+}
+
+#[test]
 fn tls_and_dnssec_modes_require_policy_review_not_extra_writes() {
     for (tls, dnssec) in [
         ("yes", "no"),
-        ("opportunistic", "no"),
         ("no", "yes"),
         ("no", "allow-downgrade"),
+        ("opportunistic", "yes"),
+        ("opportunistic", "allow-downgrade"),
     ] {
         let fixture = Fixture::new(State {
             unchanged: Unchanged {
