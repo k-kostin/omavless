@@ -285,7 +285,11 @@ access was never configured. If unsure, [inspect what completed](#when-setup-sto
 
 After the terminal and system prompts finish, close and acknowledge them, then
 Check again. Choose **Start OmaVLESS** separately when offered. This continuation
-preserves existing profiles and startup preferences and does not connect a VPN.
+preserves existing profiles and VPN startup preferences and does not connect a VPN.
+At successful completion, if application login startup is off, the terminal
+offers `LOGIN` to enable it. Enter leaves it off. This choice is separate from
+VPN login autoconnect and does not start the application now. An already enabled
+application login startup setting is kept.
 
 ## Existing DNS installations
 
@@ -300,6 +304,7 @@ For an existing selected installation, follow the offered action:
 
 Complete that action and its system prompts before starting OmaVLESS. Do not
 repeat first-time authorization merely because starting a helper failed.
+Successful stopped setup offers the same separate `LOGIN` choice described above.
 
 ## When setup stops
 
@@ -324,7 +329,7 @@ Typing DNS is consent, not evidence that the step completed.
 | dns-enrollment / dns-broker-start | Administrator operation; inspect what completed before another action. |
 | dns-broker-readiness / dns-socket-access | Required service/socket facts were not confirmed. |
 | dns-template / dns-selection | Managed configuration selection; custom templates are not silently rewritten. |
-| application-activation / runtime-enablement / completion | Activation, startup enablement or final readiness was not confirmed. |
+| application-activation / runtime-enablement / application-login-startup / completion | Activation, application login startup or final readiness was not confirmed. An enablement error may have applied; inspect its current state before another change. |
 | upgrade-operation | Update refused or did not finish; inspect the actual installed result before continuing. |
 
 </details>
@@ -356,6 +361,10 @@ Keep the application stopped. Confirm UPGRADE and the ordinary sudo/pacman
 prompts; setup of the helper and Start OmaVLESS follow as separate steps.
 Unknown or modified installations need inspection, not a data reset.
 
+After helper setup succeeds, choose `LOGIN` at its separate completion prompt
+if you want the application available after reboot. Enter keeps application
+login startup off. Neither option changes VPN autoconnect.
+
 <a id="already-using-098"></a>
 
 ### Updating a supported public 0.9.8 installation
@@ -378,8 +387,10 @@ When **Update components…** is offered:
    next offered update rechecks the stopped boundary rather than repeating a
    completed helper stop.
 5. After closing and acknowledging completion, choose **Start DNS helper**, then
-   separately **Start OmaVLESS**, as offered. Existing helper access does not
-   need first-time authorization. No VPN starts automatically.
+   at its completion choose `LOGIN` if you want application startup at future
+   logins; Enter keeps it off. Separately choose **Start OmaVLESS**, as offered.
+   Existing helper access does not need first-time authorization.
+   VPN autoconnect stays as configured; setup does not connect a VPN.
 
 The first original 0.9.8 helper does not support automatic preparation; ask for
 help with its guarded replacement. Modified, mixed or unknown installations
@@ -423,6 +434,12 @@ a confirmed Disconnect in the current login is retained across an application
 restart. Starting the application at login and connecting a VPN are different
 preferences. After a network change, verify current state and access rather
 than assuming a prior successful check still applies.
+
+Shut down also turns application login startup off when used to prepare an
+update. The updater cannot recover the former choice after this deliberate
+shutdown. Its successful stopped setup therefore offers explicit `LOGIN`
+confirmation instead of silently enabling it. Ordinary **Start OmaVLESS**
+starts only the current session and leaves that preference unchanged.
 
 ### Reinstalling the widget is not a clean app installation
 

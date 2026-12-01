@@ -27,7 +27,7 @@ setup_step() {
   local stage="$1"
   shift
   case "$stage" in
-    runtime-directory|setup-lock|temporary-directory|setup-state|package-install|upgrade-artifacts|upgrade-operation|unit-reload|private-settings|private-initialization|store-validation|dns-pair-status|dns-preconditions|dns-consent|dns-enrollment|dns-broker-start|dns-broker-readiness|dns-socket-access|dns-template|dns-selection|dns-selection-confirmation|broker-enrollment-check|application-preconditions|application-activation|runtime-enablement|completion) ;;
+    runtime-directory|setup-lock|temporary-directory|setup-state|package-install|upgrade-artifacts|upgrade-operation|unit-reload|private-settings|private-initialization|store-validation|dns-pair-status|dns-preconditions|dns-consent|dns-enrollment|dns-broker-start|dns-broker-readiness|dns-socket-access|dns-template|dns-selection|dns-selection-confirmation|broker-enrollment-check|application-preconditions|application-activation|runtime-enablement|application-login-startup|completion) ;;
     *) return 2 ;;
   esac
   if "$@"; then return 0; fi
@@ -251,6 +251,12 @@ enroll_uid() { /usr/bin/sudo /usr/lib/omavless-dns/omavless-dns-broker --enroll 
 start_broker() { /usr/bin/sudo /usr/bin/systemctl enable --now omavless-dns-broker.service; }
 reload_units() { /usr/bin/systemctl --user daemon-reload; }
 enable_runtime() { /usr/bin/systemctl --user enable omavless-runtime.service >/dev/null 2>&1; }
+runtime_login_start_state() {
+  local state
+  state=$(timeout 8 /usr/bin/systemctl --user show omavless-runtime.service \
+    --no-pager -p UnitFileState --value 2>/dev/null) || return 1
+  case "$state" in enabled|disabled) printf '%s\n' "$state" ;; *) return 1 ;; esac
+}
 
 release_fields() {
   local app="$setup_dir/runtime-release.json" dns="$setup_dir/dns-release.json" metadata arch app_fields dns_fields app_sha app_source dns_sha dns_source
@@ -770,6 +776,46 @@ prepare_application() {
   setup_step runtime-enablement enable_runtime || return 1
 }
 
+# Plain Shut down deliberately disables application login startup. By the time
+# a separate updater runs, its former value cannot be recovered. Ask only at
+# successful stopped setup completion; never infer it from VPN autoconnect or
+# make ordinary app Start re-enable the unit (#811, #851). No preference journal
+# or --now: this changes only the next-login choice, after explicit consent.
+complete_runtime_login_startup() {
+  local state answer
+  state=$(runtime_login_start_state) || return 1
+  if [[ "$state" == enabled ]]; then
+    say 'Application login startup is already enabled. It was not changed.' \
+      'Запуск приложения при входе уже включён. Настройка не менялась.'
+    return 0
+  fi
+  [[ "$state" == disabled && -t 0 && -t 1 ]] || return 1
+  say 'Application login startup is off. Shut down OmaVLESS turns it off, including before an update.' \
+    'Запуск приложения при входе выключен. Действие «Выключить OmaVLESS» отключает его, в том числе перед обновлением.'
+  say 'To start the application at future logins, type LOGIN. Press Enter to leave this setting unchanged.' \
+    'Чтобы запускать приложение при следующих входах, введите LOGIN. Enter — оставить настройку без изменений.'
+  say 'This does not start the application now or change VPN login autoconnect.' \
+    'Это не запускает приложение сейчас и не меняет автоподключение VPN при входе.'
+  IFS= read -r answer || return 1
+  if [[ -z "$answer" ]]; then
+    say 'Application login startup was not changed. Start OmaVLESS starts only the current session.' \
+      'Запуск приложения при входе не менялся. «Запустить OmaVLESS» запускает его только в текущем сеансе.'
+    return 0
+  fi
+  [[ "$answer" == LOGIN ]] || return 1
+  # Revalidate after the user prompt. An incomplete/running setup or another
+  # process changing the preference is not authority for this enable request.
+  [[ $(setup_status) == needs_runtime_start ]] || return 1
+  [[ $(runtime_login_start_state) == disabled ]] || return 1
+  if ! enable_runtime || [[ $(runtime_login_start_state) != enabled ]]; then
+    say 'The login startup change could not be confirmed. It may have applied. Do not repeat setup; check the current service enablement first.' \
+      'Изменение запуска при входе не подтверждено и могло примениться. Не повторяйте настройку; сначала проверьте текущее состояние автозапуска службы.'
+    return 1
+  fi
+  say 'Application login startup is enabled. The application was not started now; VPN login autoconnect was not changed.' \
+    'Запуск приложения при входе включён. Сейчас приложение не запускалось; автоподключение VPN не менялось.'
+}
+
 return_to_panel() {
   say 'Finish or cancel any open system prompts, then close this terminal.' \
       'Завершите или отмените открытые запросы системы, затем закройте этот терминал.'
@@ -783,6 +829,8 @@ setup_completion() {
   case "$completed" in
     ready) say 'OmaVLESS is ready. This setup did not connect a VPN.' 'OmaVLESS готов. Эта настройка не подключала VPN.'; return_to_panel ;;
     needs_runtime_start)
+      setup_step application-login-startup complete_runtime_login_startup || return 1
+      [[ $(setup_status) == needs_runtime_start ]] || return 1
       say 'Setup is complete. This setup did not connect a VPN.' 'Настройка завершена. Эта настройка не подключала VPN.'
       return_to_panel
       say 'Then choose "Start OmaVLESS".' 'Затем выберите «Запустить OmaVLESS».' ;;
@@ -853,11 +901,11 @@ setup_main() {
     say 'Finish setting up the DNS helper. The application is stopped; no VPN will connect.' \
       'Завершение настройки DNS-помощника. Приложение остановлено; VPN не подключится.'
   elif [[ "$1" == start-broker ]]; then
-    say 'Start the DNS helper after an update or a completed shutdown. Existing access, profiles and startup stay unchanged; VPN stays off.' \
-        'Запустить DNS-помощник после обновления или завершённого выключения. Доступ, профили и автозапуск не меняются; VPN остаётся выключенным.'
+    say 'Start the DNS helper after an update or a completed shutdown. Existing access and profiles are kept; VPN stays off. Application login startup has a separate optional confirmation at completion.' \
+        'Запустить DNS-помощник после обновления или завершённого выключения. Доступ и профили сохраняются; VPN остаётся выключенным. Запуск приложения при входе можно отдельно подтвердить в конце.'
   elif [[ "$1" == restore-enrollment ]]; then
-    say 'Restore helper access only if a clean reinstall removed it. This is not a retry for a failed Start. Profiles and startup preferences stay unchanged; VPN stays off.' \
-        'Восстановить доступ к помощнику можно только если он был удалён при чистой переустановке. Это не повтор неудачного запуска. Профили и автозапуск не меняются; VPN остаётся выключенным.'
+    say 'Restore helper access only if a clean reinstall removed it. This is not a retry for a failed Start. Profiles are kept; VPN stays off. Application login startup has a separate optional confirmation at completion.' \
+        'Восстановить доступ к помощнику можно только если он был удалён при чистой переустановке. Это не повтор неудачного запуска. Профили сохраняются; VPN остаётся выключенным. Запуск приложения при входе можно отдельно подтвердить в конце.'
   elif [[ "$1" == finish-selection ]]; then
     say 'Finish setting up the installed VPN core and DNS helper. No packages or existing access will be changed; VPN stays off.' \
         'Завершить настройку установленного ядра VPN и DNS-помощника. Пакеты и существующий доступ не меняются; VPN остаётся выключенным.'
@@ -900,6 +948,8 @@ setup_main() {
       next=$(setup_status)
       [[ "$next" == needs_dns_setup || ( "$1" == update-pair && "$next" == needs_broker_stopped ) ]] \
         || { setup_step completion false; exit 1; }
+      say 'After the DNS step completes, the terminal offers LOGIN to enable application startup at future logins. Enter keeps it off. This is separate from VPN autoconnect.' \
+        'После завершения настройки DNS терминал предложит LOGIN для запуска приложения при следующих входах. Enter оставит его выключенным. Это отдельно от автоподключения VPN.'
       if [[ "$next" == needs_broker_stopped ]]; then
         say 'Packages updated. Existing helper access is kept. The update did not start the application or VPN.' \
           'Пакеты обновлены. Существующий доступ к помощнику сохранён. Обновление не запускало приложение или VPN.'

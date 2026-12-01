@@ -1,7 +1,8 @@
 # 0.9.9 development readiness and release remainder
 
-Reconciled November 25, 2026 against accepted development source
-`3b1d9b40ae481e084849273814557349de0a726f` ([#847](https://github.com/k-kostin/omavless/pull/847)).
+Reconciled December 1, 2026 against accepted development source
+`e8b6893aa5019373f1746f874a2e370fb8b2f96b` ([#848](https://github.com/k-kostin/omavless/pull/848),
+[#849](https://github.com/k-kostin/omavless/pull/849)) and the local #851 correction below.
 This is the release preparation index, not a public RC freeze or a release.
 Stable main remains `bcd744ecb3c1c61bbfe4a8ab090358b225ce1e76`, publishing
 0.9.8 fix.8 from full source `5edf4eb203926d8bd39a3ff80f611a19435c3787`.
@@ -83,11 +84,13 @@ another audit/framework for completing these gates.
 The owner selected the returned Gemini findings on November 25: test the exact
 `product-private-restore,setup-upgrade082` configuration, keep the original job
 Unknown when local polling ends, and close private-read pathname races through
-held-descriptor checks. These new corrections require their own review, CI,
-matching native delivery and affected installed/UI evidence. Do not reopen the
+held-descriptor checks. These corrections were integrated through #849, with
+matching native producer `58f3c1c006c8cae8239ed92ab72e101189de7a1d` and affected
+installed evidence. Do not reopen the
 completed #847 Restore journey or treat a proposed architecture rewrite as a
 0.9.9 blocker. The separate process PR [#848](https://github.com/k-kostin/omavless/pull/848)
-remains unmerged; its PR-only Rust allocation is not yet development policy.
+is integrated in the baseline above. Its PR-only Rust allocation does not waive
+the full merged-development push or distribution source-CI gates.
 
 The affected installed check in [#849](https://github.com/k-kostin/omavless/pull/849)
 found an additional terminal-delivery defect: with archive bytes on sudo stdin,
@@ -99,7 +102,36 @@ installation, binds readiness to the sudo UID and exact archive tuple, and
 consumes readiness atomically before pacman. An uncertain claimed transaction
 cannot be resubmitted or discarded. Source regressions and an inert real-sudo
 shell control do not replace the new matched producer and affected installed
-proof for both shell setup and the native updater; these remain candidate gates.
+proof for both shell setup and the native updater. Those affected gates, final
+exact merged-push CI and fresh source-CI/FIRST admission completed November 25;
+the owning PRs retain the original failures and exact receipts.
+
+## Issue #851: application login startup after an update
+
+The December 1 correction is a local candidate, not an installed or published
+fix. Plain Shut down deliberately disables the application user unit. The
+updater requires that disabled/stopped boundary, and ordinary Start intentionally
+does not enable login startup (#811). Once Shut down has run, the former value
+is unavailable; VPN autoconnect cannot substitute for application enablement.
+The accepted #846 cold-start fix does not solve this different preference gap.
+In the November 25 reboot fixture, application enablement was restored manually
+before reboot. That result does not prove updater preservation of login startup.
+
+At successful stopped setup completion, a disabled unit now gets an explicit
+`LOGIN` choice. Enter keeps it off; an enabled unit is preserved. The check is
+shared by the resumed DNS, selection and helper-start continuations. Package-only
+success and interrupted/failed setup do not enable anything. Consent is followed
+by fresh setup/enablement checks, one fixed `enable` without `--now` and readback.
+An uncertain enablement is reported without retry or compensation. Plain Shut
+down, ordinary Start, VPN preferences, native updater admission and package pins
+are unchanged. No persistent preference journal is introduced.
+
+Focused Bash/PTY regressions and code review are the selected local gate. Still
+**UNRUN**: installed update → explicit LOGIN → genuine reboot with VPN autoconnect
+Off, plus the session-only and interrupted-update controls. These belong to the
+next authorized installed composition; source tests do not close #851. The guide
+updates describe this new choice in both languages; the previously approved
+November 12 pair remains historical approval, not approval of these added lines.
 
 ## Completion matrix
 
@@ -130,7 +162,7 @@ research and historical results do not activate those tracks.
 | 13 | Explicit bounded batch profile checks with progress and cancellation | Retained selected/all probe jobs and TUI Jobs; [probe semantics](PROBE_SEMANTICS.md) and [T2 evidence](../testing/T2_MVP_2026-09-24.md) | Preserve supported-target and unavailable-result limits. Historical negative connected measurements are not positive coverage of every protocol or WG/AWG target. |
 | 14 | Main-panel HTTPS Test and Ping with truthful results | Accepted [#839](https://github.com/k-kostin/omavless/pull/839), including affected EN/RU rendering, keyboard and Off preservation | No new prober or broad network/ARM/physical acceptance claim. |
 | 15 | Own-format YAML import/export and text/template editors | Deferred entirely to 1.0.0 by owner choice | Existing URI/WG import/export, text editing, presets and custom rules remain; no partial YAML plumbing for 0.9.9. |
-| 16 | Complete matching EN/RU guidance, accessible Help and locale routing | Technical guide/Help composition accepted in [#843](https://github.com/k-kostin/omavless/pull/843); owner approved the exact pair on November 12 | **Open:** activate the review marker in the same authorized stable EN/RU/Help snapshot. Do not ask for the completed reading again. Russian Help retains English fallback until that snapshot. |
+| 16 | Complete matching EN/RU guidance, accessible Help and locale routing | Technical guide/Help composition accepted in [#843](https://github.com/k-kostin/omavless/pull/843); owner approved the November 12 pair; #851 adds a bounded new startup-choice explanation | **Open:** review only the new wording delta, then activate the matching marker in the authorized stable EN/RU/Help snapshot. Do not repeat the completed whole-guide reading. Russian Help retains English fallback until that snapshot. |
 | 17 | Ordinary Tailscale coexistence without manual repairs | Historical conditional [#808](https://github.com/k-kostin/omavless/issues/808) evidence retained | **Hold:** explicit owner-ready physical session. Historical VM configuration and separate GBrain DNS work do not establish this outcome. |
 | 18 | Guided installation/update and reachable all-state removal | Accepted selected Remove UI [#820](https://github.com/k-kostin/omavless/pull/820) and ordinary installed update [#843](https://github.com/k-kostin/omavless/pull/843) | Public download and clean guided installation from the selected public delivery remain distinct. Official repositories/Marketplace are separate channels. |
 | 19 | Existing Backup/Restore reliability and selected KDF hardening | Accepted selected [#838](https://github.com/k-kostin/omavless/pull/838) and inherited Backup/Restore gates | Do not recreate completed workspace/openat work. Retained catalog/recovery research is not automatically a new blocker or a new accepted capability. |
@@ -146,13 +178,15 @@ research and historical results do not activate those tracks.
 
 ## Exact remaining decisions and proofs
 
-1. **Approved guide pair, activation pending:** the candidate English guide SHA256 is
+1. **Historical approved guide pair, activation pending:** the November 12 English guide SHA256 was
    `20464ca1574e0e517fcc9c05a95fde6235574ea347ed504c2b028ed847aa1014`;
    Russian is `47824f4fe895466664ba65d3ccafcaf8fab1a355ad1b5440b0d505e9540bba1e`.
    [`GuideLinks.js`](../../plugin/GuideLinks.js) records `humanReview: null`.
    The owner completed meaning review on November 12 ("Руководство ок.").
-   Preserve these exact bytes and activate the marker with the same authorized
-   stable snapshot, not earlier while the RU main destination is unavailable.
+   The #851 candidate updates both guides; their current hashes are recorded in
+   `GuideLinks.js`. Review the new delta before activating its matching marker
+   with the authorized stable snapshot, while preserving the original approval.
+   Do not activate it while the RU main destination is unavailable.
 2. **Physical readiness:** obtain the separately selected ordinary sleep/network
    and Tailscale journey on the physical PC. Keep requested host network state
    and the existing authorization boundaries; do not substitute another VM run.
