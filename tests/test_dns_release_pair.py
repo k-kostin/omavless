@@ -48,13 +48,13 @@ class SelectedDeliveryTests(unittest.TestCase):
 
     def test_selected_frontend_tuple_is_closed_and_not_a_compiled_self_hash(self):
         app, dns, update = self.selected()
-        self.assertEqual(update['sourceCommit'], '58f3c1c006c8cae8239ed92ab72e101189de7a1d')
+        self.assertEqual(update['sourceCommit'], '81b6de529ee30954232c18bff5c2379292775300')
         self.assertEqual(app['version'], '0.9.9')
         for arch, app_sha, dns_sha in (
-            ('x86_64', 'bf5bb361cdbb172a31daa7b6bbcb4877dfdda58c10fce950f4d14a58227ab734',
-             'bb5d33db09447f13763375eae0baa90a60f755dfd2d6b8219631db32f81df8b1'),
-            ('aarch64', '92e49ae78d37c0b9cf31d31e180c5bbd0bfbec6fa8c601a6ad6934efb06e2333',
-             '47a0fab6a6ac88fd810fdb23bd417b1008fd6f19275527282ee4f93b75b79f45'),
+            ('x86_64', '5ab459fd587b6829b4c817cb462f360c24bc58c551da346ccb6af65129fc15a8',
+             '15747c9f004e92932c9e1a6bbdcfd3729e6094404dae2e585cacbbe3528835d4'),
+            ('aarch64', '7a74ad4f93f9d05afdbc569eb7d0a76ab8e3651043cdd8a76665a675b19ae8fc',
+             'd6533333b979972998a2c8f98587ab07e954f13f14d4ee9cc343fb3d0dd4047a'),
         ):
             self.assertEqual(app['packages'][arch]['sha256'], app_sha)
             self.assertEqual(dns['packages'][arch]['sha256'], dns_sha)
