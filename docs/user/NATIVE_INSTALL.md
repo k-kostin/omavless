@@ -290,6 +290,8 @@ At successful completion, if application login startup is off, the terminal
 offers `LOGIN` to enable it. Enter leaves it off. This choice is separate from
 VPN login autoconnect and does not start the application now. An already enabled
 application login startup setting is kept.
+You can correct a mistyped `LOGIN` before any change. If input ends before a
+choice, component setup remains complete and login startup is unchanged.
 
 ## Existing DNS installations
 

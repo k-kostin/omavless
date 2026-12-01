@@ -180,6 +180,12 @@ user_runtime_stopped() {
     -p LoadState -p ActiveState -p SubState -p MainPID 2>/dev/null) || return 1
   [[ "$state" == $'LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0' ]]
 }
+user_runtime_running() {
+  local state expected=$'LoadState=loaded\nActiveState=active\nSubState=running\nMainPID='
+  state=$(timeout 8 /usr/bin/systemctl --user show omavless-runtime.service --no-pager \
+    -p LoadState -p ActiveState -p SubState -p MainPID 2>/dev/null) || return 1
+  [[ "$state" =~ ^${expected}[1-9][0-9]*$ ]]
+}
 fresh_user_runtime_absent() {
   local state
   state=$(timeout 8 /usr/bin/systemctl --user show omavless-runtime.service --no-pager \
@@ -348,8 +354,11 @@ setup_status() {
               printf 'needs_runtime_start\n'; return
             fi
             printf 'needs_attention\n'; return
-          else
+          elif user_runtime_running; then
             printf 'ready\n'
+          else
+            # A failed stopped-state query is not evidence of a running app.
+            printf 'needs_attention\n'
           fi
         elif jq -e '.schemaVersion == 1 and .scope == "local_pair_only" and .selected == false' \
           >/dev/null 2>&1 <<< "$selected"; then
@@ -796,13 +805,21 @@ complete_runtime_login_startup() {
     'Чтобы запускать приложение при следующих входах, введите LOGIN. Enter — оставить настройку без изменений.'
   say 'This does not start the application now or change VPN login autoconnect.' \
     'Это не запускает приложение сейчас и не меняет автоподключение VPN при входе.'
-  IFS= read -r answer || return 1
-  if [[ -z "$answer" ]]; then
-    say 'Application login startup was not changed. Start OmaVLESS starts only the current session.' \
-      'Запуск приложения при входе не менялся. «Запустить OmaVLESS» запускает его только в текущем сеансе.'
-    return 0
-  fi
-  [[ "$answer" == LOGIN ]] || return 1
+  while true; do
+    if ! IFS= read -r answer; then
+      say 'Component setup is complete. No login startup choice was received; that setting was not changed. Start OmaVLESS starts only the current session.' \
+        'Настройка компонентов завершена. Выбор запуска при входе не получен; эта настройка не менялась. «Запустить OmaVLESS» запускает его только в текущем сеансе.'
+      return 0
+    fi
+    if [[ -z "$answer" ]]; then
+      say 'Application login startup was not changed. Start OmaVLESS starts only the current session.' \
+        'Запуск приложения при входе не менялся. «Запустить OmaVLESS» запускает его только в текущем сеансе.'
+      return 0
+    fi
+    [[ "$answer" != LOGIN ]] || break
+    say 'Type LOGIN to enable application login startup, or press Enter to leave it unchanged. No change has been made.' \
+      'Введите LOGIN для запуска приложения при входе или нажмите Enter, чтобы оставить настройку без изменений. Пока ничего не изменено.'
+  done
   # Revalidate after the user prompt. An incomplete/running setup or another
   # process changing the preference is not authority for this enable request.
   [[ $(setup_status) == needs_runtime_start ]] || return 1

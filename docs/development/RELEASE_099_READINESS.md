@@ -126,6 +126,13 @@ An uncertain enablement is reported without retry or compensation. Plain Shut
 down, ordinary Start, VPN preferences, native updater admission and package pins
 are unchanged. No persistent preference journal is introduced.
 
+Source review additionally found two adjacent failure paths: a failed stopped
+query must not become `ready`, and a mistyped LOGIN must not strand completed
+DNS setup. Readiness now needs positive active/running/PID facts. LOGIN input
+can be corrected before any effect; Enter leaves the preference alone. EOF
+reports completed component setup with the login choice unmade. A submitted
+enablement with an unconfirmed outcome still stops without retry.
+
 Focused Bash/PTY regressions and code review are the selected local gate. Still
 **UNRUN**: installed update → explicit LOGIN → genuine reboot with VPN autoconnect
 Off, plus the session-only and interrupted-update controls. These belong to the
@@ -172,7 +179,7 @@ research and historical results do not activate those tracks.
 | 23 | Complete CI with useful early failures and timings | Required PR/push recipes retained; accepted workflow corrections remain integrated | No measured full-CI speedup or Blaze adoption. Performance experiments cannot waive exact-head checks. |
 | 24 | Bounded storage and justified retention | Operational admission gate before allocation and at closure; [retention policy](README.md#proactive-retention-gate) | Fresh whole accounting and retirement remain necessary. The finite whole allowance is not ordinary 20+5 GiB compliance or authority to delete unknown/private state. |
 | 25 | Useful source carriers and qualified branch/worktree retirement | Operational classification under the [cleanup lifecycle](../roadmap/DEVELOPMENT_WORKFLOW.md#branch-cleanup-lifecycle) | Preserve actual open-PR/base, unique/evidence and active-writer dependencies. A remote ref, local ref and working folder are different cleanup outcomes. |
-| 26 | One truthful final 0.9.9 delivery | Selected development technical composition admitted through [#847](https://github.com/k-kostin/omavless/pull/847); the November 25 Gemini correction candidate retains its own affected gates | **Open:** complete the new correction candidate, rows 5/16/17 and final release/platform scope; then applicable public package/download/install, main and tag/assets gates. Owner excludes Marketplace verification submission. Prepared offline pairs are not public delivery. |
+| 26 | One truthful final 0.9.9 delivery | Selected development composition through #848/#849 earned its November 25 gates; the local #851 startup correction has its own focused source checks | **Open:** review/integrate #851 and earn its installed update/reboot controls, rows 5/16/17 and final release/platform scope; then applicable public package/download/install, main and tag/assets gates. Owner excludes Marketplace verification submission. Prepared offline pairs are not public delivery. |
 | 27 | Extra TUIC 0-RTT / Hysteria2 Realm and local handshake timeout | Deferred entirely to 1.0.0 by owner choice | Existing experimental families remain; no unsafe implicit 0-RTT or new provider-controlled tuning. |
 | 28 | Manual core chooser | Deferred entirely to 1.0.0 by owner choice | Ordinary setup/update/version inventory remains. No arbitrary binary path, second unverified pair or decorative selector substituted for the feature. |
 
