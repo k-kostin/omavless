@@ -103,6 +103,8 @@ pub(super) struct State {
     domains: Domains,
     default_route: bool,
     unchanged: Unchanged,
+    resolver_defaults: Unchanged,
+    deny_defaults_read: bool,
     reset_unchanged: Option<Unchanged>,
     pub(super) calls: Vec<&'static str>,
     pub(super) wrong_link_path: bool,
@@ -136,6 +138,30 @@ struct MockManager(Arc<Mutex<State>>);
 
 #[zbus::interface(name = "org.freedesktop.resolve1.Manager")]
 impl MockManager {
+    #[zbus(property, name = "LLMNR")]
+    fn llmnr(&self) -> String {
+        self.0.lock().unwrap().resolver_defaults.llmnr.clone()
+    }
+
+    #[zbus(property, name = "MulticastDNS")]
+    fn multicast_dns(&self) -> String {
+        self.0.lock().unwrap().resolver_defaults.mdns.clone()
+    }
+
+    #[zbus(property, name = "DNSOverTLS")]
+    fn dns_over_tls(&self) -> fdo::Result<String> {
+        let state = self.0.lock().unwrap();
+        if state.deny_defaults_read {
+            return Err(fdo::Error::Failed(PRIVATE_ERROR.into()));
+        }
+        Ok(state.resolver_defaults.dns_over_tls.clone())
+    }
+
+    #[zbus(property, name = "DNSSEC")]
+    fn dnssec(&self) -> String {
+        self.0.lock().unwrap().resolver_defaults.dnssec.clone()
+    }
+
     fn get_link(&self, ifindex: i32) -> fdo::Result<OwnedObjectPath> {
         if ifindex != 42 {
             return Err(fdo::Error::InvalidArgs(PRIVATE_ERROR.into()));
@@ -203,9 +229,11 @@ impl MockManager {
         state.servers.clear();
         state.domains.clear();
         state.default_route = false;
-        if let Some(reset) = state.reset_unchanged.clone() {
-            state.unchanged = reset;
-        }
+        // RevertLink restores defaults, not the pre-call effective values.
+        state.unchanged = state
+            .reset_unchanged
+            .clone()
+            .unwrap_or_else(|| state.resolver_defaults.clone());
     }
 }
 
@@ -696,6 +724,10 @@ fn opportunistic_tls_preserves_policy_across_apply_and_reset() {
             dns_over_tls: "opportunistic".into(),
             ..Unchanged::default()
         },
+        resolver_defaults: Unchanged {
+            dns_over_tls: "opportunistic".into(),
+            ..Unchanged::default()
+        },
         ..State::default()
     });
     let baseline = fixture.resolved.capture_baseline(&ownership()).unwrap();
@@ -732,6 +764,10 @@ fn opportunistic_tls_drift_is_not_adopted_or_erased_by_reset() {
                 dns_over_tls: "opportunistic".into(),
                 ..Unchanged::default()
             },
+            resolver_defaults: Unchanged {
+                dns_over_tls: "opportunistic".into(),
+                ..Unchanged::default()
+            },
             ..State::default()
         });
         let baseline = fixture.resolved.capture_baseline(&ownership()).unwrap();
@@ -752,6 +788,117 @@ fn opportunistic_tls_drift_is_not_adopted_or_erased_by_reset() {
             ["SetLinkDNS", "SetLinkDomains", "SetLinkDefaultRoute"]
         );
     }
+}
+
+#[test]
+fn opportunistic_tls_requires_matching_reset_defaults_before_writes() {
+    for field in ["tls", "dnssec", "llmnr", "mdns"] {
+        let link = Unchanged {
+            dns_over_tls: "opportunistic".into(),
+            ..Unchanged::default()
+        };
+        let mut defaults = link.clone();
+        match field {
+            "tls" => defaults.dns_over_tls = "no".into(),
+            "dnssec" => defaults.dnssec = "yes".into(),
+            "llmnr" => defaults.llmnr = "no".into(),
+            _ => defaults.mdns = "yes".into(),
+        }
+        let fixture = Fixture::new(State {
+            unchanged: link,
+            resolver_defaults: defaults,
+            ..State::default()
+        });
+        assert_eq!(
+            fixture.resolved.capture_baseline(&ownership()).unwrap_err(),
+            Error::UnsupportedPolicy
+        );
+        assert!(fixture.state.lock().unwrap().calls.is_empty());
+    }
+}
+
+#[test]
+fn opportunistic_tls_default_drift_blocks_reset_without_changing_link_mode() {
+    let mode = Unchanged {
+        dns_over_tls: "opportunistic".into(),
+        ..Unchanged::default()
+    };
+    let mut fixture = Fixture::new(State {
+        unchanged: mode.clone(),
+        resolver_defaults: mode,
+        ..State::default()
+    });
+    let baseline = fixture.resolved.capture_baseline(&ownership()).unwrap();
+    fixture.apply().unwrap();
+    fixture.state.lock().unwrap().resolver_defaults.dns_over_tls = "no".into();
+    assert_eq!(
+        fixture.resolved.verify_policy_preserves_baseline(&baseline),
+        Err(Error::OwnershipChanged)
+    );
+    assert_eq!(
+        fixture.resolved.revert_preserving_untouched(&baseline),
+        Err(Error::OwnershipChanged)
+    );
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.unchanged.dns_over_tls, "opportunistic");
+    assert_eq!(
+        state.calls,
+        ["SetLinkDNS", "SetLinkDomains", "SetLinkDefaultRoute"]
+    );
+}
+
+#[test]
+fn opportunistic_tls_unreadable_or_unknown_defaults_never_authorize_writes() {
+    for denied in [false, true] {
+        let mode = Unchanged {
+            dns_over_tls: "opportunistic".into(),
+            ..Unchanged::default()
+        };
+        let mut defaults = mode.clone();
+        if !denied {
+            defaults.dns_over_tls = "unknown".into();
+        }
+        let fixture = Fixture::new(State {
+            unchanged: mode,
+            resolver_defaults: defaults,
+            deny_defaults_read: denied,
+            ..State::default()
+        });
+        assert_eq!(
+            fixture.resolved.capture_baseline(&ownership()).unwrap_err(),
+            if denied {
+                Error::Unavailable
+            } else {
+                Error::InvalidReply
+            }
+        );
+        assert!(!fixture.resolved.uncertain_write);
+        assert!(fixture.state.lock().unwrap().calls.is_empty());
+    }
+}
+
+#[test]
+fn opportunistic_tls_defaults_read_failure_blocks_revert_after_apply() {
+    let mode = Unchanged {
+        dns_over_tls: "opportunistic".into(),
+        ..Unchanged::default()
+    };
+    let mut fixture = Fixture::new(State {
+        unchanged: mode.clone(),
+        resolver_defaults: mode,
+        ..State::default()
+    });
+    let baseline = fixture.resolved.capture_baseline(&ownership()).unwrap();
+    fixture.apply().unwrap();
+    fixture.state.lock().unwrap().deny_defaults_read = true;
+    assert_eq!(
+        fixture.resolved.revert_preserving_untouched(&baseline),
+        Err(Error::Unavailable)
+    );
+    assert_eq!(
+        fixture.state.lock().unwrap().calls,
+        ["SetLinkDNS", "SetLinkDomains", "SetLinkDefaultRoute"]
+    );
 }
 
 #[test]

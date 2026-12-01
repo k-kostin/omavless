@@ -94,6 +94,19 @@ with the packaged VPN core still require isolated installed acceptance before
 claiming the user-visible connection problem resolved. The candidate does not
 change global resolver settings or other interfaces.
 
+The new opportunistic admission additionally reads LLMNR, MulticastDNS,
+DNSOverTLS and DNSSEC defaults from the fixed Manager object of the same pinned
+service owner. All four must equal the managed link's effective baseline before
+any write. This is a reset-result comparison, **not proof that an override was
+inherited**: RevertLink restores TLS/DNSSEC inheritance and LLMNR/mDNS defaults
+limited by the Manager modes. A link-specific opportunistic override with a
+global no therefore refuses before DNS writes. Defaults are re-read during
+verification and directly before RevertLink; drift, read failure or an unknown
+enum blocks reset. Exact Link readback remains required afterward. These
+uncached reads do not atomically fence root administration or replace the
+caller's fresh/reserved-link authority. The older no mode retains its prior
+baseline contract and is not retroactively called a universal reset guarantee.
+
 `verify_policy_preserves_baseline` checks both the exact applied DNS policy and
 all unmodified effective settings. `verify_reset` checks empty DNS and unchanged
 LLMNR, mDNS, TLS, DNSSEC and trust-anchor observations. Both refuse another

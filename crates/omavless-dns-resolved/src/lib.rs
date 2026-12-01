@@ -119,6 +119,9 @@ pub struct Baseline {
     link_path: String,
     ifindex: i32,
     unchanged: Unchanged,
+    // Effective post-Revert defaults, not proof of override provenance. Only
+    // the new opportunistic admission needs this additional comparison gate.
+    reset_defaults: Option<Unchanged>,
 }
 
 impl fmt::Debug for Baseline {
@@ -253,11 +256,21 @@ impl Resolved {
         if !observation.empty_dns() {
             return Err(Error::NonPristine);
         }
+        let reset_defaults = if observation.unchanged.dns_over_tls == "opportunistic" {
+            let defaults = self.reset_defaults()?;
+            if defaults != observation.unchanged {
+                return Err(Error::UnsupportedPolicy);
+            }
+            Some(defaults)
+        } else {
+            None
+        };
         Ok(Baseline {
             owner: self.owner.clone(),
             link_path: self.link_path.clone(),
             ifindex: self.ifindex,
             unchanged: observation.unchanged,
+            reset_defaults,
         })
     }
 
@@ -265,6 +278,7 @@ impl Resolved {
     /// unknown write; the broker must prove an ordered completion boundary.
     pub fn verify_reset(&self, baseline: &Baseline) -> Result<(), Error> {
         self.verify_baseline_binding(baseline)?;
+        self.verify_reset_defaults(baseline)?;
         let observation = self.observe()?;
         if observation.empty_dns() && observation.unchanged == baseline.unchanged {
             Ok(())
@@ -275,6 +289,7 @@ impl Resolved {
 
     pub fn verify_policy_preserves_baseline(&self, baseline: &Baseline) -> Result<(), Error> {
         self.verify_baseline_binding(baseline)?;
+        self.verify_reset_defaults(baseline)?;
         let observation = self.observe()?;
         if observation.unchanged != baseline.unchanged {
             return Err(Error::OwnershipChanged);
@@ -293,7 +308,57 @@ impl Resolved {
         if self.observe()?.unchanged != baseline.unchanged {
             return Err(Error::OwnershipChanged);
         }
+        self.verify_reset_defaults(baseline)?;
         self.revert_pristine_link()
+    }
+
+    fn verify_reset_defaults(&self, baseline: &Baseline) -> Result<(), Error> {
+        if let Some(expected) = &baseline.reset_defaults
+            && self.reset_defaults()? != *expected
+        {
+            return Err(Error::OwnershipChanged);
+        }
+        Ok(())
+    }
+
+    fn reset_defaults(&self) -> Result<Unchanged, Error> {
+        // RevertLink resets TLS/DNSSEC to inheritance, and LLMNR/mDNS to yes
+        // limited by the Manager mode. Compare effective values, not origin.
+        // Link NTAs reset to empty (also required by empty_dns at admission).
+        let defaults = Unchanged {
+            llmnr: self.manager_mode("LLMNR")?,
+            mdns: self.manager_mode("MulticastDNS")?,
+            dns_over_tls: self.manager_mode("DNSOverTLS")?,
+            dnssec: self.manager_mode("DNSSEC")?,
+            negative_trust_anchors: vec![],
+        };
+        if !matches!(defaults.llmnr.as_str(), "no" | "yes" | "resolve")
+            || !matches!(defaults.mdns.as_str(), "no" | "yes" | "resolve")
+            || !matches!(
+                defaults.dns_over_tls.as_str(),
+                "no" | "yes" | "opportunistic"
+            )
+            || !matches!(defaults.dnssec.as_str(), "no" | "yes" | "allow-downgrade")
+        {
+            return Err(Error::InvalidReply);
+        }
+        Ok(defaults)
+    }
+
+    fn manager_mode(&self, name: &'static str) -> Result<String, Error> {
+        let reply = complete_until(
+            self.call_deadline()?,
+            self.connection.inner().call_method(
+                Some(self.owner.as_str()),
+                MANAGER_PATH,
+                Some(PROPERTIES_INTERFACE),
+                "Get",
+                &(MANAGER_INTERFACE, name),
+            ),
+        )
+        .map_err(|_| Error::Unavailable)?;
+        let value: OwnedValue = bounded_reply(&reply)?;
+        String::try_from(value).map_err(|_| Error::InvalidReply)
     }
 
     fn verify_baseline_binding(&self, baseline: &Baseline) -> Result<(), Error> {

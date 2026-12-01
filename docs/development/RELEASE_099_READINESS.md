@@ -153,7 +153,13 @@ The native source successor admits preserved opportunistic TLS with DNSSEC Off,
 matching systemd's explicit plaintext fallback contract. Mandatory TLS and
 DNSSEC remain refused. No setter, root IPC method, global resolver change or
 other-interface write is added. Private-bus regressions cover apply/reset and
-mode drift; actual systemd fallback/timing/routing with the selected core remains
+mode drift. The first b52fd640 candidate earned library tests but received
+SOURCE NO-GO: its mock incorrectly preserved a link override across RevertLink.
+The correction compares all four effective reset defaults against the same
+pinned Manager before admission and directly before reset, refuses mismatched
+or unreadable defaults, and models RevertLink returning those defaults.
+It preserves effective values, not the origin of an explicit override.
+Actual systemd fallback/timing/routing with the selected core remains
 **UNRUN**. Before claiming #850 fixed, earn independent source review, matching
 new native producer/pins and isolated installed proof. Do not relabel old
 packages or the #851-only offline kit as carrying this native correction.
