@@ -3144,7 +3144,7 @@ Panel {
                       (root.nativeMetadataAction === "subscription-refresh" && root.nativeMetadataTargetId === nativeRow.modelData.subscription.id)
                       || (vless.nativeSubscriptionStatusId === nativeRow.modelData.subscription.id
                         && ["saved", "refreshFailed", "fetchFailed"].indexOf(vless.nativeSubscriptionCode) >= 0))
-                    text: root.nativeMetadataAction === "subscription-refresh" && root.nativeMetadataTargetId === nativeRow.modelData.subscription.id
+                    text: !nativeRow.isProfile && nativeRow.modelData.subscription && root.nativeMetadataAction === "subscription-refresh" && root.nativeMetadataTargetId === nativeRow.modelData.subscription.id
                       ? root.nativeMetadataText : root.nativeSubscriptionResultText()
                     textFormat: Text.PlainText
                     color: root.dim

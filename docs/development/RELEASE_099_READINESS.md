@@ -142,6 +142,23 @@ November 12 pair remains historical approval, not approval of these added lines.
 
 ## Completion matrix
 
+New reporter compatibility issue [#850](https://github.com/k-kostin/omavless/issues/850)
+remains open: the current resolved adapter intentionally refuses effective
+DNSOverTLS=opportunistic and non-Off DNSSEC. Its existing negative tests and
+plaintext resolver contract retain that boundary; source presence of a parsed
+enum is not support. Omarchy's global Cloudflare policy may expose this limit.
+The candidate guides distinguish it from the in-app provider preset. No host
+DNS policy or broker admission was changed. Decide this compatibility disposition
+before final release; a broader DNS-policy change needs its own review and
+installed proof, not another historical DNS campaign.
+
+The same report's QML TypeError was reproduced in the actual hidden-row text
+binding during subscription refresh. A profile row has no subscription object;
+`visible: false` does not stop evaluation of `text`. The local candidate guards
+the read and tests profile, transient missing-subscription, selected group and
+other-group states. No refresh handler, target, wording or layout changes.
+Behavior is source-tested; loaded QML/rendering remains an installed check.
+
 Row numbers preserve the owner's full 0.9.9 scope inventory. **Accepted** means
 the stated development scope earned its owning gates. **Retained** identifies
 existing behavior and inherited evidence, not new installed acceptance for every

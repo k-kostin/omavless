@@ -35,6 +35,22 @@ function context(){
   return c;
 }
 let count=0;function test(name,f){try{f();count++;}catch(e){e.message=name+': '+e.message;throw e;}}
+test('hidden profile rows never read subscription identity while a refresh status is pending',()=>{
+  // QML still evaluates text while visible is false. Execute the real binding,
+  // including the active-refresh state reported in #850, without a display.
+  const end=source.indexOf('? root.nativeMetadataText : root.nativeSubscriptionResultText()');
+  assert(end>=0);
+  const block=source.slice(source.lastIndexOf('PlainText {',end),source.indexOf('textFormat:',end));
+  const expression=block.slice(block.indexOf('text:')+5).trim();
+  const root={nativeMetadataAction:'subscription-refresh',nativeMetadataTargetId:'sub',
+    nativeMetadataText:'Refreshing sub',nativeSubscriptionResultText:()=> 'Saved status'};
+  for(const [row,expected] of [
+    [{isProfile:true,modelData:{kind:'profile',profile:standalone}},'Saved status'],
+    [{isProfile:false,modelData:{kind:'profile',profile:standalone}},'Saved status'],
+    [{isProfile:false,modelData:{kind:'subscription',subscription:{id:'sub'}}},'Refreshing sub'],
+    [{isProfile:false,modelData:{kind:'subscription',subscription:{id:'other'}}},'Saved status'],
+  ]) assert.equal(vm.runInNewContext('('+expression+')',{root,nativeRow:row}),expected);
+});
 test('protocol and name intersect, groups expand temporarily and Reset restores preferences',()=>{
   for (const expanded of [false,true]) {
     const c=context();c.nativeExpanded={sub:expanded};

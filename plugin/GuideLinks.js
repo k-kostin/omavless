@@ -7,11 +7,11 @@ var guideManifest = {
   "version": "0.9.9",
   "english": {
     "path": "docs/user/NATIVE_INSTALL.md",
-    "sha256": "8623e2368cba84e18b86d249525b023d6552c950c96665e70ca61008ee690069"
+    "sha256": "7fafd9b236fe1ce39a21536739ad63d6ce439f94a3dc45bc8fd99fc644552c0b"
   },
   "russian": {
     "path": "docs/user/NATIVE_INSTALL_RU.md",
-    "sha256": "cfcae2f310031e9e4a818182ff7000c0f36e6e0ac0796276357e7e7ea30b6fc0",
+    "sha256": "a074a5c5838225ab3c2083df34a60b3b9715708120d6a1f3a5aeda3c7eeb909c",
     "humanReview": null
   }
 };

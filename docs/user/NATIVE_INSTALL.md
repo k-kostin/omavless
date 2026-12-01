@@ -141,6 +141,15 @@ running connection. Preset default uses the routing preset's DNS. A custom
 configuration or WireGuard profile keeps its own DNS; follow the displayed
 read-only explanation instead of expecting the preset to override it.
 
+This preference is separate from Omarchy's system-wide DNS setting. The current
+DNS helper requires effective DNS-over-TLS and DNSSEC to be Off on its managed
+VPN link. An inherited `DNSOverTLS=opportunistic` policy, including one set by
+Omarchy's system Cloudflare option, can cause `dns_policy_unsupported` and a
+refused connection. Changing the OmaVLESS provider preset alone does not change
+that policy. This compatibility limitation remains in 0.9.9; see
+[#850](https://github.com/k-kostin/omavless/issues/850) for support before changing
+system DNS. Reinstalling packages or authorizing the helper again does not resolve it.
+
 ### Test, Ping and diagnostics
 
 The main panel offers an explicit HTTPS Test and a bounded Ping measurement.
