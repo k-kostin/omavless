@@ -566,6 +566,12 @@ its neutral presentation is bounded and never masks actual failure/recovery.
   Byte matching alone does not prove loaded QML: verify a distinctive changed
   behavior/visual after the supported reload. Do not restart the VPN core to
   refresh UI code.
+- For frontend updates, start with the previous panel already loaded. Exercise
+  both archive installation and the generated Git update in a warm Qt engine;
+  require changed sibling JavaScript to run without restarting that engine.
+  Inspect normal installed close/reopen too. A manual whole-shell restart is
+  recovery evidence, not a passing update. Keep one current content-addressed
+  QML/JS graph as described in the [delivery contract](../../packaging/release/README.md#warm-shell-frontend-updates).
 - Inspect before/after captures after animation/loading settles. Review enough
   overlapping scroll positions to see affected content. Recapture fixes, not
   just the initial defect. Keep fixture-bearing images private and outside Git;

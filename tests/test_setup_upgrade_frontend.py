@@ -102,6 +102,8 @@ prepare_application() {{ echo UNEXPECTED_ACTIVATION_EFFECT >> "$TEST_DIR/trace";
 enroll_uid() {{ echo UNEXPECTED_ENROLL_EFFECT >> "$TEST_DIR/trace"; return 99; }}
 start_broker() {{ echo UNEXPECTED_BROKER_EFFECT >> "$TEST_DIR/trace"; return 99; }}
 setup_completion() {{ echo UNEXPECTED_COMPLETION_EFFECT >> "$TEST_DIR/trace"; return 99; }}
+runtime_login_start_state() {{ echo UNEXPECTED_LOGIN_QUERY >> "$TEST_DIR/trace"; return 99; }}
+enable_runtime() {{ echo UNEXPECTED_ENABLE_EFFECT >> "$TEST_DIR/trace"; return 99; }}
 '''
 
     def run_script(self, extra="", response="UPGRADE\n", tty=True, action="upgrade", locale="en"):

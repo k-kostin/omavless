@@ -702,6 +702,7 @@ check_dns_programs() {
     # The inspected a128524e, 5281e02f and 6dac9b82 pairs retain these exact ee209338 broker bytes.
     # Its changed source receipt does not broaden executable admission.
     case "${hash%% *}" in
+      7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a|4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8) ;;
       50f4a046677ca8fe2cb7af58af2b536caba7dfc04ddebc1dbc23a3ac30f7d0c5|62a5f8ab13c8fcdce56a8290147dce4ebfe911cf3572e656c45d10785d5778b9) ;;
       *) refuse ;;
     esac

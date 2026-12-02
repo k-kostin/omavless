@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+from tests.warm_qml import warm_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('release_candidate', ROOT / 'packaging/release/build-candidate.py')
@@ -93,8 +94,11 @@ class ReleaseCandidateTests(unittest.TestCase):
             self.assertEqual(manifest['version'], RELEASE.version(self.repo))
             for name in ('install.sh', 'install-frontend.sh', 'backend.sh'):
                 self.assertEqual(archive.getmember('omavless-frontend/' + name).mode, 0o755)
-            self.assertEqual(archive.extractfile('omavless-frontend/plugin/Panel.qml').read(),
+            self.assertRegex(manifest['entryPoints']['barWidget'], r'^qml-[0-9a-f]{64}/Panel\.qml$')
+            self.assertEqual(archive.extractfile('omavless-frontend/' + manifest['entryPoints']['barWidget']).read(),
                              (self.repo / 'plugin/Panel.qml').read_bytes())
+            self.assertFalse(any(n.startswith('omavless-frontend/plugin/') and n.endswith(('.qml', '.js'))
+                                 for n in names))
             self.assertEqual(archive.extractfile('omavless-frontend/install-frontend.sh').read(),
                              (ROOT / 'install.sh').read_bytes())
             self.assertIn('omavless-frontend/docs/user/USER_AGENT_GUIDE.md', names)
@@ -217,7 +221,8 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.trace = self.base / 'trace'
         env = {'HOME': str(self.home), 'PATH': str(self.bin), 'TEST_TRACE': str(self.trace),
                'TEST_OWNER': 'rust', 'LC_ALL': 'C'}
-        for tool in ('dirname', 'mkdir', 'mktemp', 'cp', 'chmod', 'mv', 'rm', 'sleep', 'jq'):
+        for tool in ('dirname', 'mkdir', 'mktemp', 'cp', 'chmod', 'mv', 'rm', 'sleep', 'jq',
+                     'find', 'sort', 'stat', 'sha256sum'):
             (self.bin / tool).symlink_to('/usr/bin/' + tool)
         self.stub('omavless', '''
 [ "$#" = 2 ] && [ "$1" = plugin ] && [ "$2" = target ] || exit 99
@@ -250,6 +255,112 @@ esac
     def test_fresh_and_existing_frontend_install_have_no_python_or_activation(self):
         self.check_frontend_install(stable=False)
 
+    def test_namespace_tracks_the_whole_import_graph_not_version_or_helper_data(self):
+        entries = {'manifest.json': (b'{"version":"0.9.9","entryPoints":{"barWidget":"plugin/Panel.qml"}}', 0o644),
+                   'plugin/Panel.qml': (b'import "State.js" as State\n', 0o644),
+                   'plugin/State.js': (b'var generation = 1;\n', 0o644),
+                   'plugin/Child.qml': (b'QtObject {}\n', 0o644),
+                   'plugin/setup-entry.sh': (b'fixed helper\n', 0o755)}
+        def entry(source):
+            return json.loads(RELEASE.project_frontend(source)['manifest.json'][0])['entryPoints']['barWidget']
+        before = dict(entries)
+        original = entry(entries)
+        self.assertRegex(original, r'^qml-[0-9a-f]{64}/Panel\.qml$')
+        for member in ('plugin/Panel.qml', 'plugin/State.js', 'plugin/Child.qml'):
+            changed = dict(entries)
+            changed[member] = (changed[member][0] + b'// changed\n', 0o644)
+            self.assertNotEqual(entry(changed), original)
+        changed = dict(entries)
+        changed['plugin/setup-entry.sh'] = (b'new fixed helper\n', 0o755)
+        self.assertEqual(entry(changed), original)
+        projected = RELEASE.project_frontend(entries)
+        self.assertEqual(entries, before, 'projection must not mutate source records')
+        self.assertEqual(projected['plugin/setup-entry.sh'], entries['plugin/setup-entry.sh'])
+        self.assertFalse(any(n.startswith('plugin/') and n.endswith(('.qml', '.js')) for n in projected))
+        changed['plugin/qmldir'] = (b'singleton State 1.0 State.js\n', 0o644)
+        with self.assertRaises(ValueError):
+            RELEASE.project_frontend(changed)
+
+    def test_python_free_source_installer_uses_the_exporter_digest_and_one_namespace(self):
+        env = self.installer_env()
+        result = subprocess.run(['/bin/bash', str(ROOT / 'install.sh')], env=env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        source = {'manifest.json': ((ROOT / 'manifest.json').read_bytes(), 0o644)}
+        for path in (ROOT / 'plugin').rglob('*'):
+            if path.is_file() and path.suffix in ('.qml', '.js'):
+                source[path.relative_to(ROOT).as_posix()] = (path.read_bytes(), 0o755 if path.stat().st_mode & 0o111 else 0o644)
+        expected = json.loads(RELEASE.project_frontend(source)['manifest.json'][0])['entryPoints']['barWidget']
+        installed = self.home / '.config/omarchy/plugins/kdk.omavless'
+        actual = json.loads((installed / 'manifest.json').read_text())['entryPoints']['barWidget']
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(list(installed.glob('qml-*'))), 1)
+        self.assertTrue((installed / 'plugin/setup-entry.sh').is_file())
+        self.assertFalse((installed / 'plugin/Panel.qml').exists())
+
+    def test_tampered_or_unframed_namespace_refuses_before_existing_frontend_replacement(self):
+        env = self.installer_env()
+        installed = self.home / '.config/omarchy/plugins/kdk.omavless'
+        installed.mkdir(parents=True)
+        (installed / 'sentinel').write_bytes(b'OLD frontend unchanged')
+        namespace = self.frontend / Path(json.loads((self.frontend / 'manifest.json').read_text())['entryPoints']['barWidget']).parent
+        for name, kind in [('qmldir', 'file'), ('extra.txt', 'file'), ('fifo.qml', 'fifo'),
+                           ('redirect.js', 'symlink'), ('tampered.js', 'file')]:
+            path = namespace / name
+            if kind == 'fifo':
+                os.mkfifo(path)
+            elif kind == 'symlink':
+                path.symlink_to('/usr/bin/true')
+            else:
+                path.write_bytes(b'not in the selected UI namespace')
+            try:
+                result = self.invoke_installer(env)
+                self.assertNotEqual(result.returncode, 0, name)
+                self.assertEqual((installed / 'sentinel').read_bytes(), b'OLD frontend unchanged')
+                self.assertEqual([p.name for p in installed.iterdir()], ['sentinel'])
+            finally:
+                path.unlink()
+
+    @unittest.skipUnless(shutil.which('qs'), 'real Quickshell required for warm-engine regression')
+    def test_warm_engine_update_loads_new_sibling_javascript_without_shell_restart(self):
+        # A cold compile/rescan marker misses the actual failure: OLD imported
+        # JavaScript is still alive in the same Qt engine during replacement.
+        panel = self.repo / 'plugin/Panel.qml'
+        panel.write_text('import QtQml\nimport "ReloadSentinel.js" as State\n'
+                         'QtObject { property string generation: State.generation }\n')
+        sentinel = self.repo / 'plugin/ReloadSentinel.js'
+        sentinel.write_text('var generation = "OLD";\n')
+        self.commit()
+        env = self.installer_env()
+        self.assertEqual(self.invoke_installer(env).returncode, 0)
+        installed = self.home / '.config/omarchy/plugins/kdk.omavless'
+
+        def entry():
+            return installed / json.loads((installed / 'manifest.json').read_text())['entryPoints']['barWidget']
+
+        with warm_engine(self.base) as generation:
+            old_entry = entry()
+            self.assertEqual(generation(old_entry), (0, 'OLD'))
+            # Sensitive negative control: mutate the *actual loaded sibling*
+            # on disk, without moving its URL. Recreating the component still
+            # sees OLD. The product update must solve this, not assume a rescan.
+            (old_entry.parent / sentinel.name).write_text('var generation = "NEW";\n')
+            self.assertEqual(generation(old_entry), (0, 'OLD'))
+
+            sentinel.write_text('var generation = "NEW";\n')
+            self.commit()
+            updated = self.archive('updated.tar.xz')
+            shutil.rmtree(self.frontend)
+            with tarfile.open(updated) as archive:
+                archive.extractall(self.output, filter='data')
+            result = self.invoke_installer(env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(generation(entry()), (0, 'NEW'),
+                             'successful installer left OLD JavaScript loaded in the same engine')
+            self.assertEqual(len(list(installed.glob('qml-*'))), 1)
+            self.assertTrue((installed / 'plugin/setup-entry.sh').is_file())
+            self.assertTrue((installed / 'plugin/remove-entry.sh').is_file())
+
     def test_stable_fresh_and_existing_frontend_install_without_python(self):
         (self.repo / 'Cargo.toml').write_text('[workspace.package]\nversion = "0.8.0"\n')
         self.commit()
@@ -269,7 +380,8 @@ esac
             self.assertFalse((target / 'uninstall.sh').exists())
             self.assertEqual((target / 'tools/uninstall.sh').read_bytes(),
                              (ROOT / 'tools/uninstall.sh').read_bytes())
-            prompt = (target / 'plugin/I18n.js').read_text()
+            ui = Path(json.loads((target / 'manifest.json').read_text())['entryPoints']['barWidget']).parent
+            prompt = (target / ui / 'I18n.js').read_text()
             self.assertIn('~/.config/omarchy/plugins/kdk.omavless/docs/user/USER_AGENT_GUIDE.md', prompt)
             self.assertTrue((target / 'docs/user/USER_AGENT_GUIDE.md').is_file())
             self.assertIn('Help a user operate OmaVLESS',

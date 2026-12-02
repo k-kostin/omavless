@@ -34,7 +34,7 @@ Item {
   readonly property bool busy: probing || probe.running || launching || startApp.running || runtimeAttempt === "starting"
   readonly property bool reviewReady: setup.state === "ready" && setup.reviewCoreState === "ready"
     && !setup.busy && !setup.terminalOpened && !setup.nativeEffectBlocked
-  readonly property string script: String(Qt.resolvedUrl("setup-entry.sh")).replace(/^file:\/\//, "")
+  readonly property string script: String(Qt.resolvedUrl("../plugin/setup-entry.sh")).replace(/^file:\/\//, "")
   readonly property var focusTargets: requirements.focusTargets.concat([reviewTerminalButton, reviewCheckButton, reviewGuideButton, removeButton, closeButton])
   implicitHeight: content.implicitHeight
   signal ready(bool runtimeResumed)

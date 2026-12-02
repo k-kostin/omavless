@@ -43,7 +43,8 @@ class MarketplaceSetupTests(unittest.TestCase):
         self.env = {"PATH": "/usr/bin:/bin", "HOME": str(self.directory),
                     "TEST_DIR": str(self.directory)}
 
-    def run_shell(self, code, input="", *, production_pair_presence=False):
+    def run_shell(self, code, input="", *, production_pair_presence=False, production_login_state=False,
+                  production_runtime_state=False):
         prefix = '''
 source "$1"
 setup_dir="$TEST_DIR"
@@ -57,7 +58,6 @@ dns_package_registered() { return 1; }
 installed_pair_delivery() { echo current; }
 fresh_user_runtime_absent() { return 0; }
 pair_selection_status() { return 1; }
-user_runtime_stopped() { return 0; }
 system_broker_idle() { return 1; }
 system_broker_available() { return 1; }
 system_broker_stopped() { return 1; }
@@ -71,6 +71,10 @@ curl() { echo UNEXPECTED_NETWORK_EFFECT >&2; return 99; }
 '''
         if not production_pair_presence:
             prefix += '\npair_installed() { return 1; }\n'
+        if not production_login_state:
+            prefix += '\nruntime_login_start_state() { echo enabled; }\n'
+        if not production_runtime_state:
+            prefix += '\nuser_runtime_stopped() { return 0; }\nuser_runtime_running() { return 1; }\n'
         return subprocess.run(["/bin/bash", "-c", prefix + code, "test", str(SCRIPT)],
                               env=self.env, input=input, text=True, capture_output=True,
                               timeout=10, check=False)
@@ -143,6 +147,7 @@ enroll_uid() { echo UNEXPECTED_ENROLL >> "$TEST_DIR/trace"; return 99; }
 start_broker() { echo UNEXPECTED_START >> "$TEST_DIR/trace"; return 99; }
 package_install() { echo UNEXPECTED_INSTALL >> "$TEST_DIR/trace"; return 99; }
 enable_runtime() { echo enable >> "$TEST_DIR/trace"; }
+runtime_login_start_state() { echo enabled; }
 native() {
   echo "$*" >> "$TEST_DIR/trace"
   case "$*" in
@@ -490,6 +495,7 @@ system_broker_available() { return 0; }
 native_target() { echo rust; }
 pair_selection_status() { echo '{"schemaVersion":1,"scope":"local_pair_only","selected":true}'; }
 user_runtime_stopped() { return 1; }
+user_runtime_running() { return 0; }
 '''
         self.assertEqual(self.run_shell(fixture + "setup_status").stdout, "ready\n")
         self.assertEqual(self.run_shell(fixture + '''
@@ -558,6 +564,7 @@ no_broker_socket() { return 0; }
                 for available in (False, True):
                     code = fixture + f'''
 user_runtime_stopped() {{ return {0 if stopped else 1}; }}
+user_runtime_running() {{ return {1 if stopped else 0}; }}
 system_broker_available() {{ return {0 if broker else 1}; }}
 pair_update_available() {{ return {0 if available else 1}; }}
 setup_status
@@ -656,6 +663,243 @@ setup_status
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.stderr, "")
+
+    def test_completed_update_can_restore_login_startup_with_explicit_consent(self):
+        # Shut down has already erased the pre-update enabled state. The
+        # completion must offer a new choice, not infer it from VPN startup.
+        code = '''
+setup_status() { echo needs_runtime_start; }
+runtime_login_start_state() {
+  if [[ -f "$TEST_DIR/login-enabled" ]]; then echo enabled; else echo disabled; fi
+}
+enable_runtime() { echo enable >> "$TEST_DIR/login-trace"; touch "$TEST_DIR/login-enabled"; }
+setup_completion
+'''
+        status, output = self.run_terminal(code, 'LOGIN\n')
+        self.assertEqual(status, 0, output)
+        self.assertTrue((self.directory / 'login-enabled').exists(), output)
+        self.assertEqual((self.directory / 'login-trace').read_text(), 'enable\n')
+        self.assertIn('VPN login autoconnect', output)
+
+    def test_setup_read_failure_is_not_ready_and_cannot_skip_login_choice(self):
+        code = '''
+native_present() { return 0; }
+native_target() { echo rust; }
+package_installed() { echo "omavless $package_version-1"; }
+pair_installed() { return 0; }
+pair_selection_status() { echo '{"schemaVersion":1,"scope":"local_pair_only","selected":true}'; }
+system_broker_available() { return 0; }
+timeout() { return 1; }
+setup_status
+setup_completion
+'''
+        result = self.run_shell(code, production_runtime_state=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stdout, 'needs_attention\n')
+
+    def test_setup_runtime_classification_requires_positive_systemd_facts(self):
+        for active, sub, pid, expected in [
+            ('inactive', 'dead', '0', 'needs_runtime_start'),
+            ('active', 'running', '123', 'ready'),
+            ('active', 'running', '0', 'needs_attention'),
+            ('activating', 'start', '123', 'needs_attention'),
+            ('failed', 'failed', '0', 'needs_attention'),
+        ]:
+            with self.subTest(active=active, sub=sub, pid=pid):
+                code = f'''
+native_present() {{ return 0; }}
+native_target() {{ echo rust; }}
+package_installed() {{ echo "omavless $package_version-1"; }}
+pair_installed() {{ return 0; }}
+pair_selection_status() {{ echo '{{"schemaVersion":1,"scope":"local_pair_only","selected":true}}'; }}
+system_broker_available() {{ return 0; }}
+runtime_start_available() {{ return 0; }}
+timeout() {{
+  [[ "$*" == '8 /usr/bin/systemctl --user show omavless-runtime.service --no-pager -p LoadState -p ActiveState -p SubState -p MainPID' ]] || return 99
+  printf '%s\\n' LoadState=loaded ActiveState={active} SubState={sub} MainPID={pid}
+}}
+setup_status
+'''
+                result = self.run_shell(code, production_runtime_state=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected + '\n')
+
+    def test_login_typo_can_be_corrected_in_the_same_prompt(self):
+        code = '''
+setup_status() { echo needs_runtime_start; }
+runtime_login_start_state() {
+  if [[ -f "$TEST_DIR/login-enabled" ]]; then echo enabled; else echo disabled; fi
+}
+enable_runtime() { echo enable >> "$TEST_DIR/login-trace"; touch "$TEST_DIR/login-enabled"; }
+setup_completion
+'''
+        status, output = self.run_terminal(code, 'login\nLOGIN\n')
+        self.assertEqual(status, 0, output)
+        self.assertTrue((self.directory / 'login-enabled').exists())
+        self.assertEqual((self.directory / 'login-trace').read_text(), 'enable\n')
+
+    def test_login_eof_does_not_misreport_completed_dns_setup_as_failed(self):
+        code = '''
+setup_status() { echo needs_runtime_start; }
+runtime_login_start_state() { echo disabled; }
+enable_runtime() { echo unexpected >> "$TEST_DIR/login-trace"; return 99; }
+setup_completion
+'''
+        status, output = self.run_terminal(code, '\x04')
+        self.assertEqual(status, 0, output)
+        self.assertIn('No login startup choice was received', output)
+        self.assertIn('Setup is complete', output)
+        self.assertFalse((self.directory / 'login-trace').exists())
+
+    def test_completion_keeps_enabled_or_explicitly_session_only_startup(self):
+        for state, answer in [('enabled', ''), ('disabled', '\n'), ('disabled', 'LOGIN; false\n\n')]:
+            with self.subTest(state=state, answer=answer):
+                code = f'''
+setup_status() {{ echo needs_runtime_start; }}
+runtime_login_start_state() {{ echo {state}; }}
+enable_runtime() {{ echo unexpected >> "$TEST_DIR/login-trace"; return 99; }}
+setup_completion
+'''
+                status, output = self.run_terminal(code, answer)
+                self.assertEqual(status, 0, output)
+                self.assertFalse((self.directory / 'login-trace').exists())
+                self.assertEqual('type LOGIN' in output, state == 'disabled')
+
+    def test_login_startup_rechecks_setup_and_enablement_after_consent(self):
+        for drift in ['setup', 'preference', 'query-failed']:
+            with self.subTest(drift=drift):
+                marker = self.directory / 'login-queried'
+                marker.unlink(missing_ok=True)
+                code = f'''
+setup_status() {{
+  if [[ '{drift}' == setup && -f "$TEST_DIR/login-queried" ]]; then echo needs_attention;
+  else echo needs_runtime_start; fi
+}}
+runtime_login_start_state() {{
+  if [[ ! -f "$TEST_DIR/login-queried" ]]; then touch "$TEST_DIR/login-queried"; echo disabled;
+  elif [[ '{drift}' == query-failed ]]; then return 1;
+  else echo enabled; fi
+}}
+enable_runtime() {{ echo unexpected >> "$TEST_DIR/login-trace"; return 99; }}
+setup_completion
+'''
+                status, output = self.run_terminal(code, 'LOGIN\n')
+                self.assertEqual(status, 1, output)
+                self.assertFalse((self.directory / 'login-trace').exists())
+
+    def test_login_startup_uncertain_result_is_not_retried_or_rolled_back(self):
+        for failure in ['effect-error', 'readback-error']:
+            with self.subTest(failure=failure):
+                (self.directory / 'login-enabled').unlink(missing_ok=True)
+                (self.directory / 'login-trace').unlink(missing_ok=True)
+                code = f'''
+setup_status() {{ echo needs_runtime_start; }}
+runtime_login_start_state() {{
+  if [[ ! -f "$TEST_DIR/login-enabled" ]]; then echo disabled;
+  elif [[ '{failure}' == readback-error ]]; then return 1;
+  else echo enabled; fi
+}}
+enable_runtime() {{
+  echo enable >> "$TEST_DIR/login-trace"; touch "$TEST_DIR/login-enabled"
+  [[ '{failure}' != effect-error ]]
+}}
+setup_completion
+'''
+                status, output = self.run_terminal(code, 'LOGIN\n')
+                self.assertEqual(status, 1, output)
+                self.assertIn('It may have applied. Do not repeat setup', output)
+                self.assertEqual((self.directory / 'login-trace').read_text(), 'enable\n')
+                self.assertTrue((self.directory / 'login-enabled').exists())
+
+    def test_dns_continuations_offer_login_only_after_success(self):
+        for action, answer, expected in [
+            ('resume-dns', 'START\nSELECT\nLOGIN\n',
+             ['metadata', 'start-existing', 'dns-pair prepare-template', 'dns-pair select', 'enable']),
+            ('resume-dns', 'FIRST\nDNS\nLOGIN\n',
+             ['first-enroll', 'start-first', 'dns-pair prepare-template', 'dns-pair select', 'enable']),
+            ('start-broker', 'LOGIN\n', ['metadata', 'start-existing', 'enable']),
+            ('finish-selection', 'SELECT\nLOGIN\n',
+             ['dns-pair prepare-template', 'dns-pair select', 'enable']),
+        ]:
+            with self.subTest(action=action, answer=answer):
+                for name in ['trace', 'selected', 'broker-started', 'login-enabled']:
+                    (self.directory / name).unlink(missing_ok=True)
+                code = self.pending_dns_fixture() + '''
+runtime_login_start_state() {
+  if [[ -f "$TEST_DIR/login-enabled" ]]; then echo enabled; else echo disabled; fi
+}
+enable_runtime() { echo enable >> "$TEST_DIR/trace"; touch "$TEST_DIR/login-enabled"; }
+'''
+                if action == 'start-broker':
+                    code += '''
+pair_selected() { return 0; }
+setup_status() {
+  if [[ -f "$TEST_DIR/broker-started" ]]; then echo needs_runtime_start;
+  else echo needs_broker_stopped; fi
+}
+'''
+                elif action == 'finish-selection':
+                    (self.directory / 'broker-started').touch()
+                    code += '''
+setup_status() {
+  if [[ -f "$TEST_DIR/selected" ]]; then echo needs_runtime_start;
+  else echo needs_selection; fi
+}
+'''
+                status, output = self.run_terminal(code + f'\nsetup_main {action} en\n', answer)
+                self.assertEqual(status, 0, output)
+                self.assertEqual((self.directory / 'trace').read_text().splitlines(), expected)
+                self.assertFalse((self.directory / 'omavless-first-run.lock').exists())
+                self.assertEqual((self.directory / '.config/omavless/profiles.json').read_text(),
+                                 'synthetic existing profile data')
+
+    def test_failed_dns_continuation_does_not_offer_or_enable_login_startup(self):
+        code = self.pending_dns_fixture() + '''
+existing_enrollment_metadata() { return 1; }
+runtime_login_start_state() { echo unexpected >> "$TEST_DIR/login-trace"; return 99; }
+enable_runtime() { echo unexpected >> "$TEST_DIR/login-trace"; return 99; }
+setup_main resume-dns en
+'''
+        status, output = self.run_terminal(code, 'START\nLOGIN\n')
+        self.assertEqual(status, 1, output)
+        self.assertNotIn('type LOGIN', output)
+        self.assertFalse((self.directory / 'login-trace').exists())
+        self.assertFalse((self.directory / 'omavless-first-run.lock').exists())
+
+    def test_login_completion_prompt_is_localized_without_translating_consent(self):
+        for locale, expected in [('en', 'Application login startup is off.'),
+                                 ('ru', 'Запуск приложения при входе выключен.')]:
+            with self.subTest(locale=locale):
+                code = f'''
+setup_locale={locale}
+setup_status() {{ echo needs_runtime_start; }}
+runtime_login_start_state() {{ echo disabled; }}
+enable_runtime() {{ echo unexpected >> "$TEST_DIR/login-trace"; return 99; }}
+setup_completion
+'''
+                status, output = self.run_terminal(code, '\n')
+                self.assertEqual(status, 0, output)
+                self.assertIn(expected, output)
+                self.assertIn('LOGIN', output)
+                self.assertFalse((self.directory / 'login-trace').exists())
+
+    def test_ordinary_rust_preparation_never_reenables_login_startup(self):
+        result = self.run_shell('native_target() { echo rust; }; prepare_application')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('UNEXPECTED_ENABLE_EFFECT', result.stderr)
+
+    def test_runtime_login_start_state_is_closed_and_read_only(self):
+        for state in ['enabled', 'disabled', 'masked', 'enabled-runtime', 'static', 'not-found', '']:
+            with self.subTest(state=state):
+                result = self.run_shell(f'''
+timeout() {{
+  [[ "$*" == '8 /usr/bin/systemctl --user show omavless-runtime.service --no-pager -p UnitFileState --value' ]] || return 99
+  printf '%s\\n' '{state}'
+}}
+runtime_login_start_state
+''', production_login_state=True)
+                self.assertEqual(result.returncode, 0 if state in ['enabled', 'disabled'] else 1)
+                self.assertEqual(result.stdout, state + '\n' if state in ['enabled', 'disabled'] else '')
 
     def test_component_presence_projection_is_closed(self):
         for state in ("ready", "needs_package", "needs_activation", "needs_companion",
@@ -1412,6 +1656,7 @@ package_installed() { echo "omavless $package_version-1"; }
 runtime_start_available() { return 1; }
 installed_pair_delivery() { echo current; }
 user_runtime_stopped() { [[ ! -f "$TEST_DIR/activated" ]]; }
+user_runtime_running() { [[ -f "$TEST_DIR/activated" ]]; }
 enroll_uid() { echo enroll >> "$TEST_DIR/trace"; touch "$TEST_DIR/enrolled"; }
 start_broker() { echo start >> "$TEST_DIR/trace"; touch "$TEST_DIR/broker-started"; }
 system_broker_idle() {

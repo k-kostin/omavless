@@ -6,6 +6,7 @@ are harmless stubs; no real user store, shell, service, network or auth command
 can be reached. Source and artifact installs are native-only; no GTK fallback.
 """
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import tempfile
@@ -36,7 +37,8 @@ class InstallPickerPolicyTests(unittest.TestCase):
             "PATH": str(self.bin), "TEST_TRACE": str(self.trace),
             "TEST_OWNER": "rust", "TEST_OWNER_EXIT": "0", "TEST_GTK_EXIT": "0",
         }
-        for utility in ("dirname", "mkdir", "mktemp", "cp", "chmod", "mv", "rm"):
+        for utility in ("dirname", "mkdir", "mktemp", "cp", "chmod", "mv", "rm",
+                        "find", "sort", "stat", "sha256sum", "jq"):
             (self.bin / utility).symlink_to("/usr/bin/" + utility)
         self.stub("omarchy", '''
 printf 'omarchy:%s:%s\\n' "$1" "$2" >> "$TEST_TRACE"
@@ -83,7 +85,8 @@ exit "$TEST_OWNER_EXIT"
         self.assertEqual([p.name for p in (self.target / "tools").iterdir()], ["uninstall.sh"])
         # Help must work after the actual full-source installer, not just the
         # generated main export. Developer AGENTS must not become a user entry.
-        prompt = (self.target / "plugin/I18n.js").read_text()
+        ui = Path(json.loads((self.target / "manifest.json").read_text())['entryPoints']['barWidget']).parent
+        prompt = (self.target / ui / "I18n.js").read_text()
         self.assertIn("~/.config/omarchy/plugins/kdk.omavless/docs/user/USER_AGENT_GUIDE.md", prompt)
         self.assertEqual((self.target / "docs/user/USER_AGENT_GUIDE.md").read_bytes(),
                          (INSTALLER.parent / "docs/user/USER_AGENT_GUIDE.md").read_bytes())
@@ -98,8 +101,9 @@ exit "$TEST_OWNER_EXIT"
         (self.bin / "python3").unlink()
         output, calls = self.run_install("--native-only")
         self.assert_missing(output)
-        self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "native:plugin:target"])
-        self.assertTrue((self.target / "plugin/Panel.qml").is_file())
+        self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "omarchy:plugin:validate", "native:plugin:target"])
+        entry = json.loads((self.target / "manifest.json").read_text())['entryPoints']['barWidget']
+        self.assertTrue((self.target / entry).is_file())
         self.assertEqual(list(self.target.rglob("*.py")), [])
 
     def test_default_install_is_native_only_and_cleans_legacy_remnants(self):
@@ -108,7 +112,7 @@ exit "$TEST_OWNER_EXIT"
         (self.bin / "python3").unlink()
         output, calls = self.run_install()
         self.assert_missing(output)
-        self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "native:plugin:target"])
+        self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "omarchy:plugin:validate", "native:plugin:target"])
         self.assertEqual(list(self.target.rglob("*.py")), [])
 
     def test_install_preserves_exact_helper_and_excludes_development_roots(self):
@@ -117,6 +121,7 @@ exit "$TEST_OWNER_EXIT"
             "backend.sh", "manifest.json", "preview.png", "LICENSE",
             "THIRD_PARTY_NOTICES.md", "README.md", "CHANGELOG.md",
             "plugin", "templates", "docs", "tools",
+            Path(json.loads((self.target / "manifest.json").read_text())["entryPoints"]["barWidget"]).parent.name,
         })
 
     def test_missing_helper_copy_fails_before_replacing_existing_widget(self):
@@ -211,7 +216,7 @@ if [ -f "$TEST_TRACE" ]; then printf 'legacy\\n'; else printf 'rust\\n'; fi
     def test_native_does_not_claim_successful_python_gtk_as_a_picker(self):
         output, calls = self.run_install()
         self.assert_missing(output)
-        self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "native:plugin:target"])
+        self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "omarchy:plugin:validate", "native:plugin:target"])
 
     def test_native_reporting_works_with_python_executable_absent(self):
         (self.bin / "python3").unlink()
@@ -225,7 +230,7 @@ if [ -f "$TEST_TRACE" ]; then printf 'legacy\\n'; else printf 'rust\\n'; fi
             try:
                 output, calls = self.run_install()
                 self.assertNotIn(MISSING, output)
-                self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "native:plugin:target"])
+                self.assertEqual(calls, ["native:plugin:target", "omarchy:plugin:validate", "omarchy:plugin:validate", "native:plugin:target"])
             finally:
                 (self.bin / picker).unlink()
 
