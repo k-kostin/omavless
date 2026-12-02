@@ -155,6 +155,26 @@ The historical marketplace snapshot is unchanged.
 
 ## Offline artifact assembly
 
+### Warm-shell frontend updates
+
+Both the frontend archive and generated Git distribution place the complete
+QML/local-JavaScript graph in one `qml-<sha256>/` directory selected by the
+manifest. The digest covers sorted canonical paths, bytes and executable modes.
+Only the current graph is shipped: no historical copies or symlink aliases.
+Canonical development sources remain under `plugin/`; the Python-free source
+installer applies the same projection. Shell helpers retain fixed `plugin/`
+paths. A changed graph consequently has new Qt import URLs even within an
+already running shell, including same-version updates.
+
+Keep the archive-installer and Git fast-forward regression tests running a real
+warm Qt engine: load OLD sibling JavaScript, update through the delivery entry,
+then require NEW in that same engine without restarting it. A rescan exit status
+or on-disk hashes alone cannot establish that the updated code was loaded.
+Reject incomplete or modified generated namespaces before replacing the live
+plugin. Installed acceptance additionally checks normal panel close/reopen and
+preservation of shell/runtime identity and the owner's network state. Do not
+add a whole-shell restart as an update prerequisite or a recovery success claim.
+
 For the separately owner-selected unpublished0.9.9 **installation** path, see
 [offline candidate setup](../../docs/development/OFFLINE_CANDIDATE_SETUP.md).
 Its explicit committed channel uses local exact-pin archives and ordinary

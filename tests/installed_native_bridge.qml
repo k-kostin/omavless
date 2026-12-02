@@ -1,6 +1,7 @@
 // TEST TOOL ONLY. Actual installed Service; no fake backend, socket or responses.
 import QtQuick
 import Quickshell
+import Quickshell.Io
 
 ShellRoot {
     id: test
@@ -157,10 +158,16 @@ ShellRoot {
             deadline.stop()
         }
     }
-    Component.onCompleted: {
+    function loadInstalledService(raw) {
+        if (service || failed) return
         if (Quickshell.env("HOME") !== "/home/omavless-r6-domain"
             || !scratch.startsWith("/home/omavless-r6-domain/bridge-evidence.")) { fail(); return }
-        var component = Qt.createComponent("file:///home/omavless-r6-domain/.config/omarchy/plugins/kdk.omavless/plugin/Service.qml")
+        var metadata
+        try { metadata = JSON.parse(String(raw)) } catch (_) { fail(); return }
+        var entry = metadata && metadata.entryPoints && metadata.entryPoints.barWidget
+        if (typeof entry !== "string" || !/^(plugin|qml-[0-9a-f]{64})\/Panel\.qml$/.test(entry)) { fail(); return }
+        var directory = entry.slice(0, entry.lastIndexOf("/"))
+        var component = Qt.createComponent("file:///home/omavless-r6-domain/.config/omarchy/plugins/kdk.omavless/" + directory + "/Service.qml")
         if (component.status !== Component.Ready) { fail(); return }
         service = component.createObject(test, {panelVisible:true})
         if (!service) { fail(); return }
@@ -169,6 +176,12 @@ ShellRoot {
             subscriptionEditing = editing
             subscriptionReady = true
         })
+    }
+    FileView {
+        path: "/home/omavless-r6-domain/.config/omarchy/plugins/kdk.omavless/manifest.json"
+        printErrors: false
+        onLoaded: test.loadInstalledService(text())
+        onLoadFailed: test.fail()
     }
     Timer { id: poll; interval: 100; repeat: true; running: true; onTriggered: { try { test.check() } catch (_) { test.fail() } } }
     Timer { id: deadline; interval: 120000; running: true; onTriggered: test.fail() }

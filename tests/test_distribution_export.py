@@ -10,12 +10,14 @@ from pathlib import Path
 import re
 import runpy
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import urllib.error
 from unittest.mock import MagicMock, patch
+from tests.warm_qml import warm_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('distribution', ROOT / 'packaging/release/export-distribution.py')
@@ -28,6 +30,58 @@ BOOT_SPEC.loader.exec_module(BOOT)
 
 
 class DistributionTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('qs'), 'real Quickshell required for warm Git-update regression')
+    def test_exported_git_fast_forward_loads_new_js_in_the_same_engine(self):
+        self.write('plugin/Panel.qml', b'import QtQml\nimport "ReloadSentinel.js" as State\n'
+                   b'QtObject { property string generation: State.generation }\n')
+        self.write('plugin/ReloadSentinel.js', b'var generation = "OLD";\n')
+        self.sha = self.commit()
+        self.export()
+        live = self.output
+
+        def git(*args):
+            return subprocess.check_output(['git', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
+                '-c', 'commit.gpgsign=false', '-c', 'user.name=Synthetic',
+                '-c', 'user.email=synthetic@example.invalid', '-C', str(live), *args],
+                stderr=subprocess.DEVNULL)
+
+        def entry():
+            return live / json.loads((live / 'manifest.json').read_text())['entryPoints']['barWidget']
+
+        git('init', '-q')
+        git('add', '.')
+        git('commit', '-qm', 'old generated distribution')
+        old_commit = git('rev-parse', 'HEAD').decode().strip()
+        old_version = json.loads((live / 'manifest.json').read_text())['version']
+        with warm_engine(self.base) as generation:
+            old_entry = entry()
+            self.assertEqual(generation(old_entry), (0, 'OLD'))
+            self.write('plugin/ReloadSentinel.js', b'var generation = "NEW";\n')
+            self.sha = self.commit()
+            updated = self.base / 'new-export'
+            updated.mkdir(mode=0o700)
+            EXPORT.export(self.repo, self.sha, updated)
+            # Two tiny synthetic distribution commits; exercise the same
+            # ff-only file transition as ordinary plugin update, not install.sh.
+            for path in live.iterdir():
+                if path.name == '.git':
+                    continue
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+            shutil.copytree(updated, live, dirs_exist_ok=True)
+            git('add', '-A')
+            git('commit', '-qm', 'new generated distribution')
+            new_commit = git('rev-parse', 'HEAD').decode().strip()
+            git('checkout', '-q', old_commit)
+            self.assertEqual(generation(entry()), (0, 'OLD'))
+            git('merge', '--ff-only', new_commit)
+            self.assertEqual(json.loads((live / 'manifest.json').read_text())['version'], old_version)
+            self.assertNotEqual(entry(), old_entry)
+            self.assertEqual(generation(entry()), (0, 'NEW'))
+            self.assertEqual(len(list(live.glob('qml-*'))), 1)
+
     def setUp(self):
         cache = Path.home() / '.cache'
         cache.mkdir(exist_ok=True)
@@ -46,7 +100,7 @@ class DistributionTests(unittest.TestCase):
         for name in ('plugin/Panel.qml', 'plugin/SetupPage.qml'):
             self.write(name, ('Qt.openUrlExternally("' + EXPORT.WEB +
                               'main/docs/user/NATIVE_INSTALL.md")\n').encode())
-        self.write('manifest.json', b'{"version":"0.9.8"}')
+        self.write('manifest.json', b'{"version":"0.9.8","entryPoints":{"barWidget":"plugin/Panel.qml"}}')
         guide = '\n'.join('## ' + title for title in ('Install', 'Updates', 'Connect and disconnect', 'Help'))
         self.write('docs/user/NATIVE_INSTALL.md', guide.encode())
         self.write('docs/user/USER_AGENT_GUIDE.md',
@@ -399,7 +453,7 @@ curl() {
 
     def test_product_version_disagreement_fails(self):
         self.localized_guide_fixture(version='0.9.9')
-        self.write('manifest.json', b'{"version":"0.9.9"}')
+        self.write('manifest.json', b'{"version":"0.9.9","entryPoints":{"barWidget":"plugin/Panel.qml"}}')
         self.sha = self.commit()
         with self.assertRaisesRegex(ValueError, 'product version'):
             self.export()

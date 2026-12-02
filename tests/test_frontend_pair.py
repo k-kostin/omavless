@@ -111,7 +111,7 @@ class FrontendPairTests(unittest.TestCase):
             'Cargo.toml':'[workspace.package]\nversion = "0.8.0"\n', 'Cargo.lock':'locked',
             'crates/runtime.rs':'accepted runtime', 'templates/default.yaml':'accepted template',
             'LICENSE':'MIT', 'THIRD_PARTY_NOTICES.md':'notices', 'README.md':'intro',
-            'manifest.json':'{"version":"0.8.0"}', 'backend.sh':'exit 0', 'install.sh':'exit 0',
+            'manifest.json':'{"version":"0.8.0","entryPoints":{"barWidget":"plugin/Panel.qml"}}', 'backend.sh':'exit 0', 'install.sh':'exit 0',
             'plugin/Panel.qml':'accepted UI', 'packaging/release/install-frontend.sh':'exit 0',
             'tools/uninstall.sh':'reviewed standalone removal helper',
             'packaging/release/FRONTEND_README.md':'candidate', 'packaging/arch/README.md':'payload docs',

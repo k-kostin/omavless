@@ -337,6 +337,10 @@ def compose(root, sha):
     links(root, sha, tree, entries)
     if guides is not None:
         guide_structure(entries, guides)
+    spec = importlib.util.spec_from_file_location('distribution_frontend', ROOT / TOOLS[2])
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    entries = release.project_frontend(entries)
     members = inventory(entries)
     record = {'schemaVersion': 1, 'kind': 'omavless-stable-distribution', 'repository': REPO,
               'sourceCommit': sha, 'sourceTree': git(root, 'rev-parse', sha + '^{tree}').decode().strip(),

@@ -40,7 +40,7 @@ mkdir -p "$plugins_dir"
 # watches enabled local plugins recursively; copying these files directly into
 # $target causes one hot reload per file and can race QML object destruction
 # against creation. A hidden sibling is ignored by plugin discovery and can be
-# moved into place in one operation once the old instance is disabled.
+# moved into place in one operation, preserving the existing enabled state.
 stage="$(mktemp -d "$plugins_dir/.kdk.omavless.install.XXXXXX")"
 backup=""
 
@@ -62,6 +62,63 @@ cp -a \
   "$plugin_dir/CHANGELOG.md" \
   "$stage/"
 cp -a "$plugin_dir/plugin" "$stage/plugin"
+
+# A successful rescan does not invalidate Qt's live imported-JavaScript cache.
+# Deliver exactly one immutable URL namespace for the WHOLE QML/JS graph. The
+# source tree remains canonical; generated Git/archive deliveries already carry
+# the same projection. Keep fixed shell-helper paths under plugin/ (no symlinks).
+ui_list="$stage/.qml-members"
+ui_fingerprint() {
+  local LC_ALL=C directory="$1" kind="${2:-canonical}" member relative mode hash unexpected
+  [[ -d "$directory" && ! -L "$directory" ]] || return 1
+  unexpected=$(find "$directory" \( -type l -o -name qmldir \) -print -quit) || return 1
+  [[ -z "$unexpected" ]] || return 1
+  if [[ "$kind" == generated ]]; then
+    unexpected=$(find "$directory" ! -type d ! \( -type f \( -name '*.qml' -o -name '*.js' \) \) -print -quit) || return 1
+    [[ -z "$unexpected" ]] || return 1
+  fi
+  (cd "$directory" && find . ! -type d \( -name '*.qml' -o -name '*.js' \) -print0 \
+    | LC_ALL=C sort -z) > "$ui_list" || return 1
+  [[ -s "$ui_list" ]] || return 1
+  (
+    while IFS= read -r -d '' member; do
+      relative=${member#./}
+      [[ "$relative" =~ ^[A-Za-z0-9_./-]+\.(qml|js)$ && "/$relative/" != */../* \
+         && -f "$directory/$relative" && ! -L "$directory/$relative" ]] || exit 1
+      mode=$(stat -c %a -- "$directory/$relative") || exit 1
+      if (( (8#$mode & 0111) != 0 )); then mode=755; else mode=644; fi
+      hash=$(sha256sum < "$directory/$relative") || exit 1
+      printf '%s %s plugin/%s\n' "$mode" "${hash%% *}" "$relative"
+    done < "$ui_list"
+  ) | sha256sum
+}
+entry=$(jq -er '.entryPoints.barWidget' "$stage/manifest.json")
+if [[ "$entry" == plugin/Panel.qml ]]; then
+  # Direct full-source install, using the same digest framing as the exporter.
+  ui_hash=$(ui_fingerprint "$stage/plugin")
+  ui_namespace="qml-${ui_hash%% *}"
+  mkdir -- "$stage/$ui_namespace"
+  while IFS= read -r -d '' member; do
+    relative=${member#./}
+    mkdir -p -- "$stage/$ui_namespace/$(dirname -- "$relative")"
+    mv -- "$stage/plugin/$relative" "$stage/$ui_namespace/$relative"
+  done < "$ui_list"
+  jq --arg entry "$ui_namespace/Panel.qml" '.entryPoints.barWidget = $entry' \
+    "$stage/manifest.json" > "$stage/.manifest.json"
+  chmod 644 -- "$stage/.manifest.json"
+  mv -- "$stage/.manifest.json" "$stage/manifest.json"
+elif [[ "$entry" =~ ^(qml-[0-9a-f]{64})/Panel\.qml$ ]]; then
+  ui_namespace=${BASH_REMATCH[1]}
+  cp -a -- "$plugin_dir/$ui_namespace" "$stage/$ui_namespace"
+  ui_hash=$(ui_fingerprint "$stage/$ui_namespace" generated)
+  [[ "$ui_namespace" == "qml-${ui_hash%% *}" ]] || exit 1
+  [[ -z $(find "$stage/plugin" -type f \( -name '*.qml' -o -name '*.js' \) -print -quit) ]] || exit 1
+else
+  echo 'The frontend QML entry point is not supported. Nothing was installed.' >&2
+  exit 1
+fi
+[[ -f "$stage/$ui_namespace/Panel.qml" && ! -L "$stage/$ui_namespace/Panel.qml" ]] || exit 1
+rm -- "$ui_list"
 mkdir -p "$stage/templates"
 cp -a "$plugin_dir/templates/." "$stage/templates/"
 mkdir -p "$stage/docs"
@@ -71,6 +128,7 @@ cp -a "$plugin_dir/docs/user" "$stage/docs/user"
 mkdir -p "$stage/tools"
 cp -a "$plugin_dir/tools/uninstall.sh" "$stage/tools/uninstall.sh"
 chmod 755 "$stage/backend.sh"
+LC_ALL=C.UTF-8 omarchy plugin validate "$stage"
 
 # Refuse a revoked owner before replacing the installed tree. This does not
 # activate ownership; every later launcher invocation still checks canonically.

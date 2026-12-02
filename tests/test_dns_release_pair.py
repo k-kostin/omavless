@@ -105,7 +105,7 @@ class DnsReleasePairTests(unittest.TestCase):
             'Cargo.toml': '[workspace.package]\nversion = "0.9.0-rc.1"\n',
             'Cargo.lock': 'locked', 'crates/runtime.rs': 'runtime',
             'LICENSE': 'MIT', 'THIRD_PARTY_NOTICES.md': 'notices',
-            'manifest.json': '{"version":"0.9.0-rc.1"}',
+            'manifest.json': '{"version":"0.9.0-rc.1","entryPoints":{"barWidget":"plugin/Panel.qml"}}',
             'backend.sh': 'exit 0', 'install.sh': 'exit 0',
             'tools/uninstall.sh': 'reviewed standalone remover',
             'plugin/Panel.qml': 'Panel', 'plugin/runtime-release.json': self.pins(),
@@ -189,7 +189,7 @@ class DnsReleasePairTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.assembly(stable=True)  # An RC cannot masquerade as stable.
         self.write('Cargo.toml', '[workspace.package]\nversion = "0.9.8"\n')
-        self.write('manifest.json', '{"version":"0.9.8"}')
+        self.write('manifest.json', '{"version":"0.9.8","entryPoints":{"barWidget":"plugin/Panel.qml"}}')
         for path in ('plugin/runtime-release.json', 'plugin/dns-release.json'):
             self.write(path, json.dumps({'schemaVersion': 1, 'version': '0.9.8', 'packages': {}}))
         self.runtime = self.commit()
@@ -212,7 +212,7 @@ class DnsReleasePairTests(unittest.TestCase):
 
     def test_beta_pair_keeps_version_source_and_unpublished_boundaries(self):
         self.write('Cargo.toml', '[workspace.package]\nversion = "0.9.5-beta.1"\n')
-        self.write('manifest.json', '{"version":"0.9.5-beta.1"}')
+        self.write('manifest.json', '{"version":"0.9.5-beta.1","entryPoints":{"barWidget":"plugin/Panel.qml"}}')
         for path in ('plugin/runtime-release.json', 'plugin/dns-release.json'):
             self.write(path, json.dumps({'schemaVersion': 1, 'version': '0.9.5-beta.1', 'packages': {}}))
         self.runtime = self.commit()

@@ -56,6 +56,39 @@ def arch_version(value):
     return value.replace("-rc.", "rc").replace("-beta.", "beta")
 
 
+def project_frontend(entries):
+    """Give the complete QML/JS graph immutable URLs in delivered frontends.
+
+    Qt may retain imported scripts even after a component is unloaded/rescanned.
+    One content namespace changes both the panel URL and all relative imports.
+    Fixed plugin/ shell helpers keep their existing custody and support paths.
+    The framed digest is also implemented by the Python-free source installer.
+    """
+    ui = {name: value for name, value in entries.items()
+          if name.startswith('plugin/') and name.endswith(('.qml', '.js'))}
+    if any(name.startswith('plugin/') and name.split('/')[-1] == 'qmldir' for name in entries):
+        raise ValueError('unsupported QML resolution metadata')
+    if 'plugin/Panel.qml' not in ui:
+        raise ValueError('missing QML entry point')
+    manifest = json.loads(entries['manifest.json'][0])
+    if manifest.get('entryPoints') != {'barWidget': 'plugin/Panel.qml'}:
+        raise ValueError('unexpected source QML entry point')
+    framed = bytearray()
+    for name, (data, mode) in sorted(ui.items()):
+        if (not re.fullmatch(r'plugin/[A-Za-z0-9_./-]+\.(?:qml|js)', name)
+                or '..' in name.split('/') or mode not in (0o644, 0o755)):
+            raise ValueError('unsafe QML member')
+        framed.extend(f'{mode:o} {hashlib.sha256(data).hexdigest()} {name}\n'.encode())
+    namespace = 'qml-' + hashlib.sha256(framed).hexdigest()
+    result = {name: value for name, value in entries.items() if name not in ui}
+    for name, value in ui.items():
+        result[namespace + '/' + name.removeprefix('plugin/')] = value
+    manifest['entryPoints']['barWidget'] = namespace + '/Panel.qml'
+    result['manifest.json'] = ((json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode(),
+                               entries['manifest.json'][1])
+    return result
+
+
 def frontend(root, destination, expected, release_version, epoch):
     """Archive only reviewed Git blobs, not private/untracked working files."""
     records = git(root, "ls-tree", "-rz", "--full-tree", expected, "--", *FILES).split(b"\0")
@@ -98,6 +131,7 @@ def frontend(root, destination, expected, release_version, epoch):
                      "manifest.json", "plugin/Panel.qml", "tools/uninstall.sh"):
         if required not in entries:
             raise ValueError("incomplete frontend")
+    entries = project_frontend(entries)
     with tarfile.open(destination, "w:xz") as archive:
         for name, (data, mode) in sorted(entries.items()):
             member = tarfile.TarInfo("omavless-frontend/" + name)

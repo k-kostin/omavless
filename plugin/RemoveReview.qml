@@ -18,7 +18,7 @@ Item {
   property bool terminalOpened: false
   property bool launching: false
   property bool launchFailed: false
-  readonly property string script: String(Qt.resolvedUrl("remove-entry.sh")).replace(/^file:\/\//, "")
+  readonly property string script: String(Qt.resolvedUrl("../plugin/remove-entry.sh")).replace(/^file:\/\//, "")
   readonly property bool canLaunch: visible && blockReason() === ""
   readonly property alias flickable: removeScroll
   readonly property var focusTargets: [launchButton, terminalClosedButton, closeButton].filter(function(control) { return control.visible && control.enabled })

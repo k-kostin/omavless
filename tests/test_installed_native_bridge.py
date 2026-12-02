@@ -38,7 +38,10 @@ class InstalledBridgePolicyTests(unittest.TestCase):
 
     def test_real_service_without_mocked_boundary_or_vpn_actions(self):
         source = QML.read_text()
-        self.assertIn("/plugins/kdk.omavless/plugin/Service.qml", source)
+        self.assertIn("/plugins/kdk.omavless/manifest.json", source)
+        self.assertIn("metadata.entryPoints.barWidget", source)
+        self.assertIn("qml-[0-9a-f]{64}", source)
+        self.assertIn('directory + "/Service.qml"', source)
         self.assertNotRegex(source, r"service\.(?:backendPath|nativeSnapshot|nativeOwner|nativeObservation)\s*=")
         self.assertNotIn("requestNativeAction(\"connect\"", source)
         self.assertNotIn("requestNativeAction(\"disconnect\"", source)
