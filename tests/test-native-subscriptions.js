@@ -192,6 +192,30 @@ test('ordinary subscription failure is not styled as a fatal VPN failure on the 
   assert(line && line.includes('color: vless.nativeSubscriptionCode === "unknown" ? root.urgent : root.dim'));
   assert(line.includes('wrapMode: Text.Wrap'));
 });
+test('ordinary subscription refusal gives an EN/RU profile count and safe reasons',()=>{
+  const c=context();
+  assert(c.requestNativeSubscriptionAction('subscription-refresh','record','',''));
+  c.nativeActionStdout.text=JSON.stringify({api:'omavless.control',version:1,id:'synthetic',ok:false,revision:4,
+    error:{code:'invalid_argument',message:url,retryable:false,details:{importReasons:{unsupported_field:35,unsupported_option:1}}}});
+  c.actionExited(1);
+  const panel=fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
+  const start=panel.indexOf('  function nativeSubscriptionResultText(');
+  vm.runInContext(panel.slice(start,panel.indexOf('\n  }',start)+4),c);
+  c.I18n=require('../plugin/I18n.js');
+  c.vless=c;
+  c.textFor=(key,values)=>c.I18n.translate(key,c.uiLocale,values);
+  for(const [locale,total,fields,options] of [
+    ['en','Rejected profiles — 36','Profiles with unsupported fields — 35','Profiles with unsupported connection options — 1'],
+    ['ru','Отклонено профилей — 36','Профили с неподдерживаемыми параметрами — 35','Профили с неподдерживаемыми настройками подключения — 1']]){
+    c.uiLocale=locale;
+    const message=c.nativeSubscriptionResultText();
+    for(const text of [total,fields,options])assert(message.includes(text),text);
+    assert(!message.includes(url));
+    assert(!message.includes('invalid_argument'));
+  }
+  assert.equal(c.nativeSnapshot.revision,4);
+  assert.equal(c.saved,0);
+});
 test('private confirmation explanation has full width below URL controls',()=>{
   const prompt=fs.readFileSync(path.join(__dirname,'../plugin/SubscriptionPrompt.qml'),'utf8');
   const hint=prompt.match(/PlainText\s*\{\s*id: privateHint[\s\S]*?\n        \}/);

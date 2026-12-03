@@ -9670,6 +9670,82 @@ mod tests {
     }
 
     #[test]
+    fn subscription_socket_refuses_mixed_extensions_without_mutating_the_store() {
+        use omavless_domain::subscription_feed::PrivateSubscriptionBody;
+        use subscription_transport::SubscriptionTransportError;
+
+        type FeedResult = std::result::Result<PrivateSubscriptionBody, SubscriptionTransportError>;
+        struct MixedFeed;
+        impl subscription_transport::SubscriptionTransport for MixedFeed {
+            fn fetch(&self, _: &str) -> FeedResult {
+                let good = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=tcp";
+                PrivateSubscriptionBody::from_bytes(format!(
+                    "{good}\n{good}&mux=true&muxConcurrency=8\n{good}&x-durev-fixed=private-extension-value"
+                ).into_bytes()).map_err(|_| SubscriptionTransportError::Unavailable)
+            }
+        }
+        impl subscription_batch_work::BudgetedSubscriptionTransport for MixedFeed {
+            fn fetch_with_budget(&self, url: &str, _: Duration) -> FeedResult {
+                subscription_transport::SubscriptionTransport::fetch(self, url)
+            }
+        }
+
+        let base = tempfile::tempdir().unwrap();
+        let (owner, _, calls) = native_owner_fixture(base.path());
+        let baseline = calls.load(Ordering::Relaxed);
+        let store = base.path().join("config/profiles.json");
+        let before = fs::read(&store).unwrap();
+        let paths = RuntimePaths::below(&base.path().join("runtime"));
+        let mut server = RuntimeServer::bind(paths.clone()).unwrap();
+        server.register_native_owner(owner, MixedFeed);
+        let worker = thread::spawn(move || server.serve(Some(4)).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        for (action, extra) in [
+            (
+                "subscription-add",
+                json!({"name":"New","url":"https://feed.invalid/private-feed-token"}),
+            ),
+            (
+                "subscription-update",
+                json!({"subscriptionId":SUBSCRIPTION_ID,"name":"Changed","url":"https://feed.invalid/private-feed-token"}),
+            ),
+            (
+                "subscription-refresh",
+                json!({"subscriptionId":SUBSCRIPTION_ID}),
+            ),
+        ] {
+            let mut params = json!({"instanceId":hello["result"]["instanceId"],
+                "operationId":action,"expectedRevision":hello["revision"],"action":action});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let response = call_plugin_action(&paths, params).unwrap();
+            assert_eq!(response["ok"], false);
+            assert_eq!(response["revision"], hello["revision"]);
+            assert_eq!(response["error"]["code"], "invalid_argument");
+            assert_eq!(
+                response["error"]["details"],
+                json!({"importReasons":{"unsupported_field":1,"unsupported_option":1}})
+            );
+            let public = response.to_string();
+            for private in [
+                "fixture.invalid",
+                "22222222",
+                "private-feed-token",
+                "private-extension-value",
+                "x-durev-fixed",
+                "muxConcurrency",
+            ] {
+                assert!(!public.contains(private));
+            }
+            assert!(fs::read(&store).unwrap() == before);
+        }
+        worker.join().unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), baseline);
+    }
+
+    #[test]
     fn plugin_remote_subscriptions_fence_before_fetch_and_release_owner_during_http() {
         let base = temporary_base("plugin-remote-subscriptions");
         let (owner, _, _) = native_owner_fixture(&base);

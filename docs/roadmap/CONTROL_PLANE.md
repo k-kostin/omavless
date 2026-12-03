@@ -325,9 +325,10 @@ It accepts bounded raw newline-separated links or standard/URL-safe/wrapped
 Base64, using canonical supported-profile validation. Whole prose/JSON/YAML
 documents and mixed subscription-URL lists refuse. The existing 32-KiB input,
 1,024-line and 256-total-stored-profile bounds apply. Counts expose no links;
-unsupported/invalid entries are skipped only when the bundle contains a valid
-profile. Canonical duplicates are counted separately, including existing
-records; one UUID on different servers is not a duplicate.
+unsupported/invalid entries can be skipped when the bundle contains a valid
+profile, subject to the whole-import refusal below. Canonical duplicates are
+counted separately, including existing records. One UUID on different servers
+is not a duplicate.
 
 Development #256 adds an optional closed `skipReasons` object to the bundle
 preview. Its six keys are `unsupported_field`, `unsupported_transport`,
@@ -347,14 +348,17 @@ summary only on its successfully committed terminal operation record (maximum
 64 feeds × 1,024 candidates); failed/cancelled prefixes are not reported as saved.
 No new RPC, persisted profile field or independent cache is introduced.
 
-An all-rejected import/feed retains `invalid_argument` with optional
-`error.details = {"importReasons": COUNTERS}` (1–1,024 rejected candidates).
-The producer and validator share this exact allowlist; other error codes and
-arbitrary details remain refused. All-rejected refresh preserves the old private
-store, timestamp and revision. A failed refresh-all may show only its original
-rejected-feed reasons, not the uncommitted preceding prefix. Remote feed scanning
-still ignores unknown schemes before canonical decoding; it does not promise an
-unsupported-protocol count for text it never treated as a profile candidate.
+A refused import/feed retains `invalid_argument` with optional
+`error.details = {"importReasons": COUNTERS}` (1–1,024 rejected or duplicate
+candidates). Recognized but unsupported VLESS multiplexing (`mux`,
+`muxConcurrency`) and provider extensions (`x-durev-type`, `x-durev-sni-change`,
+`x-durev-fixed`) refuse the whole feed or local bundle, including mixed lists.
+The counters describe the entries with reasons. The valid portion of a refused
+list is withheld from the store. A refused refresh preserves the previous
+profiles, timestamp and revision. When a failed refresh-all includes reasons,
+they describe only its rejected feed. The producer and validator retain the
+same allowlist and reject arbitrary details. Remote feed scanning still ignores unknown schemes
+before canonical decoding. The counters cover only profile candidates.
 
 `profiles.importBundle` requires exactly `input`, `previewFingerprint`,
 `operationId` and `expectedRevision`. The lowercase 64-hex fingerprint binds

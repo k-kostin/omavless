@@ -4,6 +4,7 @@ use crate::{
     browsing,
     model::{Actual, Mode, ReadError, Status, display},
 };
+use omavless_domain::subscription_feed::{ImportReason, ImportReasons};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
@@ -15,22 +16,23 @@ use std::time::Instant;
 
 fn import_reason_lines(
     locale: crate::i18n::Locale,
-    reasons: omavless_domain::subscription_feed::ImportReasons,
+    reasons: ImportReasons,
+    show_rejected_total: bool,
 ) -> Vec<Line<'static>> {
-    reasons
-        .entries()
-        .map(|(reason, count)| {
-            let key = match reason.code() {
-                "unsupported_field" => "import.reason.unsupported_field",
-                "unsupported_transport" => "import.reason.unsupported_transport",
-                "unsupported_option" => "import.reason.unsupported_option",
-                "unsupported_protocol" => "import.reason.unsupported_protocol",
-                "duplicate" => "import.reason.duplicate",
-                _ => "import.reason.invalid_profile",
-            };
-            Line::from(format!("{}: {count}", locale.text(key)))
-        })
-        .collect()
+    let mut lines = Vec::new();
+    let mut rejected = 0;
+    for (reason, count) in reasons.entries() {
+        if reason != ImportReason::Duplicate {
+            rejected += count;
+        }
+        let label = locale.text(&format!("import.reason.{}", reason.code()));
+        lines.push(Line::from(format!("{label} — {count}")));
+    }
+    if show_rejected_total && rejected > 0 {
+        let label = locale.text("import.rejected_count");
+        lines.insert(0, Line::from(format!("{label} — {rejected}")));
+    }
+    lines
 }
 
 fn import_summary_lines(
@@ -46,7 +48,7 @@ fn import_summary_lines(
         locale.text("tui.import_skipped"),
         summary.skipped
     ))];
-    lines.extend(import_reason_lines(locale, summary.reasons));
+    lines.extend(import_reason_lines(locale, summary.reasons, false));
     lines
 }
 
@@ -66,7 +68,7 @@ fn profile_import_outcome(app: &App) -> Option<Vec<Line<'static>>> {
         lines.extend(import_summary_lines(app.locale, summary));
     }
     if let Some(reasons) = app.import_reasons {
-        lines.extend(import_reason_lines(app.locale, reasons));
+        lines.extend(import_reason_lines(app.locale, reasons, true));
     }
     lines.push(Line::from(app.locale.text("tui.action_keys")));
     lines.push(Line::from(app.locale.text(page_keys_key(app))));
@@ -780,7 +782,7 @@ fn draw_import(frame: &mut Frame, app: &App, import: &crate::private_import::Wor
                     preview.skipped
                 )));
                 if let Some(reasons) = preview.skip_reasons {
-                    lines.extend(import_reason_lines(app.locale, reasons));
+                    lines.extend(import_reason_lines(app.locale, reasons, false));
                 }
                 lines.push(Line::from(tr(if preview.accepted == 0 {
                     "tui.import_no_new"
@@ -799,7 +801,7 @@ fn draw_import(frame: &mut Frame, app: &App, import: &crate::private_import::Wor
         State::Rejected => {
             lines.push(Line::from(tr("tui.import_rejected")));
             if let Some(reasons) = import.rejection_reasons {
-                lines.extend(import_reason_lines(app.locale, reasons));
+                lines.extend(import_reason_lines(app.locale, reasons, true));
             }
         }
         State::Changed => lines.push(Line::from(tr("tui.import_changed"))),
@@ -851,7 +853,7 @@ fn inspection_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
                 lines.extend(import_summary_lines(app.locale, summary));
             }
             if let Some(reasons) = p.import_reasons {
-                lines.extend(import_reason_lines(app.locale, reasons));
+                lines.extend(import_reason_lines(app.locale, reasons, true));
             }
         }
         lines.push(Line::from(tr("tui.job_close")));
@@ -1822,7 +1824,7 @@ fn inspection_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
                 lines.extend(import_summary_lines(app.locale, summary));
             }
             if let Some(reasons) = app.import_reasons {
-                lines.extend(import_reason_lines(app.locale, reasons));
+                lines.extend(import_reason_lines(app.locale, reasons, true));
             }
             if s.metadata.subscriptions.is_empty() {
                 lines.push(Line::from(tr("tui.no_subscriptions")));

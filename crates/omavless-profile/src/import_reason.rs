@@ -38,7 +38,9 @@ impl ImportReason {
     #[must_use]
     pub fn from_canonical(error: CanonicalError) -> Self {
         match error.code() {
-            "unsupported_fields" | "unsupported_field" => Self::UnsupportedField,
+            "unsupported_fields" | "unsupported_field" | "unsupported_provider_extension" => {
+                Self::UnsupportedField
+            }
             "unsupported_transport" => Self::UnsupportedTransport,
             "unsupported_scheme" | "unsupported_protocol" => Self::UnsupportedProtocol,
             code if code.starts_with("unsupported_") || code == "local_bandwidth" => {

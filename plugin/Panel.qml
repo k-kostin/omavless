@@ -200,15 +200,16 @@ Panel {
     return I18n.translate(key, uiLocale, values || {})
   }
   function nativeSubscriptionResultText() {
+    var reasons = I18n.importReasons(vless.nativeSubscriptionReasons, root.uiLocale, true)
+    if (reasons) return textFor("native.subscription.profileListRejected") + "\n" + reasons
     var base = textFor("native.subscription." + vless.nativeSubscriptionCode)
-    var reasons = I18n.importReasons(vless.nativeSubscriptionReasons, root.uiLocale)
     return base + (vless.nativeSubscriptionCode === "saved" && vless.nativeSubscriptionSummary
-      ? "\n" + I18n.importSummary(vless.nativeSubscriptionSummary, root.uiLocale) : reasons ? "\n" + reasons : "")
+      ? "\n" + I18n.importSummary(vless.nativeSubscriptionSummary, root.uiLocale) : "")
   }
   function nativeImportErrorText() {
-    var base = textFor("native.importError." + vless.nativeImportCode)
-    var reasons = I18n.importReasons(vless.nativeImportReasons, root.uiLocale)
-    return reasons ? reasons + "\n" + base : base
+    var reasons = I18n.importReasons(vless.nativeImportReasons, root.uiLocale, true)
+    return reasons ? textFor("native.importError.profilesRejected") + "\n" + reasons
+      : textFor("native.importError." + vless.nativeImportCode)
   }
 
   function visibleErrorText() {
@@ -3105,7 +3106,7 @@ Panel {
             PlainText { Layout.fillWidth: true; text: vless.nativeBatchJob ? root.textFor(vless.nativeBatchJob.kind === "probe" ? "action.test" : "native.batch." + vless.nativeBatchJob.kind) + " · " + root.textFor("native.batch." + (vless.nativeBatchUnknown ? "unknown" : vless.nativeBatchJob.state)) : ""; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
             PlainText { Layout.fillWidth: true; text: vless.nativeBatchJob ? root.textFor("native.batch.progress", {completed:vless.nativeBatchJob.completed,total:vless.nativeBatchJob.total}) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body }
             PlainText { Layout.fillWidth: true; visible: vless.nativeBatchJob !== null && vless.nativeBatchJob.importSummary !== undefined && !vless.nativeBatchUnknown; text: visible ? I18n.importSummary(vless.nativeBatchJob.importSummary, root.uiLocale) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeBatchJob !== null && vless.nativeBatchJob.importReasons !== undefined && !vless.nativeBatchUnknown; text: visible ? I18n.importReasons(vless.nativeBatchJob.importReasons, root.uiLocale) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+            PlainText { Layout.fillWidth: true; visible: vless.nativeBatchJob !== null && vless.nativeBatchJob.importReasons !== undefined && !vless.nativeBatchUnknown; text: visible ? I18n.importReasons(vless.nativeBatchJob.importReasons, root.uiLocale, true) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
             PlainText { Layout.fillWidth: true; visible: vless.nativeBatchErrorCode !== "" || (vless.nativeBatchJob !== null && vless.nativeBatchJob.errorCode !== ""); text: root.textFor(vless.nativeBatchErrorCode !== "" ? vless.nativeBatchErrorCode : "error." + (vless.nativeBatchJob ? vless.nativeBatchJob.errorCode : "capability_unavailable")); color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
             Flow {
               Layout.fillWidth: true

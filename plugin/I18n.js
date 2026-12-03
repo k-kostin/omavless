@@ -51,12 +51,13 @@ var CATALOG = {
   "remove.setup_terminal": {"en":"Finish or cancel setup and close its terminal and system prompts first.","ru":"Сначала завершите или отмените настройку и закройте её терминал и запросы системы."},
   "remove.launch_failed": {"en":"Could not confirm the terminal opened. Finish or cancel any open prompts before continuing.","ru":"Не удалось подтвердить запуск терминала. Завершите или отмените открытые запросы перед продолжением."},
   "import.summary": {"en":"Accepted profiles: {accepted}\nDuplicates: {duplicates}\nSkipped: {skipped}","ru":"Принято профилей: {accepted}\nПовторы: {duplicates}\nПропущены: {skipped}"},
-  "import.reason.unsupported_field": {"en":"Unsupported profile field","ru":"Неподдерживаемый параметр профиля"},
-  "import.reason.unsupported_transport": {"en":"Unsupported transport","ru":"Неподдерживаемый транспорт"},
-  "import.reason.unsupported_option": {"en":"Unsupported connection option","ru":"Неподдерживаемый параметр подключения"},
-  "import.reason.invalid_profile": {"en":"Invalid or incomplete profile","ru":"Некорректный или неполный профиль"},
-  "import.reason.unsupported_protocol": {"en":"Unsupported protocol","ru":"Неподдерживаемый протокол"},
-  "import.reason.duplicate": {"en":"Duplicate profile","ru":"Повторяющийся профиль"},
+  "import.rejected_count": {"en":"Rejected profiles","ru":"Отклонено профилей"},
+  "import.reason.unsupported_field": {"en":"Profiles with unsupported fields","ru":"Профили с неподдерживаемыми параметрами"},
+  "import.reason.unsupported_transport": {"en":"Profiles using an unsupported transport","ru":"Профили с неподдерживаемым транспортом"},
+  "import.reason.unsupported_option": {"en":"Profiles with unsupported connection options","ru":"Профили с неподдерживаемыми настройками подключения"},
+  "import.reason.invalid_profile": {"en":"Invalid or incomplete profiles","ru":"Некорректные или неполные профили"},
+  "import.reason.unsupported_protocol": {"en":"Profiles using an unsupported protocol","ru":"Профили с неподдерживаемым протоколом"},
+  "import.reason.duplicate": {"en":"Duplicate profiles","ru":"Повторяющиеся профили"},
   "usage.check": {"en":"Check usage","ru":"Проверить расход"},
   "usage.title": {"en":"Subscription data","ru":"Данные подписки"},
   "usage.scope": {"en":"Reported by the provider, not local VPN traffic. Check again requests fresh provider data.","ru":"По данным провайдера, не счётчики VPN. Повторная проверка запрашивает данные у провайдера."},
@@ -277,6 +278,7 @@ var CATALOG = {
   "native.subscription.keep_edits": {"en":"Keep edits and close","ru":"Сохранить черновик и закрыть"},
   "native.subscription.restore_edits": {"en":"Restore edits","ru":"Восстановить черновик"},
   "native.subscription.rejected": {"en":"Subscription was not saved. Check the input; if state changed, cancel and reopen the editor.","ru":"Подписка не сохранена. Проверьте данные; если состояние изменилось, закройте и заново откройте редактор."},
+  "native.subscription.profileListRejected": {"en":"The profile list was not applied. The subscription is unchanged.","ru":"Список профилей не применён. Подписка не изменена."},
   "native.subscription.fetchFailed": {"en":"Could not download the subscription. Check Internet access and the subscription link. Existing profiles were kept.","ru":"Не удалось скачать подписку. Проверьте доступ к Интернету и ссылку подписки. Существующие профили сохранены."},
   "native.subscription.refreshFailed": {"en":"Subscription refresh did not complete. Check the subscription and current runtime state before trying again.","ru":"Обновление подписки не завершено. Перед повтором проверьте подписку и текущее состояние приложения."},
   "native.subscription.deleteFailed": {"en":"Subscription removal did not complete. Check current runtime state before trying again.","ru":"Удаление подписки не завершено. Перед повтором проверьте текущее состояние приложения."},
@@ -372,6 +374,7 @@ var CATALOG = {
   "native.importName": {"en":"Add a new profile named {name}","ru":"Добавить новый профиль с именем {name}"},
   "native.importBusy": {"en":"Waiting for import input or checking preview…","ru":"Ожидание данных или проверка предпросмотра…"},
   "native.importError.input": {"en":"Use a supported profile, subscription URL or raw/Base64 profile list within 32 KiB and the 256-profile store limit.","ru":"Укажите поддерживаемый профиль, ссылку подписки или список профилей текстом/Base64: до 32 КиБ, не более 256 профилей в хранилище."},
+  "native.importError.profilesRejected": {"en":"No profiles were imported.","ru":"Профили не импортированы."},
   "native.importError.stale": {"en":"Runtime state changed. Cancel and start import again.","ru":"Состояние изменилось. Отмените импорт и начните снова."},
   "native.importError.subscription": {"en":"This is a subscription link. Native subscription management is not available yet; no subscription was added.","ru":"Это ссылка подписки. Управление подписками через Rust пока недоступно; подписка не добавлена."},
   "native.importError.duplicateSubscription": {"en":"This subscription is already added. Nothing was changed.","ru":"Эта подписка уже добавлена. Ничего не изменено."},
@@ -821,15 +824,20 @@ function publicErrorKey(code, fallback) {
     ? key : ""
 }
 
-function importReasons(value, locale) {
+function importReasons(value, locale, showRejectedTotal) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return ""
   var keys = ["unsupported_field", "unsupported_transport", "unsupported_option", "invalid_profile", "unsupported_protocol", "duplicate"]
   var lines = []
+  var rejected = 0
   keys.forEach(function(key) {
     var count = value[key]
-    if (typeof count === "number" && isFinite(count) && Math.floor(count) === count && count > 0 && count <= 65536)
-      lines.push(translate("import.reason." + key, locale) + ": " + count)
+    if (typeof count === "number" && isFinite(count) && Math.floor(count) === count && count > 0 && count <= 65536) {
+      lines.push(translate("import.reason." + key, locale) + " — " + count)
+      if (key !== "duplicate") rejected += count
+    }
   })
+  if (showRejectedTotal && rejected > 0 && rejected <= 65536)
+    lines.unshift(translate("import.rejected_count", locale) + " — " + rejected)
   return lines.join("\n").substring(0, MAX_TEXT_LENGTH)
 }
 

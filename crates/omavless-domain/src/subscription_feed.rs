@@ -12,6 +12,8 @@ use base64::alphabet;
 use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
 use omavless_profile::canonical::{CanonicalError, parse_canonical};
 pub use omavless_profile::import_reason::{ImportReason, ImportReasons};
+use omavless_profile::vless_canonical::VlessCanonicalError;
+use omavless_profile::vless_query::VlessQueryError;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -55,9 +57,8 @@ impl fmt::Display for SubscriptionFeedError {
             Self::TooLarge => "Subscription response is too large",
             Self::InvalidUtf8 => "Subscription response is not UTF-8 text",
             Self::TooManyCandidates => "Subscription contains too many supported links",
-            Self::NoSupportedProfiles | Self::Rejected(_) => {
-                "Subscription contains no supported profiles"
-            }
+            Self::NoSupportedProfiles => "Subscription contains no supported profiles",
+            Self::Rejected(_) => "The profile list was not applied",
         })
     }
 }
@@ -309,7 +310,8 @@ fn parse_candidate(uri: &str) -> Result<(String, String), CanonicalError> {
 
 /// Decode one already bounded transport body using the legacy raw-or-base64
 /// semantics. Unsupported schemes are ignored. Invalid supported links and
-/// canonical duplicates contribute only to the bounded skipped count.
+/// canonical duplicates usually contribute to the bounded skipped count.
+/// Unsupported VLESS provider/multiplexing extensions refuse the whole feed.
 pub fn decode_subscription_feed(
     body: PrivateSubscriptionBody,
 ) -> Result<DecodedSubscriptionFeed, SubscriptionFeedError> {
@@ -338,7 +340,8 @@ fn decode_candidates(
     let mut entries = Vec::with_capacity(candidates.len());
     let mut skipped = 0;
     let mut duplicates = 0;
-    let mut reasons = omavless_profile::import_reason::ImportReasons::default();
+    let mut reasons = ImportReasons::default();
+    let mut has_unsupported_extension = false;
     for candidate in candidates {
         match parse_candidate(candidate) {
             Ok((uri, identity)) if seen.insert(identity.clone()) => {
@@ -347,16 +350,22 @@ fn decode_candidates(
             Ok(_) => {
                 skipped += 1;
                 duplicates += 1;
-                reasons.record(omavless_profile::import_reason::ImportReason::Duplicate);
+                reasons.record(ImportReason::Duplicate);
             }
             Err(error) => {
                 skipped += 1;
-                reasons
-                    .record(omavless_profile::import_reason::ImportReason::from_canonical(error));
+                reasons.record(ImportReason::from_canonical(error));
+                has_unsupported_extension |= matches!(
+                    error,
+                    CanonicalError::Vless(VlessCanonicalError::Query(
+                        VlessQueryError::UnsupportedProviderExtension
+                            | VlessQueryError::UnsupportedMultiplexing
+                    ))
+                );
             }
         }
     }
-    if entries.is_empty() {
+    if entries.is_empty() || has_unsupported_extension {
         if skipped > 0 {
             return Err(SubscriptionFeedError::Rejected(ImportSummary {
                 accepted: 0,
@@ -670,6 +679,48 @@ mod tests {
             serde_json::json!({"accepted":0,"duplicates":0,"skipped":2,
             "skipReasons":{"unsupported_protocol":1,"invalid_profile":1}})
         );
+    }
+
+    #[test]
+    fn subscription_extensions_refuse_a_mixed_feed_before_any_profile_can_be_applied() {
+        for (fields, reason) in [
+            ("x-durev-type=private-value", "unsupported_field"),
+            ("x-durev-sni-change=false", "unsupported_field"),
+            ("x-durev-fixed=0", "unsupported_field"),
+            ("mux=true&muxConcurrency=8", "unsupported_option"),
+            ("mux=false&muxconcurrency=0", "unsupported_option"),
+            ("muxconcurrency=private-value", "unsupported_option"),
+            ("%6dux=true&MUX=false", "unsupported_option"),
+            ("type=raw&x-durev-sni-change=%FF", "unsupported_field"),
+            ("x-durev-fixed=0&network=tcp&mux=true", "unsupported_option"),
+            ("mux=true&network=tcp&x-durev-fixed=0", "unsupported_option"),
+        ] {
+            let bad = URI.replace("#Example", &format!("&{fields}#Example"));
+            let raw = format!("{URI}\n{bad}");
+            for input in [raw.clone(), STANDARD.encode(&raw)] {
+                let body = PrivateSubscriptionBody::from_bytes(input.into_bytes())
+                    .expect("bounded synthetic feed");
+                let Err(error @ SubscriptionFeedError::Rejected(summary)) =
+                    decode_subscription_feed(body)
+                else {
+                    panic!("expected whole-feed rejection for a named extension");
+                };
+                assert_eq!(
+                    summary.value(),
+                    serde_json::json!({"accepted":0,"duplicates":0,"skipped":1,
+                        "skipReasons":{(reason):1}})
+                );
+                let diagnostic = format!("{error} {error:?} {}", summary.value());
+                for private in ["private-value", "192.0.2.1", "11111111", "x-durev-", "mux"] {
+                    assert!(!diagnostic.contains(private));
+                }
+            }
+        }
+        let invalid = URI.replace("#Example", "&mux=true#Example");
+        assert!(matches!(
+            decode_local_profile_lines(&format!("{URI}\n{invalid}")),
+            Err(SubscriptionFeedError::Rejected(_))
+        ));
     }
 
     #[test]
