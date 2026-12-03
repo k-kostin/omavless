@@ -866,14 +866,18 @@ fn profile_list_json(projection: &omavless_domain::private_store::StoreListProje
         .profiles()
         .iter()
         .map(|profile| {
-            json!({
+            let mut item = json!({
                 "id": profile.id(),
                 "name": profile.name(),
                 "protocol": profile.protocol().as_str(),
                 "subscriptionId": profile.subscription_id(),
                 "missing": profile.missing(),
                 "favorite": profile.favorite()
-            })
+            });
+            if let Some(reason) = profile.compatibility_issue() {
+                item["compatibilityIssue"] = reason.code().into();
+            }
+            item
         })
         .collect::<Vec<_>>();
     json!({
@@ -9670,18 +9674,32 @@ mod tests {
     }
 
     #[test]
-    fn subscription_socket_refuses_mixed_extensions_without_mutating_the_store() {
+    fn c2_subscription_socket_saves_mixed_rows_and_only_connects_supported_entries() {
         use omavless_domain::subscription_feed::PrivateSubscriptionBody;
         use subscription_transport::SubscriptionTransportError;
 
         type FeedResult = std::result::Result<PrivateSubscriptionBody, SubscriptionTransportError>;
-        struct MixedFeed;
+        const GOOD: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=tcp";
+        const VARIANT: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=raw";
+        fn blocked() -> [String; 2] {
+            [
+                format!("{GOOD}&mux=true&muxConcurrency=8"),
+                format!("{GOOD}&x-durev-fixed=private-extension-value"),
+            ]
+        }
+        struct MixedFeed(AtomicUsize);
         impl subscription_transport::SubscriptionTransport for MixedFeed {
             fn fetch(&self, _: &str) -> FeedResult {
-                let good = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=tcp";
-                PrivateSubscriptionBody::from_bytes(format!(
-                    "{good}\n{good}&mux=true&muxConcurrency=8\n{good}&x-durev-fixed=private-extension-value"
-                ).into_bytes()).map_err(|_| SubscriptionTransportError::Unavailable)
+                let [mux, extension] = blocked();
+                let tail = if self.0.fetch_add(1, Ordering::Relaxed) == 2 {
+                    "vless://malformed-private"
+                } else {
+                    VARIANT
+                };
+                PrivateSubscriptionBody::from_bytes(
+                    format!("{GOOD}\n{mux}\n{extension}\n{tail}\n{GOOD}").into_bytes(),
+                )
+                .map_err(|_| SubscriptionTransportError::Unavailable)
             }
         }
         impl subscription_batch_work::BudgetedSubscriptionTransport for MixedFeed {
@@ -9691,43 +9709,17 @@ mod tests {
         }
 
         let base = tempfile::tempdir().unwrap();
-        let (owner, _, calls) = native_owner_fixture(base.path());
-        let baseline = calls.load(Ordering::Relaxed);
+        let (mut owner, _, _) = native_owner_fixture(base.path());
+        let effects = Arc::clone(&owner.batch_coordinator().host_mut().lifecycle_effects);
         let store = base.path().join("config/profiles.json");
-        let before = fs::read(&store).unwrap();
         let paths = RuntimePaths::below(&base.path().join("runtime"));
         let mut server = RuntimeServer::bind(paths.clone()).unwrap();
-        server.register_native_owner(owner, MixedFeed);
-        let worker = thread::spawn(move || server.serve(Some(4)).unwrap());
+        server.register_native_owner(owner, MixedFeed(AtomicUsize::new(0)));
+        let worker = thread::spawn(move || server.serve(Some(10)).unwrap());
         let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
-        for (action, extra) in [
-            (
-                "subscription-add",
-                json!({"name":"New","url":"https://feed.invalid/private-feed-token"}),
-            ),
-            (
-                "subscription-update",
-                json!({"subscriptionId":SUBSCRIPTION_ID,"name":"Changed","url":"https://feed.invalid/private-feed-token"}),
-            ),
-            (
-                "subscription-refresh",
-                json!({"subscriptionId":SUBSCRIPTION_ID}),
-            ),
-        ] {
-            let mut params = json!({"instanceId":hello["result"]["instanceId"],
-                "operationId":action,"expectedRevision":hello["revision"],"action":action});
-            params
-                .as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            let response = call_plugin_action(&paths, params).unwrap();
-            assert_eq!(response["ok"], false);
-            assert_eq!(response["revision"], hello["revision"]);
-            assert_eq!(response["error"]["code"], "invalid_argument");
-            assert_eq!(
-                response["error"]["details"],
-                json!({"importReasons":{"unsupported_field":1,"unsupported_option":1}})
-            );
+        let instance = &hello["result"]["instanceId"];
+        let mut revision = hello["revision"].as_u64().unwrap();
+        let assert_public = |response: &Value| {
             let public = response.to_string();
             for private in [
                 "fixture.invalid",
@@ -9736,13 +9728,146 @@ mod tests {
                 "private-extension-value",
                 "x-durev-fixed",
                 "muxConcurrency",
+                "malformed-private",
             ] {
-                assert!(!public.contains(private));
+                assert!(
+                    !public.contains(private),
+                    "private subscription data in public response"
+                );
             }
-            assert!(fs::read(&store).unwrap() == before);
+        };
+        for (action, extra) in [
+            (
+                "subscription-add",
+                json!({"name":"New","url":"https://feed.invalid/private-feed-token"}),
+            ),
+            (
+                "subscription-update",
+                json!({"subscriptionId":SUBSCRIPTION_ID,"name":"Changed","url":"https://feed.invalid/private-feed-token/update"}),
+            ),
+            (
+                "subscription-refresh",
+                json!({"subscriptionId":SUBSCRIPTION_ID}),
+            ),
+        ] {
+            let mut params = json!({"instanceId":instance,
+                "operationId":action,"expectedRevision":revision,"action":action});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let response = call_plugin_action(&paths, params).unwrap();
+            revision += 1;
+            assert_eq!(response["ok"], true);
+            assert_eq!(response["revision"], revision);
+            let partial = action == "subscription-refresh";
+            let summary = &response["result"]["importSummary"];
+            assert_eq!(summary["accepted"], if partial { 3 } else { 4 });
+            assert_eq!(summary["duplicates"], 1);
+            assert_eq!(summary["skipped"], usize::from(partial));
+            assert_public(&response);
+            let document: Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+            assert_eq!(document["version"], 5);
+            let [mux, extension] = blocked();
+            for uri in [GOOD, VARIANT, mux.as_str(), extension.as_str()] {
+                assert!(
+                    document["profiles"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row["uri"] == uri
+                            && (action == "subscription-add"
+                                || row["subscriptionId"] == SUBSCRIPTION_ID)),
+                    "subscription URI was lost or rewritten"
+                );
+            }
         }
+        let listed = call(&paths, "profiles.list", json!({})).unwrap();
+        assert_eq!(listed["ok"], true);
+        assert_public(&listed);
+        let members = listed["result"]["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["subscriptionId"] == SUBSCRIPTION_ID)
+            .collect::<Vec<_>>();
+        assert_eq!(members.len(), 4);
+        let mux = members
+            .iter()
+            .find(|row| row["compatibilityIssue"] == "unsupported_option")
+            .unwrap();
+        assert!(
+            members
+                .iter()
+                .any(|row| row["compatibilityIssue"] == "unsupported_field")
+        );
+        let good = members
+            .iter()
+            .find(|row| row.get("compatibilityIssue").is_none() && row["missing"] == false)
+            .unwrap();
+        assert!(
+            members
+                .iter()
+                .any(|row| row.get("compatibilityIssue").is_none() && row["missing"] == true)
+        );
+        let exported = call(
+            &paths,
+            "profiles.export",
+            json!({"profileId":mux["id"],"purpose":"file"}),
+        )
+        .unwrap();
+        assert_eq!(exported["ok"], true);
+        assert!(
+            exported["result"]["content"] == blocked()[0],
+            "explicit export lost original URI"
+        );
+
+        let before = fs::read(&store).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o644)).unwrap();
+        let failed = call_plugin_action(&paths, json!({"instanceId":instance,
+            "operationId":"unsafe-write","expectedRevision":revision,"action":"subscription-refresh",
+            "subscriptionId":SUBSCRIPTION_ID})).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["revision"], revision);
+        assert_public(&failed);
+        assert!(fs::read(&store).unwrap() == before, "refusal mutated store");
+        let effects_before = effects.load(Ordering::Relaxed);
+        let refused = call(
+            &paths,
+            "connection.connect",
+            json!({"profileId":mux["id"],
+            "mode":"global","operationId":"blocked-link","expectedRevision":revision}),
+        )
+        .unwrap();
+        assert_eq!(refused["error"]["code"], "core_rejected");
+        assert_eq!(refused["revision"], revision);
+        assert_public(&refused);
+        assert_eq!(effects.load(Ordering::Relaxed), effects_before);
+        assert!(
+            fs::read(&store).unwrap() == before,
+            "blocked connect mutated store"
+        );
+        let connected = call(
+            &paths,
+            "connection.connect",
+            json!({"profileId":good["id"],
+            "mode":"global","operationId":"supported-link","expectedRevision":revision}),
+        )
+        .unwrap();
+        assert_eq!(connected["ok"], true);
+        assert_eq!(connected["revision"], revision + 1);
+        assert_public(&connected);
+        assert!(effects.load(Ordering::Relaxed) > effects_before);
+        let disconnected = call(
+            &paths,
+            "connection.disconnect",
+            json!({
+            "operationId":"stop-supported-link","expectedRevision":revision+1}),
+        )
+        .unwrap();
+        assert_eq!(disconnected["ok"], true);
         worker.join().unwrap();
-        assert_eq!(calls.load(Ordering::Relaxed), baseline);
     }
 
     #[test]

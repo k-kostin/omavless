@@ -186,6 +186,15 @@ pub(crate) fn normalize_candidate_store_state(
     normalize_store_state_with_version(input, 4, 4)
 }
 
+pub(crate) fn normalize_subscription_store_state(
+    input: StoreStateInput,
+) -> Result<NormalizedStoreState, StoreError> {
+    if input.version != 5 {
+        return Err(StoreError::UnsupportedVersion);
+    }
+    normalize_store_state_with_version(input, 5, 5)
+}
+
 fn normalize_store_state_with_version(
     mut input: StoreStateInput,
     max_version: u8,

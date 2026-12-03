@@ -297,7 +297,7 @@ function parseProbeResults(raw, job, snapshot) {
         || p.version !== 1 || !id(p.id, false) || p.ok !== true || p.revision !== job.revision
         || !object(r, ["version", "subscriptionId", "results"]) || r.version !== 1 || r.subscriptionId !== job.subscriptionId
         || !Array.isArray(r.results) || r.results.length !== job.profileIds.length || r.results.length !== job.total) return null
-    var members = snapshot.profiles.filter(function(p) { return p.subscriptionId === job.subscriptionId && !p.missing }).map(function(p) { return p.id })
+    var members = snapshot.profiles.filter(function(p) { return p.subscriptionId === job.subscriptionId && !p.missing && !p.compatibilityIssue }).map(function(p) { return p.id })
     if (members.length !== job.profileIds.length || !members.every(function(id) { return job.profileIds.indexOf(id) >= 0 })) return null
     var seen = Object.create(null), rows = Object.create(null)
     for (var i = 0; i < r.results.length; i++) {
@@ -470,13 +470,23 @@ function parse(raw, previous) {
     }
     for (var k = 0; k < r.profiles.length; k++) {
       var profile = r.profiles[k]
-      if (!object(profile, ["id", "name", "protocol", "subscriptionId", "missing", "favorite"])
+      var keys = ["id", "name", "protocol", "subscriptionId", "missing", "favorite"]
+      var issue = profile && profile.compatibilityIssue
+      var blocked = issue !== undefined
+      if (!object(profile, blocked ? keys.concat(["compatibilityIssue"]) : keys)
           || !id(profile.id, false) || seen[profile.id] || !text(profile.name, 80, false)
-          || ["vless", "trojan", "hysteria2", "tuic", "wireguard", "amneziawg"].indexOf(profile.protocol) < 0
+          || (blocked
+            ? !profile.subscriptionId || (profile.protocol === "unsupported"
+                ? issue !== "unsupported_protocol"
+                : ["vless", "trojan", "hysteria2", "tuic"].indexOf(profile.protocol) < 0
+                  || ["unsupported_field", "unsupported_option", "unsupported_transport"].indexOf(issue) < 0)
+            : ["vless", "trojan", "hysteria2", "tuic", "wireguard", "amneziawg"].indexOf(profile.protocol) < 0)
           || !id(profile.subscriptionId, true) || (profile.subscriptionId && !subs[profile.subscriptionId])
           || typeof profile.missing !== "boolean" || typeof profile.favorite !== "boolean") return null
       seen[profile.id] = true
-      profiles.push({id: profile.id, name: profile.name, protocol: profile.protocol, subscriptionId: profile.subscriptionId, missing: profile.missing, favorite: profile.favorite})
+      var projected = {id: profile.id, name: profile.name, protocol: profile.protocol, subscriptionId: profile.subscriptionId, missing: profile.missing, favorite: profile.favorite}
+      if (blocked) projected.compatibilityIssue = issue
+      profiles.push(projected)
     }
     if (r.lastProfileId && !seen[r.lastProfileId]) return null
     return {instanceId: r.instanceId, revision: p.revision, desired: d, lastKnownActual: r.lastKnownActual,

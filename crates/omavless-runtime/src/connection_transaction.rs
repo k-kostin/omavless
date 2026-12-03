@@ -82,6 +82,9 @@ fn lock_error(error: CutoverError) -> ConnectionTransactionError {
 
 fn store_error(error: PrivateStoreWriteError) -> ConnectionTransactionError {
     match error {
+        PrivateStoreWriteError::Mutation(
+            omavless_domain::private_store::PrivateStoreError::IncompatibleSubscriptionProfile,
+        ) => ConnectionTransactionError::UnsupportedProfile,
         PrivateStoreWriteError::StoreChanged => ConnectionTransactionError::Conflict,
         PrivateStoreWriteError::Mutation(
             omavless_domain::private_store::PrivateStoreError::ProfileNotFound,
@@ -505,7 +508,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
         let plan = match prepare_pointer_mutation(
             &self.store_path,
             self.uid,
-            CompatibilityPointerTarget::Connected {
+            CompatibilityPointerTarget::RequestedConnection {
                 profile_id: profile_id.clone(),
             },
         ) {
@@ -641,6 +644,22 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
     ) -> Completion {
         if !lock.authorizes(&self.cutover_paths, self.uid) {
             return Completion::Ordinary(Err(ConnectionTransactionError::Store));
+        }
+        let current = match self.desired() {
+            Ok(desired) => desired,
+            Err(error) => return Completion::Ordinary(Err(error)),
+        };
+        if current.connected
+            && current.mode != mode
+            && let Err(error) = prepare_pointer_mutation(
+                &self.store_path,
+                self.uid,
+                CompatibilityPointerTarget::RequestedConnection {
+                    profile_id: current.profile_id,
+                },
+            )
+        {
+            return Completion::Ordinary(Err(store_error(error)));
         }
         match self.lifecycle.set_mode(mode) {
             Ok(outcome) => Completion::Ordinary(Ok(ConnectionTransactionOutcome {

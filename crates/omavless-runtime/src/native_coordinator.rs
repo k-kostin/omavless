@@ -2550,7 +2550,10 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             self.transaction.store_path(),
             self.transaction.uid(),
             mutation,
-            SubscriptionMutationContext { active_service },
+            SubscriptionMutationContext {
+                active_service,
+                incomplete_feed: import_summary.is_some_and(|summary| summary.skipped > 0),
+            },
         )
         .map(|mut value| {
             value.import_summary = import_summary;
@@ -2675,7 +2678,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
                 return self.finish(token, Err(rejected), false);
             }
         };
-        let skipped = feed.counts().skipped;
+        let skipped = feed.import_summary().skipped;
         let import_summary = Some(feed.import_summary());
         let entries = feed.into_private_entries(&mut next_record_id);
         let lock = match self.preflight_lock(token, |error| {

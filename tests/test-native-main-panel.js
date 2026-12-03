@@ -35,6 +35,29 @@ function context(){
   return c;
 }
 let count=0;function test(name,f){try{f();count++;}catch(e){e.message=name+': '+e.message;throw e;}}
+test('saved incompatible server stays visible without becoming a Connect or global target',()=>{
+  const c=context(), blocked={...managed,compatibilityIssue:'unsupported_option'};
+  c.nativeView.profiles=[standalone,blocked];
+  c.nativeExpanded={sub:true};
+  c.nativePowerProfileId=c.nativeSelectedProfile=blocked.id;
+  assert(c.nativeRows.some(row=>row.kind==='profile'&&row.profile.id===blocked.id));
+  assert.equal(c.nativeActivateProfile(blocked.id),false);
+  assert.equal(c.nativeToggleConnection(),false);
+  assert.equal(c.calls.length,0);
+  const start=source.indexOf('  function nativeSubscriptionCompatibilityText(');
+  assert(start>=0);
+  vm.runInContext(source.slice(start,source.indexOf('\n  }',start)+4),c);
+  for (const locale of ['en','ru']) {
+    c.locale=locale;
+    assert.equal(c.nativeSubscriptionCompatibilityText('sub'),
+      c.textFor('subscription.compatibility.count',{count:1}));
+  }
+  c.nativeView.profiles=[standalone,{...managed,missing:true}];
+  c.nativeView.activeId=managed.id;c.nativeView.connected=true;
+  c.vless.nativeCanAct=false;
+  c.nativeActivateProfile(managed.id);
+  assert.deepEqual(c.calls.pop(),['disconnect','','']);
+});
 test('hidden profile rows never read subscription identity while a refresh status is pending',()=>{
   // QML still evaluates text while visible is false. Execute the real binding,
   // including the active-refresh state reported in #850, without a display.

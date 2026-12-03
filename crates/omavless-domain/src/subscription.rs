@@ -143,6 +143,27 @@ pub fn plan_subscription_sync(
     active_id: &str,
     last_id: &str,
 ) -> Result<SyncPlan, SyncError> {
+    plan_subscription_sync_with_retention(
+        profiles,
+        subscription_id,
+        subscription_name,
+        entries,
+        active_id,
+        last_id,
+        false,
+    )
+}
+
+pub(crate) fn plan_subscription_sync_with_retention(
+    profiles: &[ManagedProfile],
+    subscription_id: &str,
+    subscription_name: &str,
+    entries: &[IncomingProfile],
+    active_id: &str,
+    last_id: &str,
+    retain_unmatched: bool,
+) -> Result<SyncPlan, SyncError> {
+    let retains = |profile: &ManagedProfile| retain_unmatched || profile.id == active_id;
     let mut entry_keys = BTreeSet::new();
     if entries.iter().any(|entry| !entry_keys.insert(&entry.key)) {
         return Err(SyncError::DuplicateEntry);
@@ -168,7 +189,13 @@ pub fn plan_subscription_sync(
     }
     let mut used_names: BTreeSet<String> = profiles
         .iter()
-        .filter(|profile| profile.subscription_id != subscription_id)
+        .filter(|profile| {
+            profile.subscription_id != subscription_id
+                || profile.id == active_id
+                || (retains(profile)
+                    && !entry_keys.contains(&profile.subscription_key)
+                    && !entry_keys.contains(&profile.derived_key))
+        })
         .map(|profile| profile.name.clone())
         .collect();
     let mut used_ids: BTreeSet<String> =
@@ -180,14 +207,17 @@ pub fn plan_subscription_sync(
         if ambiguous.contains(entry.key.as_str()) {
             return Err(SyncError::AmbiguousExistingIdentity);
         }
-        let name = unique_name(&entry.desired_name, subscription_name, &mut used_names)?;
         let profile = if let Some(current) = existing.get(entry.key.as_str()) {
             if !matched.insert(current.id.as_str()) {
                 return Err(SyncError::AmbiguousExistingIdentity);
             }
             ManagedProfile {
                 id: current.id.clone(),
-                name,
+                name: if current.id == active_id {
+                    current.name.clone()
+                } else {
+                    unique_name(&entry.desired_name, subscription_name, &mut used_names)?
+                },
                 subscription_id: subscription_id.to_owned(),
                 subscription_key: entry.key.clone(),
                 derived_key: entry.key.clone(),
@@ -201,7 +231,7 @@ pub fn plan_subscription_sync(
             added += 1;
             ManagedProfile {
                 id: entry.new_id.clone(),
-                name,
+                name: unique_name(&entry.desired_name, subscription_name, &mut used_names)?,
                 subscription_id: subscription_id.to_owned(),
                 subscription_key: entry.key.clone(),
                 derived_key: entry.key.clone(),
@@ -217,7 +247,7 @@ pub fn plan_subscription_sync(
         if matched.contains(profile.id.as_str()) {
             continue;
         }
-        if profile.id == active_id {
+        if retains(profile) {
             let mut retained = profile.clone();
             retained.missing = true;
             synced.push(retained);

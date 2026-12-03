@@ -4,6 +4,7 @@
 
 use super::*;
 use omavless_profile::import::{ImportFamily, ImportedProfile, parse_import};
+use omavless_profile::import_reason::ImportReason;
 use omavless_profile::wireguard::WireGuardProfile;
 use omavless_profile::wireguard::private_record::parse_private_wireguard_record;
 
@@ -14,6 +15,11 @@ pub enum PrivateProfileCredential {
         canonical: CanonicalProfile,
     },
     WireGuard(WireGuardProfile),
+    BlockedUri {
+        original_uri: String,
+        family: ImportFamily,
+        reason: ImportReason,
+    },
 }
 
 impl fmt::Debug for PrivateProfileCredential {
@@ -26,6 +32,48 @@ impl fmt::Debug for PrivateProfileCredential {
 }
 
 impl PrivateProfileCredential {
+    pub(super) fn subscription_uri(uri: String) -> Result<Self, PrivateStoreError> {
+        match parse_canonical(&uri) {
+            Ok(canonical) => Ok(Self::Uri {
+                original_uri: uri,
+                canonical,
+            }),
+            Err(error) => {
+                let blocked =
+                    blocked_uri::classify(&uri, error).ok_or(PrivateStoreError::Profile(error))?;
+                Ok(Self::BlockedUri {
+                    original_uri: uri,
+                    family: blocked.family,
+                    reason: blocked.reason,
+                })
+            }
+        }
+    }
+
+    pub(super) fn original_uri(&self) -> Option<&str> {
+        match self {
+            Self::Uri { original_uri, .. } | Self::BlockedUri { original_uri, .. } => {
+                Some(original_uri)
+            }
+            Self::WireGuard(_) => None,
+        }
+    }
+
+    pub(super) fn subscription_name_candidate(&self) -> String {
+        match self {
+            Self::Uri { canonical, .. } => canonical.subscription_name_candidate(),
+            Self::BlockedUri { family, .. } => family.as_str().to_owned(),
+            Self::WireGuard(_) => String::new(),
+        }
+    }
+
+    pub(super) const fn compatibility_issue(&self) -> Option<ImportReason> {
+        match self {
+            Self::BlockedUri { reason, .. } => Some(*reason),
+            _ => None,
+        }
+    }
+
     pub fn parse_input(input: &str) -> Result<Self, PrivateStoreError> {
         if input.len() > crate::import::MAX_IMPORT_BYTES {
             return Err(PrivateStoreError::TooLarge);
@@ -57,6 +105,39 @@ impl PrivateProfileCredential {
         row: &Map<String, Value>,
         version: u8,
     ) -> Result<Self, PrivateStoreError> {
+        if version == 5
+            && let Some(reason) = row.get("blockedReason")
+        {
+            if row.keys().any(|key| {
+                ![
+                    "id",
+                    "name",
+                    "protocol",
+                    "uri",
+                    "blockedReason",
+                    "favorite",
+                    "subscriptionId",
+                    "subscriptionKey",
+                    "missing",
+                ]
+                .contains(&key.as_str())
+            }) || required_string(row, "subscriptionId")?.is_empty()
+            {
+                return Err(PrivateStoreError::InvalidShape);
+            }
+            let original = required_string(row, "uri")?;
+            let credential = Self::subscription_uri(original.to_owned())?;
+            if !credential
+                .compatibility_issue()
+                .is_some_and(|expected| reason.as_str() == Some(expected.code()))
+                || required_string(row, "protocol")? != credential.family().as_str()
+                || required_string(row, "subscriptionKey")?
+                    != super::exact_subscription_key(original)
+            {
+                return Err(PrivateStoreError::InvalidShape);
+            }
+            return Ok(credential);
+        }
         if version < 4 {
             // Legacy URI-only compatibility keeps opaque extensions exactly as
             // before. Promotion to v4 still revalidates the complete graph.
@@ -92,7 +173,7 @@ impl PrivateProfileCredential {
                     canonical,
                 })
             }
-            (None, Some(record)) if version == 4 => {
+            (None, Some(record)) => {
                 if row.keys().any(|key| {
                     !["id", "name", "protocol", "wireguard", "favorite"].contains(&key.as_str())
                 }) {
@@ -118,12 +199,8 @@ impl PrivateProfileCredential {
     #[must_use]
     pub fn family(&self) -> ImportFamily {
         match self {
-            Self::Uri { canonical, .. } => match canonical.protocol() {
-                Protocol::Vless => ImportFamily::Vless,
-                Protocol::Trojan => ImportFamily::Trojan,
-                Protocol::Hysteria2 => ImportFamily::Hysteria2,
-                Protocol::Tuic => ImportFamily::Tuic,
-            },
+            Self::Uri { canonical, .. } => canonical.protocol().into(),
+            Self::BlockedUri { family, .. } => *family,
             Self::WireGuard(profile) => {
                 if profile.facts().flavor.protocol_name() == "wireguard" {
                     ImportFamily::WireGuard
@@ -143,6 +220,14 @@ impl PrivateProfileCredential {
             Self::Uri { original_uri, .. } => {
                 row.insert("uri".into(), original_uri.clone().into());
             }
+            Self::BlockedUri {
+                original_uri,
+                reason,
+                ..
+            } => {
+                row.insert("uri".into(), original_uri.clone().into());
+                row.insert("blockedReason".into(), reason.code().into());
+            }
             Self::WireGuard(profile) => {
                 row.remove("uri");
                 let record = profile
@@ -160,10 +245,12 @@ impl PrivateProfileCredential {
 
     pub fn private_export(&self) -> Result<CandidateProfileExport, PrivateStoreError> {
         match self {
-            Self::Uri { original_uri, .. } => Ok(CandidateProfileExport {
-                format: CandidateExportFormat::Uri,
-                bytes: original_uri.as_bytes().to_vec(),
-            }),
+            Self::Uri { original_uri, .. } | Self::BlockedUri { original_uri, .. } => {
+                Ok(CandidateProfileExport {
+                    format: CandidateExportFormat::Uri,
+                    bytes: original_uri.as_bytes().to_vec(),
+                })
+            }
             Self::WireGuard(profile) => Ok(CandidateProfileExport {
                 format: CandidateExportFormat::WireGuardConfig,
                 bytes: profile
@@ -182,6 +269,7 @@ impl PrivateProfileCredential {
     pub fn subscription_identity(&self) -> String {
         match self {
             Self::Uri { canonical, .. } => canonical.subscription_identity(),
+            Self::BlockedUri { original_uri, .. } => super::exact_subscription_key(original_uri),
             Self::WireGuard(profile) => profile.subscription_identity(),
         }
     }
@@ -193,6 +281,7 @@ impl PrivateProfileCredential {
     ) -> Result<String, PrivateStoreError> {
         match self {
             Self::Uri { canonical, .. } => Ok(canonical.render_mihomo_proxy(name, server_override)),
+            Self::BlockedUri { .. } => Err(PrivateStoreError::IncompatibleSubscriptionProfile),
             Self::WireGuard(profile) => profile
                 .render_mihomo_proxy(name, server_override)
                 .map_err(|_| PrivateStoreError::TypedCredentialRequired),
@@ -203,6 +292,7 @@ impl PrivateProfileCredential {
     pub fn private_preview(&self) -> Value {
         match self {
             Self::Uri { canonical, .. } => canonical.private_preview(),
+            Self::BlockedUri { .. } => Value::Null,
             Self::WireGuard(profile) => {
                 // Validated native values are the source of truth; no second protocol parser.
                 let record = profile.private_record().expect("validated WG credential");
@@ -229,6 +319,7 @@ impl PrivateProfileCredential {
     pub(super) fn private_diagnostic_model(&self) -> Value {
         match self {
             Self::Uri { canonical, .. } => canonical.private_diagnostic_model(),
+            Self::BlockedUri { .. } => Value::Null,
             Self::WireGuard(profile) => {
                 let record = profile.private_record().expect("validated WG credential");
                 serde_json::from_slice(record.expose_private_bytes()).expect("canonical WG record")
@@ -261,6 +352,7 @@ impl PrivateProfileCredential {
     pub(super) fn into_uri(self) -> Result<CanonicalProfile, PrivateStoreError> {
         match self {
             Self::Uri { canonical, .. } => Ok(canonical),
+            Self::BlockedUri { .. } => Err(PrivateStoreError::IncompatibleSubscriptionProfile),
             Self::WireGuard(_) => Err(PrivateStoreError::TypedCredentialRequired),
         }
     }

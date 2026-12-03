@@ -33,11 +33,21 @@ test('typed native configuration file export is private multiline stdin, never Q
 });
 test('fixed action record preserves family for an honest native QR unavailable state',()=>{
   const start=panel.indexOf('  function nativeRecord('),end=panel.indexOf('\n  }',start)+4;
-  const c=vm.createContext({});vm.runInContext(panel.slice(start,end),c);
-  for(const protocol of ['wireguard','amneziawg'])
-    assert.equal(c.nativeRecord({id:'one',name:'Synthetic',protocol,subscriptionId:''}).protocol,protocol);
+  const c=context();vm.runInContext(panel.slice(start,end),c);
+  const from=source.indexOf('  function nativeQrRefusal('),to=source.indexOf('\n  }',from)+4;
+  assert(from >= 0);
+  c.nativeOutcomeUnknown=false;c.nativeQrExportProcess=null;c.nativeQrRenderProcess=null;
+  vm.runInContext(source.slice(from,to),c);
+  for(const protocol of ['wireguard','amneziawg','unsupported']) {
+    const profile={id:'one',name:'Synthetic',protocol,subscriptionId:'feed'};
+    if (protocol==='unsupported') profile.compatibilityIssue='unsupported_protocol';
+    const record=c.nativeRecord(profile);
+    c.nativeSnapshot.profiles=[profile];
+    assert.equal(record.protocol,protocol);
+    assert.equal(c.nativeQrRefusal(record),protocol==='unsupported'?'':'native.main.qr_native_unavailable');
+  }
   const qr=panel.slice(panel.indexOf('id: rowQr;'),panel.indexOf('id: rowExport;'));
-  assert(qr.includes('record.protocol'));assert(qr.includes('!nativeCredential'));
+  assert(qr.includes('nativeQrRefusal(nativeProfileActions.record)'));
   assert(qr.includes('native.main.qr_native_unavailable'));
 });
 test('absolute bounded path without controls; shell syntax remains inert data', () => {

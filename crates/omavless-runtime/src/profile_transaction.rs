@@ -67,7 +67,10 @@ impl StorePlan for PreparedProfileMutation {
             .map_err(|_| ProfileTransactionError::Store)?;
         match store.managed_connection_compatibility(profile_id) {
             Ok(()) => Ok(true),
-            Err(PrivateStoreError::TypedCredentialRequired) => Ok(false),
+            Err(
+                PrivateStoreError::TypedCredentialRequired
+                | PrivateStoreError::IncompatibleSubscriptionProfile,
+            ) => Ok(false),
             Err(_) => Err(ProfileTransactionError::Store),
         }
     }

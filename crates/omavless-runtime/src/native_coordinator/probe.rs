@@ -265,6 +265,9 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             PrivateStoreError::SubscriptionNotFound | PrivateStoreError::ProfileNotFound => {
                 NativeOwnerError::RecordNotFound
             }
+            PrivateStoreError::IncompatibleSubscriptionProfile => {
+                NativeOwnerError::Probe(StableErrorCode::CapabilityUnavailable)
+            }
             _ => NativeOwnerError::Invariant,
         })?;
         if profiles.len() > 256 {

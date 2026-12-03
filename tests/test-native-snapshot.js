@@ -40,6 +40,32 @@ test('native state is metadata, never live connected or disconnected inference',
   assert.equal(r.profiles[0].name, '<b>Untranslated</b>');
   assert.equal(r.profiles[0].active, undefined);
 });
+test('subscription compatibility admits only a closed per-row reason', () => {
+  for (const [protocol, compatibilityIssue] of [
+    ['vless', 'unsupported_field'], ['trojan', 'unsupported_transport'],
+    ['hysteria2', 'unsupported_option'], ['unsupported', 'unsupported_protocol']
+  ]) {
+    const p = fixture();
+    p.result.profiles.push({id:'another', name:'Saved server', protocol,
+      subscriptionId:'subscription-one', missing:false, favorite:false, compatibilityIssue});
+    p.result.subscriptions[0].profileCount++;
+    const snapshot = parse(p);
+    assert(snapshot, 'subscription compatibility admits only a closed per-row reason');
+    assert.equal(snapshot.profiles[0].compatibilityIssue, undefined);
+    assert.equal(snapshot.profiles[1].compatibilityIssue, compatibilityIssue);
+    const row = p.result.profiles[1];
+    for (const patch of [
+      {uri:'vless://synthetic-private'},
+      {compatibilityIssue:'arbitrary-synthetic-value'},
+      {compatibilityIssue:null},
+      {protocol:'wireguard'},
+      {subscriptionId:''}
+    ]) {
+      p.result.profiles[1] = {...row, ...patch};
+      assert.equal(parse(p), null);
+    }
+  }
+});
 test('invalid fields fail without echoing input or modifying previous snapshot', () => {
   const previous = parse(fixture()), before = JSON.stringify(previous);
   const mutations = [

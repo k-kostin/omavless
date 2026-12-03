@@ -187,7 +187,7 @@ where
     let body = transport(snapshot.private_url()).map_err(SubscriptionRefreshError::Transport)?;
     let feed: DecodedSubscriptionFeed =
         decode_subscription_feed(body).map_err(SubscriptionRefreshError::Feed)?;
-    let skipped = feed.counts().skipped;
+    let skipped = feed.import_summary().skipped;
     let entries = feed.into_private_entries(&mut next_record_id);
     store
         .commit(snapshot, entries, now_millis(), skipped)
@@ -241,7 +241,7 @@ where
         let feed = decode_subscription_feed(body).map_err(SubscriptionRefreshError::Feed)?;
         retained_private_bytes =
             add_batch_private_bytes(retained_private_bytes, feed.private_payload_bytes())?;
-        let skipped = feed.counts().skipped;
+        let skipped = feed.import_summary().skipped;
         updates.push(SubscriptionRefreshBatchEntries {
             entries: feed.into_private_entries(&mut next_record_id),
             skipped,

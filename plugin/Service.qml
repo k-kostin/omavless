@@ -368,7 +368,9 @@ Item {
     if (!nativeStartupAvailable || typeof enabled !== "boolean" || ["last", "profile"].indexOf(target) < 0
         || ["rule", "global"].indexOf(mode) < 0) return false
     if (target === "last") profileId = ""
-    else if (!NativeSnapshot.id(profileId, false) || (enabled && !nativeSnapshot.profiles.some(function(p) { return p.id === profileId && !p.missing }))) return false
+    else if (!NativeSnapshot.id(profileId, false)) return false
+    var selected = target === "last" ? nativeSnapshot.lastProfileId : profileId
+    if (enabled && !nativeSnapshot.profiles.some(function(p) { return p.id === selected && !p.missing && !p.compatibilityIssue })) return false
     var input = (enabled ? "on" : "off") + "\n" + target + "\n" + profileId + "\n" + mode
     var operation = "qml-startup-" + Date.now().toString(36) + "-" + (++_nativeOperationSerial).toString(36) + "-" + Math.floor(Math.random() * 0x100000000).toString(36)
     var args = ["bash", backendPath, "native-startup-configure", nativeSnapshot.instanceId, String(nativeSnapshot.revision), operation]
@@ -402,7 +404,7 @@ Item {
     var profileIds = []
     if (kind === "probe") {
       if (!NativeSnapshot.id(subscriptionId, false) || !nativeSnapshot.subscriptions.some(function(s) { return s.id === subscriptionId })) return false
-      profileIds = nativeSnapshot.profiles.filter(function(p) { return p.subscriptionId === subscriptionId && !p.missing }).map(function(p) { return p.id })
+      profileIds = nativeSnapshot.profiles.filter(function(p) { return p.subscriptionId === subscriptionId && !p.missing && !p.compatibilityIssue }).map(function(p) { return p.id })
       if (profileIds.length === 0 || profileIds.length > 256) return false
       clearProbeResults(subscriptionId)
     }
@@ -1010,7 +1012,7 @@ Item {
     if (["connect", "disconnect", "mode", "onboarding-complete"].indexOf(action) < 0) return false
     if (!(action === "disconnect" ? nativeCanStop : nativeCanAct)) return false
     if ((action === "connect" || action === "mode") && ["rule", "global", "direct"].indexOf(mode) < 0) return false
-    if (action === "connect" && !nativeSnapshot.profiles.some(function(p) { return p.id === profileId && !p.missing })) return false
+    if (action === "connect" && !nativeSnapshot.profiles.some(function(p) { return p.id === profileId && !p.missing && !p.compatibilityIssue })) return false
     var context = action === "disconnect" && (!nativeSnapshot || nativeSnapshotFailed)
       ? nativeObservation : nativeSnapshot
     nativeRefusalVerificationTimeout.stop()
@@ -1465,7 +1467,7 @@ Item {
     return context !== null && nativeCanAct && context.generation === _nativeDetailsGeneration
       && nativeDetailsProfileId === context.id && nativeSnapshot.instanceId === context.instanceId
       && nativeSnapshot.revision === context.revision
-      && nativeSnapshot.profiles.some(function(p) { return p.id === context.id })
+      && nativeSnapshot.profiles.some(function(p) { return p.id === context.id && !p.compatibilityIssue })
   }
   function refreshNativeProfileDetails() {
     if (!nativeCanAct || nativeDetailsProfileId === "" || _nativeDetailsRead !== null) return false

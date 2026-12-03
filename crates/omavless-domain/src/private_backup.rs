@@ -424,6 +424,106 @@ mod tests {
     }
 
     #[test]
+    fn c2_v5_backup_keeps_originals_and_wg_across_writers_and_restore() {
+        use crate::private_store::{
+            IncomingSubscriptionProfile, ProfileMutation, StartupPreferences, SubscriptionMutation,
+            apply_profile_import, apply_profile_mutation, apply_routing_preset,
+            apply_startup_preferences, apply_subscription_mutation, parse_private_store,
+        };
+        use base64::Engine as _;
+        use serde_json::Value;
+
+        const WG: &str = "40000000-0000-4000-8000-000000000001";
+        const BLOCKED: &str = "50000000-0000-4000-8000-000000000001";
+        const SUB: &str = "60000000-0000-4000-8000-000000000001";
+        const URI: &str = "vless://11111111-1111-4111-8111-111111111111@192.0.2.1:443?security=none&type=tcp&x-durev-fixed=0";
+        let wg_config = format!(
+            "[Interface]\nPrivateKey = {}\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = {}\nAllowedIPs = 0.0.0.0/0\nEndpoint = 192.0.2.2:51820\n",
+            base64::engine::general_purpose::STANDARD.encode([7u8; 32]),
+            base64::engine::general_purpose::STANDARD.encode([9u8; 32]),
+        );
+        fn text(bytes: &[u8]) -> &str {
+            std::str::from_utf8(bytes).unwrap()
+        }
+        let initial = std::str::from_utf8(STORE).unwrap();
+        let v4 = apply_profile_import(initial, WG, "Synthetic WireGuard", &wg_config).unwrap();
+        let v5 = apply_subscription_mutation(
+            text(v4.payload()),
+            SubscriptionMutation::Add {
+                subscription_id: SUB.into(),
+                name: "Synthetic feed".into(),
+                url: "https://example.invalid/synthetic".into(),
+                updated_at: 1,
+                entries: vec![IncomingSubscriptionProfile {
+                    uri: URI.into(),
+                    new_id: BLOCKED.into(),
+                }],
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let v5_text = text(v5.payload());
+        let routed = apply_routing_preset(v5_text, "china-cn-direct").unwrap();
+        let (startup, _) = apply_startup_preferences(
+            text(routed.payload()),
+            &StartupPreferences {
+                enabled: false,
+                target: "last".into(),
+                profile_id: String::new(),
+                mode: "global".into(),
+            },
+        )
+        .unwrap();
+        let replaced = apply_profile_mutation(
+            text(&startup),
+            ProfileMutation::Replace {
+                profile_id: WG.into(),
+                new_name: "Synthetic WireGuard updated".into(),
+                new_input: wg_config,
+            },
+        )
+        .unwrap();
+        let contents: Value = serde_json::from_slice(replaced.payload()).unwrap();
+        assert_eq!(contents["version"], 5);
+        assert!(
+            contents["profiles"][1]["uri"] == URI,
+            "original URI changed"
+        );
+        assert!(contents["profiles"][0]["wireguard"].is_object());
+        let template = include_bytes!("../../../templates/china.yaml");
+        let archive = seal(replaced.payload(), template, PASSPHRASE).unwrap();
+        let restored = open(&archive, PASSPHRASE)
+            .unwrap()
+            .restore_store_off()
+            .unwrap();
+        assert!(
+            restored.as_slice() == replaced.payload(),
+            "restore changed private store"
+        );
+        assert!(
+            parse_private_store(text(&restored))
+                .unwrap()
+                .profile_export(BLOCKED)
+                .unwrap()
+                .private_uri()
+                == URI,
+            "restored original URI changed"
+        );
+        let deleted = apply_subscription_mutation(
+            text(&restored),
+            SubscriptionMutation::Delete {
+                subscription_id: SUB.into(),
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let contents: Value = serde_json::from_slice(deleted.payload()).unwrap();
+        assert_eq!(contents["version"], 5);
+        assert_eq!(contents["profiles"].as_array().unwrap().len(), 1);
+        assert!(contents["profiles"][0]["wireguard"].is_object());
+    }
+
+    #[test]
     fn wrong_passphrase_and_tampering_have_one_public_error() {
         let original = seal(STORE, TEMPLATE, PASSPHRASE).unwrap();
         assert_eq!(

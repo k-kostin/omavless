@@ -1543,7 +1543,7 @@ impl App {
         };
         let profile = s.metadata.profiles.iter().find(|p| p.id == id);
         if matches!(kind, Kind::Connect | Kind::RefreshSubscription)
-            && (profile.is_none_or(|p| p.missing && kind == Kind::Connect)
+            && (profile.is_none_or(|p| !p.connectable() && kind == Kind::Connect)
                 || !self
                     .visible()
                     .iter()
@@ -1728,7 +1728,7 @@ impl App {
                                     && s.metadata.profiles.iter().any(|p| {
                                         p.id == command.profile
                                             && p.name == command.name
-                                            && (!p.missing
+                                            && (p.connectable()
                                                 || command.kind == Kind::RefreshSubscription)
                                             && (command.kind != Kind::RefreshSubscription
                                                 || p.subscription_id == command.subscription)

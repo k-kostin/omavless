@@ -203,8 +203,14 @@ Panel {
     var reasons = I18n.importReasons(vless.nativeSubscriptionReasons, root.uiLocale, true)
     if (reasons) return textFor("native.subscription.profileListRejected") + "\n" + reasons
     var base = textFor("native.subscription." + vless.nativeSubscriptionCode)
-    return base + (vless.nativeSubscriptionCode === "saved" && vless.nativeSubscriptionSummary
-      ? "\n" + I18n.importSummary(vless.nativeSubscriptionSummary, root.uiLocale) : "")
+    if (vless.nativeSubscriptionCode !== "saved" || !vless.nativeSubscriptionSummary) return base
+    var summary = vless.nativeSubscriptionSummary
+    return base + "\n" + I18n.importSummary(summary, root.uiLocale)
+      + (summary.skipped > 0 ? "\n" + textFor("subscription.refresh.partial") : "")
+  }
+  function nativeSubscriptionCompatibilityText(id) {
+    var count = nativeView.profiles.filter(function(p) { return p.subscriptionId === id && !!p.compatibilityIssue }).length
+    return count > 0 ? textFor("subscription.compatibility.count", {count:count}) : ""
   }
   function nativeImportErrorText() {
     var reasons = I18n.importReasons(vless.nativeImportReasons, root.uiLocale, true)
@@ -603,9 +609,10 @@ Panel {
 
   function nativeActivateProfile(id) {
     var profile = nativeView.profiles.find(function(p) { return p.id === id })
-    if (!vless.nativeCanAct || !profile || profile.missing) return false
+    if (!profile) return false
     if (nativeView.connected && nativeView.activeId === id)
       return vless.requestNativeAction("disconnect", "", "")
+    if (!vless.nativeCanAct || profile.missing || profile.compatibilityIssue) return false
     if (root.coreComponentMissing) return false
     if (nativeView.connected || nativeView.state === "disconnected")
       return vless.requestNativeAction("connect", id, nativeView.mode)
@@ -621,7 +628,7 @@ Panel {
     // to another profile on deletion. Only a verified connection seen here
     // is eligible for a one-step reconnect.
     var id = nativePowerProfileId || nativeView.lastProfileId
-    return nativeView.profiles.find(function(profile) { return profile.id === id && !profile.missing }) || null
+    return nativeView.profiles.find(function(profile) { return profile.id === id && !profile.missing && !profile.compatibilityIssue }) || null
   }
 
   function nativePowerAction() {
@@ -1859,7 +1866,7 @@ Panel {
   }
 
   function toggleNativeProfileDetails() {
-    if (!vless.nativeCanAct || !nativeActionProfile) return false
+    if (!vless.nativeCanAct || !nativeActionProfile || nativeActionProfile.compatibilityIssue) return false
     var id = nativeActionProfile.id
     var visible = nativeRows.some(function(row) { return row.kind === "profile" && row.profile.id === id })
     if (nativeExpandedDetailsId === id && visible) { nativeExpandedDetailsId = ""; return true }
@@ -3144,7 +3151,7 @@ Panel {
             visible: root.page === "subscription" && root.nativeSubscription !== null
             Layout.fillWidth: true
             spacing: Style.space(8)
-            Button { id: nativeSubscriptionTest; text: root.textFor("native.probe.test"); focusable: true; bordered: true; enabled: vless.nativeCanAct && !vless.nativeBatchBusy && !vless.nativeBatchRequestRunning && root.nativeSubscription !== null && root.nativeView.profiles.some(function(p) { return p.subscriptionId === root.nativeSubscriptionId && !p.missing }); onClicked: vless.startNativeBatch("probe", root.nativeSubscriptionId) }
+            Button { id: nativeSubscriptionTest; text: root.textFor("native.probe.test"); focusable: true; bordered: true; enabled: vless.nativeCanAct && !vless.nativeBatchBusy && !vless.nativeBatchRequestRunning && root.nativeSubscription !== null && root.nativeView.profiles.some(function(p) { return p.subscriptionId === root.nativeSubscriptionId && !p.missing && !p.compatibilityIssue }); onClicked: vless.startNativeBatch("probe", root.nativeSubscriptionId) }
             Button { id: nativeSubscriptionSort; text: root.textFor("native.probe.sort") + (root.subscriptionSortMode(root.nativeSubscriptionId) === "pingDesc" ? " ↓" : " ↑"); focusable: true; bordered: true; enabled: root.nativeView.profiles.some(function(p) { return p.subscriptionId === root.nativeSubscriptionId && vless.probeResult(p.id) !== null }); onClicked: root.sortNativeProbeResults() }
             Button { id: nativeSubscriptionRefresh; text: root.textFor("common.refresh"); focusable: true; bordered: true; enabled: vless.nativeCanAct && !vless.nativeBatchBusy && root.nativeSubscription !== null; onClicked: vless.startNativeBatch("subscriptions", root.nativeSubscriptionId) }
             Button { id: nativeSubscriptionUsage; text: root.textFor("usage.check"); focusable: true; bordered: true; enabled: vless.nativeSubscriptionUsageEligible && !vless.nativeSubscriptionUsageBusy && root.nativeSubscription !== null; opacity: enabled ? 1 : 0.45; onClicked: root.openNativeUsage() }
@@ -3304,6 +3311,16 @@ Panel {
                   }
                   PlainText {
                     Layout.fillWidth: true
+                    visible: text !== ""
+                    text: !nativeRow.isProfile ? root.nativeSubscriptionCompatibilityText(nativeRow.modelData.subscription.id) : ""
+                    textFormat: Text.PlainText
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.Wrap
+                  }
+                  PlainText {
+                    Layout.fillWidth: true
                     visible: !nativeRow.isProfile && (
                       (root.nativeMetadataAction === "subscription-refresh" && root.nativeMetadataTargetId === nativeRow.modelData.subscription.id)
                       || (vless.nativeSubscriptionStatusId === nativeRow.modelData.subscription.id
@@ -3344,8 +3361,10 @@ Panel {
                         elide: Text.ElideRight
                       }
                     }
-                    Button { id: rowConnect; text: root.textFor(nativeRow.connected ? "action.disconnect" : "action.connect"); bordered: true; focusable: true; enabled: vless.nativeCanAct && nativeRow.isProfile && !nativeRow.profile.missing && (nativeRow.connected || (!root.coreComponentMissing && (root.nativeView.connected || root.nativeView.state === "disconnected"))); onClicked: root.nativeActivateProfile(nativeRow.profile.id) }
+                    Button { id: rowConnect; text: root.textFor(nativeRow.connected ? "action.disconnect" : "action.connect"); bordered: true; focusable: true; enabled: nativeRow.isProfile && (nativeRow.connected ? vless.nativeCanStop : (vless.nativeCanAct && !nativeRow.profile.missing && !nativeRow.profile.compatibilityIssue && !root.coreComponentMissing && (root.nativeView.connected || root.nativeView.state === "disconnected"))); onClicked: root.nativeActivateProfile(nativeRow.profile.id) }
                   }
+                  PlainText { Layout.fillWidth: true; visible: text !== ""; text: nativeRow.isProfile && nativeRow.profile.compatibilityIssue ? root.textFor("subscription.compatibility." + nativeRow.profile.compatibilityIssue) : ""; textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
+                  PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && nativeRow.profile.missing; text: root.textFor("subscription.refresh.not_confirmed"); textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
                   PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && vless.probeResult(nativeRow.profile.id) !== null; text: nativeRow.isProfile ? root.nativeProbeLabel(nativeRow.profile.id) : ""; textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
                   PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && ["wireguard", "amneziawg"].indexOf(nativeRow.profile.protocol) >= 0; text: root.textFor("import.managed_scope"); textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
                   ColumnLayout {
@@ -3434,7 +3453,7 @@ Panel {
             OmaNavigationButton { id: rowEdit; iconText: "󰏫"; tooltipText: root.textFor("native.editor.open"); focusable: true; enabled: !!vless.nativeLocalProfile(nativeProfileActions.record) && vless.nativeEditorDraft === null && !vless.nativeEditorRunning; onClicked: { if (root.handOffToEditor(nativeProfileActions.record)) root.close() } }
             OmaNavigationButton { id: rowQr; readonly property string refusal: vless.nativeQrRefusal(nativeProfileActions.record); iconText: "󰐲"; tooltipText: root.textFor(refusal === "native.main.qr_native_unavailable" ? refusal : "native.main.qr"); focusable: true; enabled: refusal === ""; onClicked: root.nativeQrRefusalCode = vless.showQr(nativeProfileActions.record) }
             OmaNavigationButton { id: rowExport; iconText: "󰈔"; tooltipText: root.textFor("native.fileExport.title"); focusable: true; enabled: nativeProfileActions.canAct && vless.nativeFileExportProcess === null; onClicked: root.requestFileExport(nativeProfileActions.record) }
-            OmaNavigationButton { id: rowDetails; iconText: "󰋽"; tooltipText: root.textFor("native.details.open"); focusable: true; enabled: nativeProfileActions.canAct; onClicked: root.toggleNativeProfileDetails() }
+            OmaNavigationButton { id: rowDetails; iconText: "󰋽"; tooltipText: root.textFor("native.details.open"); focusable: true; enabled: nativeProfileActions.canAct && !root.nativeActionProfile.compatibilityIssue; onClicked: root.toggleNativeProfileDetails() }
             Item { Layout.fillWidth: true }
             OmaNavigationButton { id: rowDelete; iconText: "󰆴"; tooltipText: root.textFor("common.delete"); focusable: true; enabled: nativeProfileActions.canAct && !nativeProfileActions.record.managed; onClicked: root.requestDelete(nativeProfileActions.record) }
           }
@@ -4792,7 +4811,7 @@ Panel {
         anchors.fill: parent
         nativeContext: vless.nativeOwner
         applicationStartup: vless.nativeAppStartupState
-        profiles: vless.nativeOwner ? root.nativeView.profiles.filter(function(p) { return !p.missing }).map(function(p) { return root.nativeRecord(p) }) : vless.profiles
+        profiles: vless.nativeOwner ? root.nativeView.profiles.filter(function(p) { return !p.missing && !p.compatibilityIssue }).map(function(p) { return root.nativeRecord(p) }) : vless.profiles
         startup: vless.nativeOwner ? (vless.nativeSnapshot ? vless.nativeSnapshot.startup : {}) : vless.startup
         routingAvailable: vless.nativeOwner ? !!(vless.nativeSnapshot && vless.nativeSnapshot.routing.storedPreset !== "") : vless.routingPresetConfigured
         coreReady: vless.nativeOwner ? vless.nativeStartupAvailable : vless.coreSetup.tunReady

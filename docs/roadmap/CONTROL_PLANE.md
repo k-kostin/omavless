@@ -346,19 +346,25 @@ count included them. Exact mutation replay retains the original typed summary in
 the original outcome cache without another fetch. Refresh-all exposes the same
 summary only on its successfully committed terminal operation record (maximum
 64 feeds × 1,024 candidates); failed/cancelled prefixes are not reported as saved.
-No new RPC, persisted profile field or independent cache is introduced.
+Compatible and saved-but-incompatible entries both count toward `accepted`.
+The existing profile list and UI snapshot optionally carry `compatibilityIssue`
+on an incompatible subscription row. No URI or query parameter is included.
 
 A refused import/feed retains `invalid_argument` with optional
 `error.details = {"importReasons": COUNTERS}` (1–1,024 rejected or duplicate
 candidates). Recognized but unsupported VLESS multiplexing (`mux`,
 `muxConcurrency`) and provider extensions (`x-durev-type`, `x-durev-sni-change`,
-`x-durev-fixed`) refuse the whole feed or local bundle, including mixed lists.
-The counters describe the entries with reasons. The valid portion of a refused
-list is withheld from the store. A refused refresh preserves the previous
-profiles, timestamp and revision. When a failed refresh-all includes reasons,
-they describe only its rejected feed. The producer and validator retain the
-same allowlist and reject arbitrary details. Remote feed scanning still ignores unknown schemes
-before canonical decoding. The counters cover only profile candidates.
+`x-durev-fixed`) make the individual subscription server unavailable for
+connection, startup and probes. The bounded original URI is stored privately
+and is returned only through explicit private export. The local bundle keeps
+its strict admission. Remote subscriptions also retain recognizable bounded
+Shadowsocks, ShadowsocksR and VMess records without admitting them for
+execution. Byte-identical duplicates count separately. Entries with distinct
+original URI bytes remain separate even when their canonical identities match.
+An incomplete refresh keeps unmatched prior rows marked unconfirmed. A full
+refusal preserves previous profiles, timestamp and revision. A failed
+refresh-all reports reasons from the refused feed. Public details are limited
+to the closed reason codes and bounded counts.
 
 `profiles.importBundle` requires exactly `input`, `previewFingerprint`,
 `operationId` and `expectedRevision`. The lowercase 64-hex fingerprint binds
@@ -411,7 +417,14 @@ actual 64-KiB serialized request / 256-KiB response envelopes. CRLF and JSON
 escaping do not bypass byte bounds. Preview/cancel never migrates the store;
 the first confirmed native insertion and legacy-to-v4 promotion are one
 existing exact-byte transaction. Mixed v4 remains sticky and old URI-only
-stores retain their existing versions. The closed Backup v3/v4 codec is shared.
+stores retain their existing versions until they need v5. Store v5 preserves
+saved-but-incompatible rows, distinguishable original URIs and unconfirmed
+rows from incomplete refreshes. An active unconfirmed row stays available
+for an explicit Disconnect. A later complete refresh may remove it after
+the connection ends. V5 stays in force after later writes, including WG/AWG
+changes. Backup uses its existing encryption format and accepts v3, v4 and
+v5 payloads. Runtime and Restore versions whose readers end at v4 reject v5
+before modifying it. Downgrade requires a separately retained older backup.
 Data support is not connection readiness. The development managed subset uses
 one credential-derived compatibility predicate before connected intent,
 startup selection or active replacement quiesce, and repeats it at render,

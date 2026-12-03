@@ -20,6 +20,7 @@ pub enum ImportFamily {
     Tuic,
     WireGuard,
     AmneziaWg,
+    Unsupported,
 }
 
 impl ImportFamily {
@@ -32,6 +33,18 @@ impl ImportFamily {
             Self::Tuic => "tuic",
             Self::WireGuard => "wireguard",
             Self::AmneziaWg => "amneziawg",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+impl From<crate::Protocol> for ImportFamily {
+    fn from(protocol: crate::Protocol) -> Self {
+        match protocol {
+            crate::Protocol::Vless => Self::Vless,
+            crate::Protocol::Trojan => Self::Trojan,
+            crate::Protocol::Hysteria2 => Self::Hysteria2,
+            crate::Protocol::Tuic => Self::Tuic,
         }
     }
 }

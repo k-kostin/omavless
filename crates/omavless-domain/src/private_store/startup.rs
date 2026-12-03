@@ -49,7 +49,7 @@ impl PrivateStore {
             return Err(PrivateStoreError::InvalidShape);
         }
         let selected = if preferences.target == "last" {
-            if self.last_id.is_empty() {
+            if self.last_id.is_empty() && self.version < 5 {
                 self.profiles
                     .first()
                     .map(|profile| profile.id.as_str())
@@ -60,11 +60,35 @@ impl PrivateStore {
         } else {
             &preferences.profile_id
         };
-        self.profiles
+        let profile = self
+            .profiles
             .iter()
-            .find(|profile| profile.id == selected)
-            .map(|profile| profile.id.clone())
-            .ok_or(PrivateStoreError::ProfileNotFound)
+            .find(|profile| profile.id == selected && (self.version < 5 || !profile.missing))
+            .ok_or(PrivateStoreError::ProfileNotFound)?;
+        if profile.credential.compatibility_issue().is_some() {
+            return Err(PrivateStoreError::IncompatibleSubscriptionProfile);
+        }
+        Ok(profile.id.clone())
+    }
+
+    pub(super) fn disable_unavailable_startup(&mut self) {
+        if self.version == 5
+            && self.startup.enabled
+            && self
+                .resolve_startup_selection(&self.startup_preferences())
+                .is_err()
+        {
+            self.startup.enabled = false;
+        }
+    }
+
+    pub(super) fn replace_removed_last(&mut self) {
+        self.last_id.clear();
+        if self.version < 5
+            && let Some(profile) = self.profiles.first()
+        {
+            self.last_id.clone_from(&profile.id);
+        }
     }
 }
 
@@ -79,7 +103,7 @@ pub fn apply_startup_preferences(
     }
     let previous = store.document.clone();
     store.document["startupConfigured"] = Value::Bool(true);
-    let mut startup = if store.version == 4 {
+    let mut startup = if store.version >= 4 {
         store.document["startup"]
             .as_object()
             .cloned()
