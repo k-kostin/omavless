@@ -1197,12 +1197,14 @@ pub fn parse_private_store(input: &str) -> Result<PrivateStore, PrivateStoreErro
     }) {
         return Err(PrivateStoreError::InvalidShape);
     }
-    store.disable_unavailable_startup();
+    if store.version == 5 {
+        store.startup_preferences().validate()?;
+    }
     store.normalize_document()?;
     Ok(store)
 }
 
-/// Existing schema-3/4 snapshot admission without duplicate collapse, extension
+/// Existing schema-3/4/5 snapshot admission without duplicate collapse, extension
 /// interpretation, default insertion or stale-pointer/startup repair. Reuses
 /// the portable backup's strict shape and semantic equality validator.
 pub fn validate_existing_store_without_repair(
@@ -2885,6 +2887,91 @@ mod tests {
     }
 
     #[test]
+    fn c2_blocked_subscription_names_are_bounded_and_keep_their_ids_on_refresh() {
+        const NAMED_SUB: &str = "10000000-0000-4000-8000-000000000001";
+        let legacy = json!({"version":3,"profiles":[],"subscriptions":[]}).to_string();
+        let base = PRIVATE_URI.split_once('#').unwrap().0;
+        let names = [
+            format!("{base}&mux=1#North%20Edge"),
+            format!("{base}&mux=2#%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0"),
+            format!("{base}&mux=3#%00%1B%3Cb%3EPlain%3C%2Fb%3E"),
+            format!("{base}&mux=4#{}", "L".repeat(90)),
+            format!("{base}&mux=5#%00%FF"),
+            format!("{base}&mux=6"),
+        ];
+        let stored = apply_subscription_mutation(
+            &legacy,
+            SubscriptionMutation::Add {
+                subscription_id: NAMED_SUB.into(),
+                name: "Synthetic feed".into(),
+                url: "https://provider.invalid/synthetic-token".into(),
+                entries: subscription_records(
+                    &names.iter().map(String::as_str).collect::<Vec<_>>(),
+                ),
+                updated_at: 1,
+            },
+            SubscriptionMutationContext::default(),
+        )
+        .unwrap();
+        let input = std::str::from_utf8(stored.payload()).unwrap();
+        let parsed = parse_private_store(input).unwrap();
+        let list = parsed.list_projection();
+        let profiles = list.profiles();
+        let long = "L".repeat(80);
+        assert_eq!(profiles.len(), 6);
+        for (index, expected) in [
+            "North Edge",
+            "Москва",
+            "<b>Plain</b>",
+            long.as_str(),
+            "vless",
+            "vless · Synthetic feed",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(profiles[index].name(), expected);
+            assert!(profiles[index].compatibility_issue().is_some());
+            assert!(
+                parsed
+                    .profile_export(profiles[index].id())
+                    .unwrap()
+                    .private_uri()
+                    == names[index]
+            );
+        }
+        assert!(
+            parse_private_store(input)
+                .unwrap()
+                .into_subscription_probe_profiles(NAMED_SUB)
+                .unwrap()
+                .is_empty()
+        );
+
+        let reordered = [1, 0, 3, 2, 4, 5].map(|index| names[index].as_str());
+        let snapshot = prepare_subscription_refresh(input, NAMED_SUB).unwrap();
+        let (updated, counts) =
+            apply_subscription_refresh(input, snapshot, subscription_records(&reordered), 2, 0)
+                .unwrap();
+        assert_eq!((counts.added, counts.stale, counts.removed), (0, 0, 0));
+        let refreshed =
+            parse_private_store(std::str::from_utf8(updated.payload()).unwrap()).unwrap();
+        let refreshed_list = refreshed.list_projection();
+        for original in profiles {
+            let current = refreshed_list
+                .profiles()
+                .iter()
+                .find(|row| row.id() == original.id())
+                .unwrap();
+            assert_eq!(current.name(), original.name());
+            assert_eq!(
+                current.compatibility_issue(),
+                original.compatibility_issue()
+            );
+        }
+    }
+
+    #[test]
     fn c2_mixed_rows_are_private_validated_and_selectively_executable_after_reopen() {
         let legacy = store(PRIVATE_URI, "vless");
         let bad = SECOND_PRIVATE_URI.replace("#Second", "&mux=true#Second");
@@ -2947,6 +3034,16 @@ mod tests {
 
         assert!(backup_candidate::validate(mixed.payload()).is_ok());
         let original: Value = serde_json::from_slice(mixed.payload()).unwrap();
+        let mut saved_unavailable = original.clone();
+        saved_unavailable["startup"]["profileId"] = json!(blocked[0]);
+        let saved_unavailable = saved_unavailable.to_string();
+        let read = parse_private_store(&saved_unavailable).unwrap();
+        assert!(read.startup_preferences().enabled);
+        assert!(
+            read.resolve_startup_selection(&read.startup_preferences())
+                .is_err()
+        );
+        assert!(backup_candidate::validate(saved_unavailable.as_bytes()).is_err());
         for (key, value) in [
             ("blockedReason", json!("unsupported_field")),
             ("protocol", json!("trojan")),

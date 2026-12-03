@@ -133,6 +133,14 @@ pub(crate) fn validate(input: &[u8]) -> Result<ValidatedBackupStore<'_>, Invalid
         return Err(InvalidBackupStore);
     }
     let projection = validated.projection();
+    // V5 ordinary reads preserve saved intent. Archive admission still
+    // refuses a saved enabled preference that lacks an executable target.
+    let startup = validated.startup_preferences();
+    if projection.version == 5 && startup.enabled {
+        validated
+            .resolve_startup_selection(&startup)
+            .map_err(|_| InvalidBackupStore)?;
+    }
     Ok(ValidatedBackupStore {
         bytes: input,
         profiles: projection.profile_count,

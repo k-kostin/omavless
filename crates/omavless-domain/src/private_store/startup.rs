@@ -116,7 +116,7 @@ pub fn apply_startup_preferences(
     startup.insert("profileId".into(), preferences.profile_id.clone().into());
     startup.insert("mode".into(), preferences.mode.clone().into());
     store.document["startup"] = Value::Object(startup);
-    // Revalidate complete candidate and normalize disabled stale selections.
+    // Revalidate the complete candidate with its version-specific login intent.
     let result = parse_private_store(&store.document.to_string())?;
     let changed = result.document != previous;
     let mut payload =

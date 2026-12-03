@@ -9679,12 +9679,15 @@ mod tests {
         use subscription_transport::SubscriptionTransportError;
 
         type FeedResult = std::result::Result<PrivateSubscriptionBody, SubscriptionTransportError>;
-        const GOOD: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=tcp";
-        const VARIANT: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=raw";
+        const GOOD: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=tcp#Supported";
+        const VARIANT: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=raw#Variant";
         fn blocked() -> [String; 2] {
+            let base = GOOD.split_once('#').unwrap().0;
             [
-                format!("{GOOD}&mux=true&muxConcurrency=8"),
-                format!("{GOOD}&x-durev-fixed=private-extension-value"),
+                format!("{base}&mux=true&muxConcurrency=8#North%20Edge"),
+                format!(
+                    "{base}&x-durev-fixed=private-extension-value#%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0"
+                ),
             ]
         }
         struct MixedFeed(AtomicUsize);
@@ -9719,9 +9722,9 @@ mod tests {
         let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
         let instance = &hello["result"]["instanceId"];
         let mut revision = hello["revision"].as_u64().unwrap();
-        let assert_public = |response: &Value| {
+        let assert_public = |stage, response: &Value| {
             let public = response.to_string();
-            for private in [
+            for (index, private) in [
                 "fixture.invalid",
                 "22222222",
                 "private-feed-token",
@@ -9729,10 +9732,13 @@ mod tests {
                 "x-durev-fixed",
                 "muxConcurrency",
                 "malformed-private",
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 assert!(
                     !public.contains(private),
-                    "private subscription data in public response"
+                    "private subscription data in {stage} response (marker {index})"
                 );
             }
         };
@@ -9765,7 +9771,7 @@ mod tests {
             assert_eq!(summary["accepted"], if partial { 3 } else { 4 });
             assert_eq!(summary["duplicates"], 1);
             assert_eq!(summary["skipped"], usize::from(partial));
-            assert_public(&response);
+            assert_public(action, &response);
             let document: Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
             assert_eq!(document["version"], 5);
             let [mux, extension] = blocked();
@@ -9784,7 +9790,7 @@ mod tests {
         }
         let listed = call(&paths, "profiles.list", json!({})).unwrap();
         assert_eq!(listed["ok"], true);
-        assert_public(&listed);
+        assert_public("profiles.list", &listed);
         let members = listed["result"]["profiles"]
             .as_array()
             .unwrap()
@@ -9796,10 +9802,12 @@ mod tests {
             .iter()
             .find(|row| row["compatibilityIssue"] == "unsupported_option")
             .unwrap();
+        assert_eq!(mux["name"], "North Edge · Changed");
         assert!(
             members
                 .iter()
-                .any(|row| row["compatibilityIssue"] == "unsupported_field")
+                .any(|row| row["compatibilityIssue"] == "unsupported_field"
+                    && row["name"] == "Москва · Changed")
         );
         let good = members
             .iter()
@@ -9830,7 +9838,7 @@ mod tests {
         fs::set_permissions(&store, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(failed["ok"], false);
         assert_eq!(failed["revision"], revision);
-        assert_public(&failed);
+        assert_public("unsafe refresh", &failed);
         assert!(fs::read(&store).unwrap() == before, "refusal mutated store");
         let effects_before = effects.load(Ordering::Relaxed);
         let refused = call(
@@ -9842,7 +9850,7 @@ mod tests {
         .unwrap();
         assert_eq!(refused["error"]["code"], "core_rejected");
         assert_eq!(refused["revision"], revision);
-        assert_public(&refused);
+        assert_public("blocked connect", &refused);
         assert_eq!(effects.load(Ordering::Relaxed), effects_before);
         assert!(
             fs::read(&store).unwrap() == before,
@@ -9857,7 +9865,7 @@ mod tests {
         .unwrap();
         assert_eq!(connected["ok"], true);
         assert_eq!(connected["revision"], revision + 1);
-        assert_public(&connected);
+        assert_public("supported connect", &connected);
         assert!(effects.load(Ordering::Relaxed) > effects_before);
         let disconnected = call(
             &paths,
@@ -9867,6 +9875,95 @@ mod tests {
         )
         .unwrap();
         assert_eq!(disconnected["ok"], true);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn c2_v5_startup_socket_reports_saved_preference_until_explicit_write() {
+        use omavless_domain::private_store::{
+            IncomingSubscriptionProfile, SubscriptionMutation, SubscriptionMutationContext,
+            apply_subscription_mutation, parse_private_store,
+        };
+        const BLOCKED: &str = "50000000-0000-4000-8000-000000000001";
+        const URI: &str = "vless://11111111-1111-4111-8111-111111111111@192.0.2.1:443?security=none&type=tcp&mux=true#Saved";
+        let base = tempfile::tempdir().unwrap();
+        let (mut owner, _, _) = native_owner_fixture(base.path());
+        owner.set_test_login_ready(true);
+        let store = base.path().join("config/profiles.json");
+        let subscribed = apply_subscription_mutation(
+            &fs::read_to_string(&store).unwrap(),
+            SubscriptionMutation::Update {
+                subscription_id: SUBSCRIPTION_ID.into(),
+                name: "Synthetic feed".into(),
+                url: "https://example.invalid/synthetic-source".into(),
+                entries: vec![IncomingSubscriptionProfile {
+                    uri: URI.into(),
+                    new_id: BLOCKED.into(),
+                }],
+                updated_at: 20,
+            },
+            SubscriptionMutationContext::default(),
+        )
+        .unwrap();
+        let mut saved: Value = serde_json::from_slice(subscribed.payload()).unwrap();
+        saved["startup"] =
+            json!({"enabled":true,"target":"profile","profileId":BLOCKED,"mode":"global"});
+        let saved_bytes = serde_json::to_vec(&saved).unwrap();
+        fs::write(&store, &saved_bytes).unwrap();
+        let parsed = parse_private_store(std::str::from_utf8(&saved_bytes).unwrap()).unwrap();
+        assert!(
+            crate::login_intent::plan_login_intent(
+                crate::login_intent::LoginTrigger::FirstLogin,
+                &DesiredState::default(),
+                &parsed,
+            )
+            .is_err()
+        );
+
+        let paths = RuntimePaths::below(&base.path().join("runtime"));
+        let mut server = RuntimeServer::bind(paths.clone()).unwrap();
+        server.register_native_owner(owner, PanickingBatchTransport);
+        let worker = thread::spawn(move || server.serve(Some(4)).unwrap());
+        let before = call(&paths, "ui.snapshot", json!({})).unwrap();
+        assert_eq!(before["revision"], 0);
+        assert_eq!(before["result"]["startup"]["enabled"], true);
+        assert_eq!(before["result"]["startup"]["profileId"], BLOCKED);
+        assert!(
+            fs::read(&store).unwrap() == saved_bytes,
+            "cold read changed saved file"
+        );
+        let disable = call(
+            &paths,
+            "startup.configure",
+            json!({
+                "enabled":false,"target":"profile","profileId":BLOCKED,"mode":"global",
+                "operationId":"disable-v5-login","expectedRevision":0,
+            }),
+        )
+        .unwrap();
+        assert_eq!(disable["ok"], true);
+        assert_eq!(disable["revision"], 1);
+        let disabled_bytes = fs::read(&store).unwrap();
+        let disabled: Value = serde_json::from_slice(&disabled_bytes).unwrap();
+        saved["startup"]["enabled"] = json!(false);
+        assert!(disabled == saved, "unexpected profile or settings write");
+        let noop = call(
+            &paths,
+            "startup.configure",
+            json!({
+                "enabled":false,"target":"profile","profileId":BLOCKED,"mode":"global",
+                "operationId":"disable-v5-login-again","expectedRevision":1,
+            }),
+        )
+        .unwrap();
+        assert_eq!(noop["ok"], true);
+        assert_eq!(noop["revision"], 1);
+        let after = call(&paths, "ui.snapshot", json!({})).unwrap();
+        assert_eq!(after["result"]["startup"]["enabled"], false);
+        assert!(
+            fs::read(&store).unwrap() == disabled_bytes,
+            "no-op changed saved file"
+        );
         worker.join().unwrap();
     }
 

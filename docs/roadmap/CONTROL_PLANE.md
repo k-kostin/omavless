@@ -348,7 +348,9 @@ summary only on its successfully committed terminal operation record (maximum
 64 feeds × 1,024 candidates); failed/cancelled prefixes are not reported as saved.
 Compatible and saved-but-incompatible entries both count toward `accepted`.
 The existing profile list and UI snapshot optionally carry `compatibilityIssue`
-on an incompatible subscription row. No URI or query parameter is included.
+on an incompatible subscription row. Its display name comes from a bounded
+URI fragment, with a unique protocol label as the fallback. No URI or query
+parameter is included.
 
 A refused import/feed retains `invalid_argument` with optional
 `error.details = {"importReasons": COUNTERS}` (1–1,024 rejected or duplicate
@@ -365,6 +367,10 @@ An incomplete refresh keeps unmatched prior rows marked unconfirmed. A full
 refusal preserves previous profiles, timestamp and revision. A failed
 refresh-all reports reasons from the refused feed. Public details are limited
 to the closed reason codes and bounded counts.
+
+V5 settings reads report saved login intent. Login separately validates the
+selected server. An unavailable target cannot start a connection. Changes to
+saved intent are published by the store transaction.
 
 `profiles.importBundle` requires exactly `input`, `previewFingerprint`,
 `operationId` and `expectedRevision`. The lowercase 64-hex fingerprint binds

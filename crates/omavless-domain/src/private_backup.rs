@@ -426,7 +426,8 @@ mod tests {
     #[test]
     fn c2_v5_backup_keeps_originals_and_wg_across_writers_and_restore() {
         use crate::private_store::{
-            IncomingSubscriptionProfile, ProfileMutation, StartupPreferences, SubscriptionMutation,
+            CustomRuleMutation, DnsPreset, IncomingSubscriptionProfile, ProfileMutation,
+            StartupPreferences, SubscriptionMutation, apply_custom_rule_mutation, apply_dns_preset,
             apply_profile_import, apply_profile_mutation, apply_routing_preset,
             apply_startup_preferences, apply_subscription_mutation, parse_private_store,
         };
@@ -464,8 +465,21 @@ mod tests {
         .unwrap();
         let v5_text = text(v5.payload());
         let routed = apply_routing_preset(v5_text, "china-cn-direct").unwrap();
+        let (dns, changed) =
+            apply_dns_preset(text(routed.payload()), DnsPreset::Cloudflare).unwrap();
+        assert!(changed);
+        let rules = apply_custom_rule_mutation(
+            text(&dns),
+            CustomRuleMutation::Add {
+                kind: "domain".into(),
+                action: "proxy".into(),
+                value: "rule.example.invalid".into(),
+            },
+            "80000000-0000-4000-8000-000000000001",
+        )
+        .unwrap();
         let (startup, _) = apply_startup_preferences(
-            text(routed.payload()),
+            text(rules.payload()),
             &StartupPreferences {
                 enabled: false,
                 target: "last".into(),
@@ -485,6 +499,9 @@ mod tests {
         .unwrap();
         let contents: Value = serde_json::from_slice(replaced.payload()).unwrap();
         assert_eq!(contents["version"], 5);
+        assert_eq!(contents["dnsPreset"], "cloudflare");
+        assert_eq!(contents["customRules"][0]["value"], "rule.example.invalid");
+        assert_eq!(contents["startup"]["mode"], "global");
         assert!(
             contents["profiles"][1]["uri"] == URI,
             "original URI changed"
@@ -521,6 +538,8 @@ mod tests {
         assert_eq!(contents["version"], 5);
         assert_eq!(contents["profiles"].as_array().unwrap().len(), 1);
         assert!(contents["profiles"][0]["wireguard"].is_object());
+        assert_eq!(contents["dnsPreset"], "cloudflare");
+        assert_eq!(contents["customRules"][0]["value"], "rule.example.invalid");
     }
 
     #[test]

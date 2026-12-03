@@ -3,6 +3,7 @@
 //! The single typed credential model shared by private store operations.
 
 use super::*;
+use omavless_profile::canonical::subscription_fragment_name;
 use omavless_profile::import::{ImportFamily, ImportedProfile, parse_import};
 use omavless_profile::import_reason::ImportReason;
 use omavless_profile::wireguard::WireGuardProfile;
@@ -62,7 +63,12 @@ impl PrivateProfileCredential {
     pub(super) fn subscription_name_candidate(&self) -> String {
         match self {
             Self::Uri { canonical, .. } => canonical.subscription_name_candidate(),
-            Self::BlockedUri { family, .. } => family.as_str().to_owned(),
+            Self::BlockedUri {
+                original_uri,
+                family,
+                ..
+            } => subscription_fragment_name(original_uri)
+                .unwrap_or_else(|| family.as_str().to_owned()),
             Self::WireGuard(_) => String::new(),
         }
     }

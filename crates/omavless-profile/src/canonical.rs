@@ -3,6 +3,7 @@
 //! One private canonical profile boundary for the future Rust runtime.
 
 use crate::hysteria2::{Hysteria2Error, Hysteria2Profile, parse_hysteria2};
+use crate::profile_uri::{percent_decode_strict, sanitize_decoded_label};
 use crate::trojan::{TrojanError, TrojanProfile, parse_trojan};
 use crate::tuic::{TuicError, TuicProfile, parse_tuic};
 use crate::vless_canonical::{VlessCanonicalError, VlessCanonicalProfile, parse_vless_canonical};
@@ -60,6 +61,15 @@ impl fmt::Display for CanonicalError {
 }
 
 impl std::error::Error for CanonicalError {}
+
+/// Extract a display name from an already bounded subscription URI, even
+/// when its configuration cannot be parsed. Only the fragment can name a row.
+#[must_use]
+pub fn subscription_fragment_name(uri: &str) -> Option<String> {
+    let (_, fragment) = uri.split_once('#')?;
+    let name = sanitize_decoded_label(&percent_decode_strict(fragment, false).ok()?);
+    (!name.is_empty()).then_some(name)
+}
 
 pub fn parse_canonical(input: &str) -> Result<CanonicalProfile, CanonicalError> {
     match classify_protocol(input).map_err(CanonicalError::Classification)? {

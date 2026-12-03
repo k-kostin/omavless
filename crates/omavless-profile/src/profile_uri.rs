@@ -195,7 +195,11 @@ pub(crate) fn canonical_host(value: &str) -> Result<(String, HostKind), ()> {
 }
 
 pub(crate) fn sanitize_label(value: &str) -> String {
-    percent_decode(value)
+    sanitize_decoded_label(&percent_decode(value))
+}
+
+pub(crate) fn sanitize_decoded_label(value: &str) -> String {
+    value
         .chars()
         .filter(|character| !matches!(*character as u32, 0x00..=0x1f | 0x7f))
         .collect::<String>()
