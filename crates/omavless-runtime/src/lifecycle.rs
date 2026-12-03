@@ -522,7 +522,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             .is_err()
         {
             self.actual = ActualState::ManualRecoveryRequired;
-            return Err(LifecycleError::ManualRecoveryRequired);
+            return Err(self.unverified_stop());
         }
         self.connection_discard(admission)?;
         // Keep desired connected until owned runtime cleanup is proven. This
@@ -566,7 +566,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
         }
         if stopped.is_err() {
             self.actual = ActualState::ManualRecoveryRequired;
-            return Err(LifecycleError::ManualRecoveryRequired);
+            return Err(self.unverified_stop());
         }
         let discarded = self.connection_discard(admission);
         let empty = discarded
@@ -666,7 +666,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
         }
         if stopped.is_err() {
             self.actual = ActualState::ManualRecoveryRequired;
-            return Err(LifecycleError::ManualRecoveryRequired);
+            return Err(self.unverified_stop());
         }
         if self
             .connection_host(admission, |host| host.prepare(&attempted))?

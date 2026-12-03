@@ -732,6 +732,9 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
                 pruned: 0,
                 stop_outcome: None,
             })),
+            Err(error @ LifecycleError::StopCleanupUnverified(_)) => {
+                Completion::CommittedFailure(lifecycle_error(error))
+            }
             Err(error) => Completion::Ordinary(Err(lifecycle_error(error))),
         }
     }

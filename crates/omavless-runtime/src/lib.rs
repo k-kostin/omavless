@@ -116,6 +116,7 @@ pub mod long_operation;
 pub mod long_operation_protocol;
 mod managed_pair;
 pub mod managed_selection;
+mod managed_stop_fence;
 mod managed_template;
 mod managed_traffic_receipt;
 #[cfg(feature = "t4-manager-actor-service")]
@@ -156,6 +157,7 @@ mod restore_old_stopped;
 #[cfg(feature = "t4-manager-actor-service")]
 pub mod restore_recovery_preview;
 mod route_check_protocol;
+mod route_policy_readback;
 mod route_probe;
 mod routing_preset;
 pub mod routing_read_protocol;
@@ -7112,6 +7114,55 @@ mod tests {
     #[test]
     fn addressed_stop_of_reconnect_never_restores_the_old_tunnel_and_reconciles_a_lost_reply() {
         check_addressed_stop(true, false);
+    }
+
+    #[test]
+    fn reconnect_with_unverified_forced_stop_replays_recovery_without_starting_again() {
+        for action in ["connect", "mode"] {
+            check_unverified_forced_reconnect(action);
+        }
+    }
+
+    fn check_unverified_forced_reconnect(action: &str) {
+        let base = temporary_base("forced-reconnect");
+        let (mut owner, _, _) = native_owner_fixture(&base);
+        let host = owner.batch_coordinator().host_mut();
+        let effects = Arc::clone(&host.lifecycle_effects);
+        host.stop_outcome = Some(core::StopOutcome { graceful: false });
+        host.stop_cleanup_unverified = true;
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker = thread::spawn(move || server.serve(Some(5)).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = hello["result"]["instanceId"].as_str().unwrap();
+        let connected = call_plugin_action(&paths, json!({
+            "instanceId":instance,"expectedRevision":hello["revision"],
+            "operationId":"first-connect","action":"connect","profileId":PROFILE_ID,"mode":"rule"
+        })).unwrap();
+        assert_eq!(connected["ok"], true);
+        let before = effects.load(Ordering::Relaxed);
+        let mut request = json!({
+            "instanceId":instance,"expectedRevision":connected["revision"],
+            "operationId":"forced-reconnect","action":action,"mode":"global"
+        });
+        if action == "connect" {
+            request["profileId"] = json!(PROFILE_ID);
+        }
+        let rejected = call_plugin_action(&paths, request.clone()).unwrap();
+        assert_eq!(rejected["error"]["code"], "manual_recovery_required");
+        assert_eq!(rejected["error"]["details"], json!({"stopGraceful":false}));
+        assert_eq!(
+            rejected["revision"],
+            connected["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(effects.load(Ordering::Relaxed), before + 1);
+        assert_eq!(call_plugin_action(&paths, request).unwrap(), rejected);
+        assert_eq!(effects.load(Ordering::Relaxed), before + 1);
+        let status = call(&paths, "runtime.observation", json!({})).unwrap();
+        assert_eq!(status["result"]["manualRecoveryRequired"], true);
+        worker.join().unwrap();
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
