@@ -128,10 +128,10 @@ assert(service.includes('if (result && result.ok) nativeModeTransitionTimeout.re
 assert(service.includes('onTriggered: if (!root.nativePending && !root.nativeActionRunning) root.nativeModeTransition = null'))
 assert(panel.includes('id: nativeModeTransitionCard'))
 {
-  const control = panel.split('\n').find(line => line.includes('id: nativeRecoveryDisconnect;'))
-  const visible = control.match(/visible: (.*?); text:/)[1]
+  const control = panel.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1]
+  const visible = control.match(/visible: ([\s\S]*?)\n\s*text:/)[1]
   const root = {nativeTransitionKind:'mode',nativeView:{state:'reconnecting',connected:false}}
-  const vless = {nativeCanStop:true,nativeMetadataBusy:false}
+  const vless = {nativeCanStop:true,nativeMetadataBusy:false,nativeStopAttempt:null,nativeCanTargetedStop:false}
   assert.equal(vm.runInNewContext(visible,{root,vless}),false)
   root.nativeTransitionKind = 'reconnecting'
   assert.equal(vm.runInNewContext(visible,{root,vless}),true)

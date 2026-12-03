@@ -37,6 +37,7 @@ pub enum CoreError {
     SpawnFailed,
     ExitedBeforeReady,
     ReadinessTimedOut,
+    ReadinessCancelled,
     StopFailed,
 }
 
@@ -47,6 +48,7 @@ impl fmt::Display for CoreError {
             Self::SpawnFailed => "Mihomo child could not be started",
             Self::ExitedBeforeReady => "Mihomo child exited before becoming ready",
             Self::ReadinessTimedOut => "Mihomo child did not become ready in time",
+            Self::ReadinessCancelled => "Mihomo readiness wait was cancelled",
             Self::StopFailed => "Mihomo child could not be stopped",
         })
     }
@@ -224,15 +226,25 @@ impl OwnedCore {
     }
 
     pub fn wait_ready(&mut self, timeout: Duration) -> Result<(), CoreError> {
-        self.wait_for(timeout, None)
+        self.wait_for(timeout, None, &|| false)
     }
 
+    #[cfg(test)]
     pub(crate) fn wait_configured(
         &mut self,
         timeout: Duration,
         expected: &ConfigReadiness,
     ) -> Result<(), CoreError> {
-        self.wait_for(timeout, Some(expected))
+        self.wait_configured_interruptible(timeout, expected, &|| false)
+    }
+
+    pub(crate) fn wait_configured_interruptible(
+        &mut self,
+        timeout: Duration,
+        expected: &ConfigReadiness,
+        stop_requested: &dyn Fn() -> bool,
+    ) -> Result<(), CoreError> {
+        self.wait_for(timeout, Some(expected), stop_requested)
     }
 
     pub(crate) fn configured_ready(&self, timeout: Duration, expected: &ConfigReadiness) -> bool {
@@ -247,12 +259,16 @@ impl OwnedCore {
         &mut self,
         timeout: Duration,
         expected: Option<&ConfigReadiness>,
+        stop_requested: &dyn Fn() -> bool,
     ) -> Result<(), CoreError> {
         if timeout.is_zero() || timeout > Duration::from_secs(120) {
             return Err(CoreError::InvalidArgument);
         }
         let deadline = Instant::now() + timeout;
         loop {
+            if stop_requested() {
+                return Err(CoreError::ReadinessCancelled);
+            }
             if !self.running()? {
                 return Err(CoreError::ExitedBeforeReady);
             }
@@ -270,7 +286,8 @@ impl OwnedCore {
                     } else {
                         // Startup-only correction; configured_ready remains a
                         // read-only observation and cannot change selectors.
-                        self.running()?
+                        !stop_requested()
+                            && self.running()?
                             && self.pid().is_some_and(|pid| {
                                 expected.restore_selection(
                                     &self.controller_socket,
@@ -286,6 +303,9 @@ impl OwnedCore {
                 }
                 None => self.controller_ready(budget).unwrap_or(false),
             };
+            if stop_requested() {
+                return Err(CoreError::ReadinessCancelled);
+            }
             if ready && Instant::now() < deadline {
                 return if self.running()? {
                     Ok(())
@@ -809,6 +829,16 @@ while True:
             owned.wait_configured(Duration::from_millis(100), &expected),
             Err(CoreError::ReadinessTimedOut)
         );
+        let polls = std::cell::Cell::new(0);
+        let requested = || {
+            polls.set(polls.get() + 1);
+            polls.get() > 2
+        };
+        assert_eq!(
+            owned.wait_configured_interruptible(Duration::from_secs(2), &expected, &requested),
+            Err(CoreError::ReadinessCancelled),
+        );
+        assert!(owned.running().unwrap());
         fs::write(root.join("ready"), b"ready").unwrap();
         owned
             .wait_configured(Duration::from_secs(2), &expected)

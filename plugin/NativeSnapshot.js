@@ -754,18 +754,43 @@ function parseAction(raw, pending) {
     }
     var e = p.error
     var importReasons = ["profile-import", "subscription-add", "subscription-update", "subscription-refresh"].indexOf(pending.action) >= 0 ? importRejection(e) : null
-    var unverifiedStop = pending.action === "disconnect" && e.code === "manual_recovery_required"
+    var stoppedConnection = (["connect", "disconnect"].indexOf(pending.action) >= 0 && e.code === "manual_recovery_required")
+        || (pending.action === "connect" && e.code === "cancelled")
+    var unverifiedStop = stoppedConnection
         && object(e, ["code", "message", "retryable", "details"])
         && object(e.details, ["stopGraceful"]) && typeof e.details.stopGraceful === "boolean"
     var codes = ["invalid_request", "unsupported_version", "unknown_method", "invalid_argument", "not_found", "conflict", "busy", "permission_denied", "capability_unavailable", "dns_pair_required", "core_unavailable", "core_rejected", "subscription_unavailable", "timeout", "cancelled", "daemon_restarting", "internal_error", "manual_recovery_required", "transition_failed_restored"]
     if (p.ok !== false || !object(p, ["api", "version", "id", "ok", "revision", "error"])
         || !(object(e, ["code", "message", "retryable"]) || importReasons !== null || unverifiedStop) || codes.indexOf(e.code) < 0
-        || typeof e.retryable !== "boolean" || !text(e.message, 512, false)) return null
+        || typeof e.retryable !== "boolean" || !text(e.message, 512, false)
+        || (e.code === "cancelled" && (pending.action !== "connect" || p.revision <= pending.revision || e.retryable))) return null
     // Never render the backend message, even from an otherwise valid envelope.
     var rejected = {ok:false, revision:p.revision, code:e.code}
     if (importReasons !== null) rejected.importReasons = importReasons
     if (unverifiedStop) rejected.stopGraceful = e.details.stopGraceful
     return rejected
+  } catch (_) { return null }
+}
+
+function parseStopAdmission(raw, pending) {
+  try {
+    var p = envelope(raw)
+    if (!p || !pending || !id(pending.instanceId, false) || !id(pending.operationId, false)
+        || !id(pending.targetOperationId, false) || !number(pending.revision, 9007199254740991)) return null
+    if (p.ok === true) {
+      var r = p.result
+      if (!object(p, ["api", "version", "id", "ok", "revision", "result"])
+          || !object(r, ["schemaVersion", "instanceId", "operationId", "action", "targetOperationId", "accepted"])
+          || r.schemaVersion !== 1 || r.instanceId !== pending.instanceId || r.operationId !== pending.operationId
+          || r.action !== "disconnect" || r.targetOperationId !== pending.targetOperationId
+          || r.accepted !== true || p.revision !== pending.revision) return null
+      return {accepted:true, code:""}
+    }
+    if (p.ok !== false || !object(p, ["api", "version", "id", "ok", "revision", "error"])
+        || !object(p.error, ["code", "message", "retryable"])
+        || ["busy", "conflict", "daemon_restarting", "invalid_argument", "invalid_request", "internal_error"].indexOf(p.error.code) < 0
+        || typeof p.error.retryable !== "boolean" || !text(p.error.message, 512, false)) return null
+    return {accepted:false, code:p.error.code}
   } catch (_) { return null }
 }
 

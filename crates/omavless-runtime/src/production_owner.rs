@@ -117,9 +117,8 @@ fn recovery_error(error: ConnectionTransactionError) -> ProductionOwnerError {
         | ConnectionTransactionError::UnsupportedProfile
         | ConnectionTransactionError::Conflict
         | ConnectionTransactionError::Store
-        | ConnectionTransactionError::TransitionFailedRestored => {
-            ProductionOwnerError::RecoveryFailed
-        }
+        | ConnectionTransactionError::TransitionFailedRestored
+        | ConnectionTransactionError::ConnectCancelled(_) => ProductionOwnerError::RecoveryFailed,
     }
 }
 

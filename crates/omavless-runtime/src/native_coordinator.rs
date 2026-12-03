@@ -1931,6 +1931,9 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             Err(NativeTransactionError::Connection(
                 ConnectionTransactionError::StopCleanupUnverified(stop),
             )) => Some(stop),
+            Err(NativeTransactionError::Connection(
+                ConnectionTransactionError::ConnectCancelled(stop),
+            )) => stop,
             _ => None,
         };
         let cached =
@@ -1960,6 +1963,19 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.execute_connection_admitted(
             request,
             &mut connection_admission::ConnectionAdmission::ordinary(),
+            None,
+        )
+    }
+
+    pub(crate) fn execute_socket_connect(
+        &mut self,
+        request: OwnerRequest,
+        cancellation: &crate::connect_cancellation::Slot,
+    ) -> Result<NativeOwnerExecution, NativeOwnerError> {
+        self.execute_connection_admitted(
+            request,
+            &mut connection_admission::ConnectionAdmission::ordinary(),
+            Some(cancellation),
         )
     }
 
@@ -1972,6 +1988,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.execute_connection_admitted(
             request,
             &mut connection_admission::ConnectionAdmission::Historical(context),
+            None,
         )
     }
 
@@ -1979,6 +1996,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         request: OwnerRequest,
         admission_context: &mut connection_admission::ConnectionAdmission<'_, '_>,
+        cancellation: Option<&crate::connect_cancellation::Slot>,
     ) -> Result<NativeOwnerExecution, NativeOwnerError> {
         let (action, operation_id, expected_revision, digest) = request.into_parts();
         // A valid new typed intent revokes close authority even when its
@@ -2014,8 +2032,18 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         };
         let completion = match action {
             OwnerAction::Connect { profile_id, mode } => {
-                self.transaction
-                    .connect_admitted(&lock, profile_id, mode, admission_context)
+                let registration = cancellation
+                    .zip(operation_id.as_deref().zip(expected_revision))
+                    .map(|(slot, (operation, revision))| {
+                        slot.registration(operation, revision, digest, token)
+                    });
+                self.transaction.connect_admitted(
+                    &lock,
+                    profile_id,
+                    mode,
+                    admission_context,
+                    registration,
+                )
             }
             OwnerAction::Disconnect => self
                 .transaction

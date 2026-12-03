@@ -450,12 +450,37 @@ where
     }
 }
 
+/// A socket Connect uses the ordinary owner transaction and can publish its
+/// admitted identity for a separate, effect-free Stop request.
+pub(crate) fn respond_to_socket_connect<H: LifecycleHost>(
+    owner: &mut OfflineNativeCoordinator<H>,
+    request: &Value,
+    cancellation: &crate::connect_cancellation::Slot,
+) -> Result<Value, ProtocolError> {
+    let request_id = request["id"].as_str().unwrap_or("invalid");
+    let parsed = match parse_owner_request(request) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return error_response(
+                request_id,
+                owner.revision(),
+                error.stable_code(),
+                false,
+                None,
+            );
+        }
+    };
+    match owner.execute_socket_connect(parsed, cancellation) {
+        Ok(execution) => execution_response(request_id, execution),
+        Err(error) => owner_error_response(request_id, owner.revision(), error),
+    }
+}
+
 /// Route one decoded mutation request to the single native owner.
 ///
 /// Generated identifiers and timestamps are trusted owner inputs and are used
-/// only for profile import and subscription add/update. No private mutation value is returned in
-/// the response. Read-only and unknown methods are deliberately outside this
-/// binder and receive `unknown_method`.
+/// only for profile import and subscription add/update. No private mutation
+/// value is returned in the response.
 pub fn respond_to_native_mutation<H, T, G, N>(
     owner: &mut OfflineNativeCoordinator<H>,
     request: &Value,

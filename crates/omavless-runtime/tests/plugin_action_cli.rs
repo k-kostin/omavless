@@ -88,6 +88,58 @@ fn onboarding_cli_has_fixed_envelope_admission_and_unknown_outcome() {
 }
 
 #[test]
+fn addressed_stop_cli_preserves_acknowledgement_and_unknown_outcome() {
+    let base = socket_base("addressed-stop-cli");
+    let directory = base.join("omavless");
+    fs::create_dir(&directory).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = directory.join("control.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let rejected = private_invoke(&base, "disconnect", b"", &["operation-1"]);
+    assert_eq!(rejected.status.code(), Some(74));
+    assert!(rejected.stdout.is_empty());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false).unwrap();
+    let worker = thread::spawn(move || {
+        for reply in [true, false] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request =
+                decode_request(&read_unary_frame(&mut stream, FrameKind::Request).unwrap())
+                    .unwrap();
+            assert_eq!(request["method"], "plugin.action");
+            assert_eq!(
+                request["params"],
+                json!({"instanceId":"instance-1","expectedRevision":3,
+                "operationId":"operation-1","action":"disconnect","targetOperationId":"original-connect"})
+            );
+            if reply {
+                let response = success_response(request["id"].as_str().unwrap(), 3,
+                    json!({"schemaVersion":1,"instanceId":"instance-1","operationId":"operation-1",
+                        "action":"disconnect","targetOperationId":"original-connect","accepted":true})).unwrap();
+                stream
+                    .write_all(&encode_response(&response).unwrap())
+                    .unwrap();
+            }
+        }
+    });
+    let accepted = private_invoke(&base, "disconnect", b"", &["original-connect"]);
+    let unknown = private_invoke(&base, "disconnect", b"", &["original-connect"]);
+    worker.join().unwrap();
+    fs::remove_dir_all(base).unwrap();
+    assert_eq!(accepted.status.code(), Some(0));
+    let accepted: serde_json::Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(accepted["result"]["accepted"], true);
+    assert!(accepted["result"].get("applied").is_none());
+    assert_eq!(unknown.status.code(), Some(73));
+    assert!(unknown.stdout.is_empty());
+}
+
+#[test]
 fn routing_cli_local_rejection_is_not_submitted_and_private() {
     let base = socket_base("routing-admission");
     let directory = base.join("omavless");

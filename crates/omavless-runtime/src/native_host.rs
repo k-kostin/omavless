@@ -1974,6 +1974,13 @@ impl LifecycleHost for NativeLifecycleHost {
     }
 
     fn start_prepared(&mut self) -> Result<(), HostStepError> {
+        self.start_prepared_interruptible(&|| false)
+    }
+
+    fn start_prepared_interruptible(
+        &mut self,
+        stop_requested: &dyn Fn() -> bool,
+    ) -> Result<(), HostStepError> {
         let selected = self.profile_id.clone().ok_or(HostStepError::Start)?;
         let target = DesiredState {
             connected: true,
@@ -2008,8 +2015,14 @@ impl LifecycleHost for NativeLifecycleHost {
                 }
             }
         }
+        if stop_requested() {
+            return Err(HostStepError::Start);
+        }
         self.tun_identity = None;
         self.remove_controller()?;
+        if stop_requested() {
+            return Err(HostStepError::Start);
+        }
         self.last_stop_outcome = None;
         let mut core = OwnedCore::spawn(
             &self.paths.core,
@@ -2020,7 +2033,11 @@ impl LifecycleHost for NativeLifecycleHost {
         .map_err(|_| HostStepError::Start)?;
         self.core_diagnostics = Some(core.diagnostic_reader());
         let expected = self.readiness.as_ref().ok_or(HostStepError::Start)?;
-        let ready = core.wait_configured(expected.startup_timeout(), expected);
+        let ready = core.wait_configured_interruptible(
+            expected.startup_timeout(),
+            expected,
+            stop_requested,
+        );
         let private_controller = ready.is_ok()
             && core.pid().is_some_and(|pid| {
                 crate::controller_permissions::secure_owned(

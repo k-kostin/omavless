@@ -727,6 +727,21 @@ Ship the paired parsers together. The new panel also accepts the prior
 Disconnect envelope, while a strict older parser can treat extended replies
 as unknown.
 
+The existing `plugin.action` Disconnect and `plugin disconnect INSTANCE
+REVISION OPERATION [CONNECT_OPERATION]` accept an optional original Connect
+operation ID. The runtime ties it to the currently admitted Connect and its
+original revision within the authenticated local owner and daemon instance.
+An accepted stop request returns `accepted:true` with both operation IDs and
+the original revision. The original owner then checks cancellation before
+intent, spawn, each bounded readiness attempt, and final commit. Its final
+`cancelled` response represents verified Off at the new revision. Unverified
+cleanup uses `manual_recovery_required` and can carry the same stop evidence.
+A stop request that loses the commit race returns `conflict`. A fresh
+ordinary Disconnect is available after reviewing the committed connection.
+The panel retains the original Connect to reconcile a lost reply.
+For addressed Disconnect, CLI exit 74 reports refusal before submission and
+exit 73 reports a lost or invalid acknowledgement.
+
 ### Fresh local runtime observation (v1)
 
 `runtime.observation` takes empty params; fixed CLI

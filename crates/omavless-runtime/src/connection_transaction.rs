@@ -8,14 +8,16 @@
 
 use crate::cutover::{CutoverError, CutoverPaths, MigrationLock, OwnershipPhase, read_marker};
 use crate::desired::{DesiredPaths, DesiredState, read_desired, read_desired_snapshot};
-use crate::lifecycle::{ActualState, LifecycleError, LifecycleExecutor, LifecycleHost};
+use crate::lifecycle::{
+    ActualState, LifecycleError, LifecycleExecutor, LifecycleHost, LifecycleOutcome,
+};
 use crate::mutation::{
     BeginOutcome, CachedOutcome, CoordinatorError, MutationCoordinator, MutationRequest,
     MutationResult, SubmitOutcome,
 };
 use crate::owner::{OwnerAction, OwnerRequest};
 use crate::private_store_transaction::{
-    PreparedWrite, PrivateStoreWriteError, prepare_pointer_mutation,
+    PreparedPointerMutation, PreparedWrite, PrivateStoreWriteError, prepare_pointer_mutation,
 };
 use omavless_control_protocol::StableErrorCode;
 use omavless_domain::private_store::CompatibilityPointerTarget;
@@ -35,6 +37,7 @@ pub enum ConnectionTransactionError {
     RecoveryFailed,
     ManualRecoveryRequired,
     StopCleanupUnverified(crate::core::StopOutcome),
+    ConnectCancelled(Option<crate::core::StopOutcome>),
 }
 
 impl ConnectionTransactionError {
@@ -49,6 +52,7 @@ impl ConnectionTransactionError {
             Self::Conflict => StableErrorCode::Conflict,
             Self::Store => StableErrorCode::InternalError,
             Self::TransitionFailedRestored => StableErrorCode::TransitionFailedRestored,
+            Self::ConnectCancelled(_) => StableErrorCode::Cancelled,
             Self::RecoveryFailed => StableErrorCode::CoreRejected,
             Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
                 StableErrorCode::ManualRecoveryRequired
@@ -68,6 +72,7 @@ impl fmt::Display for ConnectionTransactionError {
             Self::Conflict => "Connection state changed concurrently",
             Self::Store => "Connection metadata update failed",
             Self::TransitionFailedRestored => "Connection transition failed and was restored",
+            Self::ConnectCancelled(_) => "Connection was cancelled and stopped",
             Self::RecoveryFailed => "Connection recovery failed",
             Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
                 "Manual recovery is required"
@@ -496,6 +501,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             profile_id,
             mode,
             &mut crate::native_coordinator::connection_admission::ConnectionAdmission::ordinary(),
+            None,
         )
     }
     pub(crate) fn connect_admitted(
@@ -507,6 +513,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             '_,
             '_,
         >,
+        cancellation: Option<crate::connect_cancellation::Registration<'_>>,
     ) -> Completion {
         if admission.recheck().is_err() {
             return Completion::Ordinary(Err(ConnectionTransactionError::ManualRecoveryRequired));
@@ -525,14 +532,42 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             Ok(plan) => plan,
             Err(error) => return Completion::Ordinary(Err(store_error(error))),
         };
-        let lifecycle =
-            match self
-                .lifecycle
-                .connect_requested_admitted(&profile_id, mode, admission)
+        let cancellable = cancellation.is_some();
+        let lifecycle = match self.lifecycle.connect_with_cancellation(
+            &profile_id,
+            mode,
+            admission,
+            cancellation,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error @ LifecycleError::StopCleanupUnverified(_)) => {
+                return Completion::CommittedFailure(lifecycle_error(error));
+            }
+            Err(error @ LifecycleError::ManualRecoveryRequired)
+                if cancellable
+                    && self.desired().is_ok_and(|state| {
+                        !state.connected && state.generation > previous.generation
+                    }) =>
             {
-                Ok(outcome) => outcome,
-                Err(error) => return Completion::Ordinary(Err(lifecycle_error(error))),
+                return Completion::CommittedFailure(lifecycle_error(error));
+            }
+            Err(error) => return Completion::Ordinary(Err(lifecycle_error(error))),
+        };
+        if lifecycle.actual == ActualState::Disconnected {
+            let plan = prepare_pointer_mutation(
+                &self.store_path,
+                self.uid,
+                CompatibilityPointerTarget::Disconnected {
+                    prune_missing: true,
+                },
+            );
+            return match self.finish_disconnect(lock, admission, plan, lifecycle) {
+                Completion::Ordinary(Ok(outcome)) => Completion::CommittedFailure(
+                    ConnectionTransactionError::ConnectCancelled(outcome.stop_outcome),
+                ),
+                completion => completion,
             };
+        }
         let write = match admission.pointer(&plan, lock, &self.cutover_paths, false) {
             Ok(result) => result,
             Err(_) => {
@@ -616,6 +651,19 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             }
             Err(error) => return Completion::Ordinary(Err(lifecycle_error(error))),
         };
+        self.finish_disconnect(lock, admission, plan, lifecycle)
+    }
+
+    fn finish_disconnect(
+        &mut self,
+        lock: &MigrationLock,
+        admission: &mut crate::native_coordinator::connection_admission::ConnectionAdmission<
+            '_,
+            '_,
+        >,
+        plan: Result<PreparedPointerMutation, PrivateStoreWriteError>,
+        lifecycle: LifecycleOutcome,
+    ) -> Completion {
         let plan = match plan {
             Ok(plan) => plan,
             Err(error) if lifecycle.changed => {

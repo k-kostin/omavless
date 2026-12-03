@@ -76,6 +76,7 @@ pub mod auxiliary_core;
 mod batch_scheduler;
 #[allow(dead_code)]
 mod conditional_close_candidate;
+mod connect_cancellation;
 mod connection_overview;
 mod connection_rows;
 mod connection_test;
@@ -341,6 +342,7 @@ pub struct RuntimeServer {
     // remote completion, before disconnecting and sealing new admission.
     quit_gate: Arc<RwLock<bool>>,
     quit_requested: AtomicBool,
+    connect_cancellation: connect_cancellation::Slot,
     _owner: OwnerLock,
 }
 
@@ -722,6 +724,7 @@ trait NativeRuntimeOwner: Send {
     fn mutate(
         &mut self,
         request: &Value,
+        cancellation: &connect_cancellation::Slot,
     ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError>;
     fn preflight_remote_subscription(
         &mut self,
@@ -1557,7 +1560,15 @@ where
     fn mutate(
         &mut self,
         request: &Value,
+        cancellation: &connect_cancellation::Slot,
     ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
+        if request["method"] == "connection.connect" {
+            return native_dispatch::respond_to_socket_connect(
+                self.owner.batch_coordinator(),
+                request,
+                cancellation,
+            );
+        }
         if request["method"] == "startup.configure" && !self.owner.login_ready() {
             return error_response(
                 request["id"].as_str().unwrap_or("invalid"),
@@ -1692,6 +1703,7 @@ impl RuntimeServer {
             statistics: std::sync::OnceLock::new(),
             quit_gate: Arc::new(RwLock::new(false)),
             quit_requested: AtomicBool::new(false),
+            connect_cancellation: connect_cancellation::Slot::default(),
             _owner: owner,
         })
     }
@@ -2440,6 +2452,11 @@ impl RuntimeServer {
         &self,
         request: &Value,
     ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
+        if request["method"] == "plugin.action"
+            && request["params"].get("targetOperationId").is_some()
+        {
+            return self.dispatch_addressed_stop(request);
+        }
         #[cfg(feature = "developer-conditional-close")]
         if developer_connection_close::METHODS
             .contains(&request["method"].as_str().unwrap_or_default())
@@ -2525,7 +2542,12 @@ impl RuntimeServer {
                             .as_u64()
                             .is_some_and(|revision| revision != owner.revision())
                     {
-                        return dispatch_native(request, &self.instance_id, owner.as_mut());
+                        return dispatch_native(
+                            request,
+                            &self.instance_id,
+                            owner.as_mut(),
+                            &self.connect_cancellation,
+                        );
                     }
                 }
             }
@@ -2561,10 +2583,42 @@ impl RuntimeServer {
         }
         match &mut *dispatcher {
             RuntimeDispatcher::ReadOnly => dispatch_read_only(request, &self.instance_id),
-            RuntimeDispatcher::Native(owner) => {
-                dispatch_native(request, &self.instance_id, owner.as_mut())
-            }
+            RuntimeDispatcher::Native(owner) => dispatch_native(
+                request,
+                &self.instance_id,
+                owner.as_mut(),
+                &self.connect_cancellation,
+            ),
         }
+    }
+
+    fn dispatch_addressed_stop(
+        &self,
+        request: &Value,
+    ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
+        let id = request["id"].as_str().unwrap_or("invalid");
+        let action = match plugin_action::parse(request) {
+            Ok(action) => action,
+            Err(error) => return error_response(id, 0, error.stable_code(), false, None),
+        };
+        let revision = action.canonical["params"]["expectedRevision"]
+            .as_u64()
+            .unwrap_or(0);
+        if action.instance != self.instance_id {
+            return error_response(id, revision, StableErrorCode::DaemonRestarting, false, None);
+        }
+        let Some(target) = action.target_operation else {
+            return error_response(id, revision, StableErrorCode::InvalidArgument, false, None);
+        };
+        if !self.connect_cancellation.request(&target, revision) {
+            return error_response(id, revision, StableErrorCode::Conflict, false, None);
+        }
+        success_response(
+            id,
+            revision,
+            json!({"schemaVersion":1,"instanceId":self.instance_id,
+            "operationId":action.operation,"action":"disconnect","targetOperationId":target,"accepted":true}),
+        )
     }
 
     fn dispatch_ping(
@@ -3190,6 +3244,7 @@ fn dispatch_native(
     request: &Value,
     instance_id: &str,
     owner: &mut dyn NativeRuntimeOwner,
+    cancellation: &connect_cancellation::Slot,
 ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
     let id = request["id"].as_str().unwrap_or("invalid");
     let method = request["method"].as_str().unwrap_or_default();
@@ -3423,7 +3478,7 @@ fn dispatch_native(
                     None,
                 );
             }
-            let mut response = owner.mutate(&action.canonical)?;
+            let mut response = owner.mutate(&action.canonical, cancellation)?;
             if response["ok"] == true {
                 let summary = response["result"].get("importSummary").cloned();
                 let stop_graceful = response["result"]
@@ -3441,7 +3496,9 @@ fn dispatch_native(
             omavless_control_protocol::validate_response(&response)?;
             return Ok(response);
         }
-        _ if NATIVE_MUTATION_METHODS.contains(&method) => return owner.mutate(request),
+        _ if NATIVE_MUTATION_METHODS.contains(&method) => {
+            return owner.mutate(request, cancellation);
+        }
         _ => return error_response(id, revision, StableErrorCode::UnknownMethod, false, None),
     };
     success_response(id, revision, result)
@@ -3476,8 +3533,13 @@ pub fn call_semantic_lifecycle(paths: &RuntimePaths, method: &str, params: Value
 pub fn call_plugin_action(paths: &RuntimePaths, params: Value) -> Result<Value> {
     let request = make_request("plugin-client", "plugin.action", params.clone())
         .map_err(|_| RuntimeError::Protocol)?;
-    plugin_action::parse(&request).map_err(|_| RuntimeError::Protocol)?;
-    call_with_timeout(paths, "plugin.action", params, Duration::from_secs(120))
+    let action = plugin_action::parse(&request).map_err(|_| RuntimeError::Protocol)?;
+    let timeout = if action.target_operation.is_some() {
+        IO_TIMEOUT
+    } else {
+        Duration::from_secs(120)
+    };
+    call_with_timeout(paths, "plugin.action", params, timeout)
 }
 
 enum ResponseDelivery {
@@ -3687,6 +3749,7 @@ mod tests {
         fresh_result: std::result::Result<lifecycle::NativeLocalObservation, HostStepError>,
         on_fresh: Option<Box<dyn FnMut() + Send>>,
         on_start: Option<Box<dyn FnMut() -> std::result::Result<(), HostStepError> + Send>>,
+        on_commit: Option<Box<dyn FnMut() -> std::result::Result<(), HostStepError> + Send>>,
         connection_details_payload: Option<Value>,
         statistics_off: Option<native_host::StatsOffContext>,
         stop_outcome: Option<core::StopOutcome>,
@@ -3876,6 +3939,9 @@ mod tests {
         fn commit_prepared(&mut self) -> std::result::Result<(), HostStepError> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             self.lifecycle_effects.fetch_add(1, Ordering::Relaxed);
+            if let Some(hook) = self.on_commit.as_mut() {
+                hook()?;
+            }
             Ok(())
         }
 
@@ -4187,6 +4253,7 @@ mod tests {
             stop_cleanup_unverified: false,
             on_fresh: None,
             on_start: None,
+            on_commit: None,
             route_config: if route {
                 let path = config.join("route.yaml");
                 fs::write(&path, b"synthetic-config").unwrap();
@@ -7002,6 +7069,212 @@ mod tests {
     }
 
     #[test]
+    fn addressed_stop_is_admitted_while_the_original_connect_owns_dispatch() {
+        check_addressed_stop(false, false);
+    }
+
+    #[test]
+    fn addressed_stop_of_reconnect_never_restores_the_old_tunnel_and_reconciles_a_lost_reply() {
+        check_addressed_stop(true, false);
+    }
+
+    #[test]
+    fn addressed_stop_with_unverified_cleanup_preserves_forced_outcome_and_recovery() {
+        check_addressed_stop(false, true);
+    }
+
+    fn check_addressed_stop(reconnect: bool, unverified: bool) {
+        use std::sync::mpsc::sync_channel;
+        let base = temporary_base("addressed-stop");
+        let (mut owner, _, _) = native_owner_fixture(&base);
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let host = owner.batch_coordinator().host_mut();
+        let effects = Arc::clone(&host.lifecycle_effects);
+        let starts = Arc::new(AtomicUsize::new(0));
+        let start_count = Arc::clone(&starts);
+        host.stop_outcome = Some(core::StopOutcome {
+            graceful: !unverified,
+        });
+        host.stop_cleanup_unverified = unverified;
+        host.on_start = Some(Box::new(move || {
+            if start_count.fetch_add(1, Ordering::Relaxed) == 0 && reconnect {
+                return Ok(());
+            }
+            entered_tx.send(()).map_err(|_| HostStepError::Start)?;
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| HostStepError::Start)
+        }));
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker =
+            thread::spawn(move || server.serve(Some(10 + 2 * usize::from(reconnect))).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = hello["result"]["instanceId"].as_str().unwrap();
+        let mut revision = hello["revision"].as_u64().unwrap();
+        if reconnect {
+            let first = call_plugin_action(
+                &paths,
+                json!({"instanceId":instance,
+                "expectedRevision":revision,"operationId":"first-connect","action":"connect",
+                "profileId":PROFILE_ID,"mode":"rule"}),
+            )
+            .unwrap();
+            assert_eq!(first["ok"], true);
+            revision = first["revision"].as_u64().unwrap();
+        }
+        let connect = json!({"instanceId":instance,"expectedRevision":revision,
+            "operationId":"held-connect","action":"connect","profileId":PROFILE_ID,"mode":"global"});
+        let mut original = UnixStream::connect(&paths.socket).unwrap();
+        let request = make_request("original", "plugin.action", connect.clone()).unwrap();
+        let frame = encode_request(&request).unwrap();
+        write_unary_frame(&mut original, &frame, FrameKind::Request).unwrap();
+        original.shutdown(std::net::Shutdown::Write).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let before = effects.load(Ordering::Relaxed);
+        let desired_paths = DesiredPaths::below(&base.join("state"));
+        let uid = Uid::current().as_raw();
+        let pending_bytes = crate::desired::read_desired(&desired_paths, uid).unwrap();
+        assert!(pending_bytes.connected);
+        let rev_arg = revision.to_string();
+        let args = [
+            "plugin",
+            "disconnect",
+            instance,
+            &rev_arg,
+            "addressed-stop",
+            "held-connect",
+        ]
+        .map(std::ffi::OsString::from);
+        let stop = plugin_action::cli_params(&args, None).unwrap().unwrap();
+        for (field, value, code) in [
+            ("instanceId", json!("old-daemon"), "daemon_restarting"),
+            ("expectedRevision", json!(revision + 1), "conflict"),
+            ("targetOperationId", json!("different-connect"), "conflict"),
+            (
+                "targetDigest",
+                json!("forged-client-digest"),
+                "invalid_argument",
+            ),
+        ] {
+            let mut denied = stop.clone();
+            denied[field] = value;
+            let response =
+                call_with_timeout(&paths, "plugin.action", denied, Duration::from_secs(1)).unwrap();
+            assert_eq!(response["error"]["code"], code);
+        }
+        let accepted = call_plugin_action(&paths, stop.clone()).unwrap();
+        let duplicate = call_plugin_action(&paths, stop.clone()).unwrap();
+        assert_eq!(effects.load(Ordering::Relaxed), before);
+        assert_eq!(
+            crate::desired::read_desired(&desired_paths, uid).unwrap(),
+            pending_bytes
+        );
+        assert_eq!(accepted["revision"], revision);
+        assert_eq!(
+            accepted["result"],
+            json!({"schemaVersion":1,"instanceId":instance,
+            "operationId":"addressed-stop","action":"disconnect","targetOperationId":"held-connect","accepted":true})
+        );
+        assert_eq!(duplicate["error"]["code"], "conflict");
+
+        let original = if reconnect {
+            drop(original);
+            None
+        } else {
+            Some(original)
+        };
+        release_tx.send(()).unwrap();
+        let terminal = if let Some(mut peer) = original {
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            decode_response(&read_unary_frame(&mut peer, FrameKind::Response).unwrap()).unwrap()
+        } else {
+            call_plugin_action(&paths, connect.clone()).unwrap()
+        };
+        let effects_after_cleanup = effects.load(Ordering::Relaxed);
+        let replay = call_plugin_action(&paths, connect).unwrap();
+        let late = call_plugin_action(&paths, stop).unwrap();
+        let desired_after = crate::desired::read_desired(&desired_paths, uid).unwrap();
+        let store: Value =
+            serde_json::from_slice(&fs::read(base.join("config/profiles.json")).unwrap()).unwrap();
+        worker.join().unwrap();
+        fs::remove_dir_all(base).unwrap();
+        assert!(!desired_after.connected);
+        assert!(desired_after.profile_id.is_empty());
+        if reconnect {
+            assert_eq!(store["activeId"], "");
+            assert_eq!(store["lastId"], PROFILE_ID);
+        }
+        assert_eq!(starts.load(Ordering::Relaxed), 1 + usize::from(reconnect));
+        assert_eq!(terminal["revision"], revision + 1);
+        assert_eq!(
+            terminal["error"]["code"],
+            if unverified {
+                "manual_recovery_required"
+            } else {
+                "cancelled"
+            }
+        );
+        assert_eq!(
+            terminal["error"]["details"],
+            json!({"stopGraceful":!unverified})
+        );
+        assert_eq!(replay["revision"], terminal["revision"]);
+        assert_eq!(replay["error"], terminal["error"]);
+        assert_eq!(late["error"]["code"], "conflict");
+        assert_eq!(effects.load(Ordering::Relaxed), effects_after_cleanup);
+    }
+
+    #[test]
+    fn addressed_stop_after_commit_linearization_requires_fresh_ordinary_disconnect() {
+        use std::sync::mpsc::sync_channel;
+        let base = temporary_base("commit-wins");
+        let (mut owner, _, _) = native_owner_fixture(&base);
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        owner.batch_coordinator().host_mut().on_commit = Some(Box::new(move || {
+            entered_tx.send(()).map_err(|_| HostStepError::Commit)?;
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| HostStepError::Commit)
+        }));
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker = thread::spawn(move || server.serve(Some(5)).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = &hello["result"]["instanceId"];
+        let revision = &hello["revision"];
+        let connect = json!({"instanceId":instance,"expectedRevision":revision,
+            "operationId":"commit-wins","action":"connect","profileId":PROFILE_ID,"mode":"rule"});
+        let sender = paths.clone();
+        let original = thread::spawn(move || call_plugin_action(&sender, connect).unwrap());
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let stop = json!({"instanceId":instance,"expectedRevision":revision,
+            "operationId":"late-stop","action":"disconnect","targetOperationId":"commit-wins"});
+        let refused = call_plugin_action(&paths, stop.clone()).unwrap();
+        release_tx.send(()).unwrap();
+        let connected = original.join().unwrap();
+        assert_eq!(refused["error"]["code"], "conflict");
+        assert_eq!(connected["ok"], true);
+        assert_eq!(
+            call_plugin_action(&paths, stop).unwrap()["error"]["code"],
+            "conflict"
+        );
+        let ordinary = call_plugin_action(
+            &paths,
+            json!({"instanceId":instance,"expectedRevision":connected["revision"],
+            "operationId":"fresh-stop","action":"disconnect"}),
+        )
+        .unwrap();
+        assert_eq!(ordinary["ok"], true);
+        worker.join().unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn plugin_action_response_deadline_is_bounded_without_retransmission() {
         use std::io::Read;
         let (client, mut server) = UnixStream::pair().unwrap();
@@ -9174,6 +9447,7 @@ mod tests {
                 stop_cleanup_unverified: false,
                 on_fresh: None,
                 on_start: None,
+                on_commit: None,
                 route_config: None,
                 observation: OwnedObservation {
                     service_active: false,

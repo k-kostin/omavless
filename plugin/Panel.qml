@@ -632,6 +632,7 @@ Panel {
   }
 
   function nativePowerAction() {
+    if (!modalInputActive && vless.nativeCanTargetedStop) return "disconnect"
     if (modalInputActive || vless.nativeOutcomeUnknown || nativeTransitionKind !== "") return ""
     if (nativeView.connected) return vless.nativeCanStop ? "disconnect" : ""
     if (!vless.nativeCanAct || coreComponentMissing || nativeView.state !== "disconnected" || !nativePowerTarget()) return ""
@@ -643,7 +644,7 @@ Panel {
     if (action === "") return false
     nativePowerConfirmationStale = false
     if (action === "disconnect") {
-      if (nativeView.activeId) nativePowerProfileId = nativeView.activeId
+      if (!vless.nativeCanTargetedStop && nativeView.activeId) nativePowerProfileId = nativeView.activeId
       return vless.requestNativeAction("disconnect", "", "")
     }
     var profile = nativePowerTarget()
@@ -2197,7 +2198,9 @@ Panel {
     // the popup, and the bar's left click promises the same thing.
     function toggle(): string {
       if (vless.nativeOwner) {
+        var stopping = vless.nativeCanTargetedStop
         if (!root.nativeToggleConnection()) return "error: native action unavailable"
+        if (stopping) return "ok: stop request pending"
         return root.nativePendingPowerTarget !== null ? "ok: confirmation required" : "ok"
       }
       return vless.toggle() ? "ok" : "error: " + vless.actionRejection
@@ -2206,7 +2209,11 @@ Panel {
       return vless.refresh() ? "ok" : "error: " + vless.actionRejection
     }
     function down(): string {
-      if (vless.nativeOwner) return vless.requestNativeAction("disconnect", "", "") ? "ok" : "error: native action unavailable"
+      if (vless.nativeOwner) {
+        var stopping = vless.nativeCanTargetedStop
+        if (!vless.requestNativeAction("disconnect", "", "")) return "error: native action unavailable"
+        return stopping ? "ok: stop request pending" : "ok"
+      }
       return vless.disconnectAll() ? "ok" : "error: " + vless.actionRejection
     }
     function status(): string { return vless.nativeOwner ? root.nativeIpc.status : vless.statusText }
@@ -2309,7 +2316,7 @@ Panel {
     foreground: root.barIconColor
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) {
-        if (vless.nativeOwner && root.nativeView.connected) root.nativeToggleConnection()
+        if (vless.nativeOwner && (root.nativeView.connected || vless.nativeCanTargetedStop)) root.nativeToggleConnection()
         else if (vless.active) vless.disconnectAll()
         else root.open()
       } else if (buttonCode === Qt.MiddleButton) {
@@ -2582,7 +2589,7 @@ Panel {
                     activeFocusOnTab: true
                     anchors.verticalCenter: parent.verticalCenter
                     checked: root.nativeView.connected
-                    enabled: root.nativePowerAction() !== ""
+                    enabled: !vless.nativeCanTargetedStop && root.nativePowerAction() !== ""
                     busy: vless.nativeActionRunning || root.nativeTransitionKind !== ""
                     cursorRing: false
                     hasCursor: activeFocus
@@ -2737,7 +2744,27 @@ Panel {
           PlainText { Layout.fillWidth: true; visible: vless.nativeActionCode !== ""; text: vless.nativeActionCode ? root.textFor("error." + vless.nativeActionCode) : ""; textFormat: Text.PlainText; color: vless.nativeActionCode === "dns_pair_required" ? root.foreground : root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeImportBusy; text: root.textFor("native.importBusy"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeImportCode !== ""; text: vless.nativeImportCode ? root.nativeImportErrorText() : ""; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-          Button { id: nativeRecoveryDisconnect; visible: vless.nativeCanStop && ["", "starting", "reconnecting"].indexOf(root.nativeTransitionKind) >= 0 && !vless.nativeMetadataBusy && root.nativeView.state !== "disconnected" && !root.nativeView.connected; text: root.textFor("action.disconnect"); focusable: true; bordered: true; enabled: vless.nativeCanStop; onClicked: vless.requestNativeAction("disconnect", "", "") }
+          Button {
+            id: nativeRecoveryDisconnect
+            visible: vless.nativeCanTargetedStop || vless.nativeStopAttempt !== null || (vless.nativeCanStop
+              && ["", "starting", "reconnecting"].indexOf(root.nativeTransitionKind) >= 0
+              && !vless.nativeMetadataBusy && root.nativeView.state !== "disconnected" && !root.nativeView.connected)
+            text: root.textFor(vless.nativeCanTargetedStop || vless.nativeStopAttempt !== null ? "action.stop_connecting" : "action.disconnect")
+            focusable: true
+            bordered: true
+            enabled: vless.nativeCanTargetedStop || vless.nativeCanStop
+            onClicked: vless.requestNativeAction("disconnect", "", "")
+          }
+          PlainText {
+            Layout.fillWidth: true
+            visible: vless.nativeStopAttempt !== null
+            text: visible ? root.textFor("native.stop." + vless.nativeStopAttempt.state) : ""
+            textFormat: Text.PlainText
+            color: vless.nativeStopAttempt && vless.nativeStopAttempt.state === "unknown" ? root.urgent : root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            wrapMode: Text.Wrap
+          }
           PlainText {
             Layout.fillWidth: true
             visible: nativeRecoveryDisconnect.visible && root.nativeView.state === "failed"
@@ -3180,7 +3207,7 @@ Panel {
             Button { id: nativeEditorReopen; visible: vless.nativeEditorDraft !== null; text: root.textFor("native.editor.reopen"); focusable: true; bordered: true; enabled: !vless.nativeEditorRunning && !vless.nativePending; onClicked: { if (vless.reopenNativeEditor()) root.close() } }
             Button { id: nativeEditorDiscard; visible: vless.nativeEditorDraft !== null; text: root.textFor("native.editor.discard"); focusable: true; bordered: true; enabled: !vless.nativeEditorRunning && !vless.nativePending && !vless.nativeActionRunning; onClicked: vless.discardNativeEditor() }
           }
-          Button { id: nativeReconcile; visible: vless.nativeOutcomeUnknown; text: root.textFor("native.reconcile"); focusable: true; bordered: true; enabled: !vless.nativeActionRunning; onClicked: vless.reconcileNativeAction() }
+          Button { id: nativeReconcile; visible: vless.nativeOutcomeUnknown && (!vless.nativeStopAttempt || vless.nativeStopAttempt.state === "accepted"); text: root.textFor("native.reconcile"); focusable: true; bordered: true; enabled: !vless.nativeActionRunning; onClicked: vless.reconcileNativeAction() }
           Button { id: nativeAcceptState; visible: vless.nativeOutcomeUnknown; text: root.textFor("native.acceptState"); focusable: true; bordered: true; enabled: vless.nativeFactsCurrent && !vless.nativeActionRunning; onClicked: vless.acceptRefreshedNativeState() }
           BorderSurface {
             id: nativeProfilesFrame

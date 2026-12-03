@@ -232,6 +232,11 @@ Item {
     && ((nativeSnapshot !== null && !nativeSnapshotFailed)
       || (nativeObservation !== null && nativeObservation.availability === "observed"))
     && !nativePending && !nativeQuitting && !nativeActionRunning && !nativeOutcomeUnknown
+  property var nativeStopAttempt: null
+  readonly property bool nativeCanTargetedStop: nativeOwner && !nativeRuntimeUnavailable
+    && nativePending !== null && nativePending.action === "connect" && nativeActionRunning
+    && !nativeOutcomeUnknown && !nativeQuitting && !nativeStopProcess.running
+    && (nativeStopAttempt === null || nativeStopAttempt.state === "refused")
   property int _nativeOperationSerial: 0
   property bool nativeStartupSettingsVisible: false
   // Explicit local service read, not a successful future login/VPN claim.
@@ -1010,6 +1015,8 @@ Item {
 
   function requestNativeAction(action, profileId, mode) {
     if (["connect", "disconnect", "mode", "onboarding-complete"].indexOf(action) < 0) return false
+    if (action === "disconnect" && nativePending && nativePending.action === "connect")
+      return requestNativeTargetedStop()
     if (!(action === "disconnect" ? nativeCanStop : nativeCanAct)) return false
     if ((action === "connect" || action === "mode") && ["rule", "global", "direct"].indexOf(mode) < 0) return false
     if (action === "connect" && !nativeSnapshot.profiles.some(function(p) { return p.id === profileId && !p.missing && !p.compatibilityIssue })) return false
@@ -1043,8 +1050,36 @@ Item {
     return true
   }
 
+  function requestNativeTargetedStop() {
+    if (!nativeCanTargetedStop) return false
+    var original = nativePending
+    var operation = "stop-" + Date.now().toString(36) + "-" + (++_nativeOperationSerial).toString(36) + "-" + Math.floor(Math.random() * 0x100000000).toString(36)
+    nativeStopAttempt = {instanceId:original.instanceId, revision:original.revision,
+      operationId:operation, targetOperationId:original.operationId, state:"sending"}
+    nativeStopProcess.command = ["bash", backendPath, "native-disconnect", original.instanceId,
+      String(original.revision), operation, original.operationId]
+    nativeStopProcess.running = true
+    return true
+  }
+
+  function finishNativeTargetedStop(exitCode, raw) {
+    var attempt = nativeStopAttempt
+    if (!attempt || !nativePending || nativePending.action !== "connect"
+        || attempt.targetOperationId !== nativePending.operationId
+        || attempt.instanceId !== nativePending.instanceId || attempt.revision !== nativePending.revision) return
+    var result = NativeSnapshot.parseStopAdmission(raw, attempt)
+    var state = exitCode === 74 ? "refused"
+      : !result || exitCode === 73 || (result.accepted && exitCode !== 0) || result.code === "daemon_restarting" ? "unknown"
+      : result.accepted ? "accepted" : "refused"
+    nativeStopAttempt = {instanceId:attempt.instanceId, revision:attempt.revision,
+      operationId:attempt.operationId, targetOperationId:attempt.targetOperationId, state:state}
+  }
+
   function reconcileNativeAction() {
     if (!nativeOwner || !nativePending || nativeActionRunning) return false
+    // An unconfirmed Stop need not have reached an admitted Connect. Do not
+    // send a request that could start that connection for the first time.
+    if (nativePending.action === "connect" && nativeStopAttempt && nativeStopAttempt.state !== "accepted") return false
     // Explicit retry carries identical instance/revision/operation and payload.
     nativeActionProcess.command = nativePending.command
     nativeActionProcess.stdinEnabled = typeof nativePending.input === "string"
@@ -1092,6 +1127,7 @@ Item {
     if (!nativeFactsCurrent || nativeActionRunning || !nativeOutcomeUnknown) return false
     // Human acknowledgement does not claim the old operation succeeded/failed.
     nativePending = null
+    nativeStopAttempt = null
     nativeOutcomeUnknown = false
     nativeActionCode = ""
     return true
@@ -2793,6 +2829,7 @@ Item {
     nativeSnapshotFailed = false
     nativeObservation = null
     nativePending = null
+    nativeStopAttempt = null
     nativeOutcomeUnknown = false
     nativeActionCode = ""
     lastUuid = payload.lastId
@@ -4441,6 +4478,13 @@ Item {
   }
 
   Process {
+    id: nativeStopProcess
+    running: false
+    stdout: StdioCollector { id: nativeStopStdout; waitForEnd: true }
+    onExited: function(exitCode) { root.finishNativeTargetedStop(exitCode, nativeStopStdout.text) }
+  }
+
+  Process {
     id: nativeActionProcess
     running: false
     stdinEnabled: false
@@ -4453,6 +4497,8 @@ Item {
     onExited: function(exitCode) {
       var pendingAction = root.nativePending
       var result = NativeSnapshot.parseActionExit(nativeActionStdout.text, root.nativePending, exitCode)
+      var cancelledConnect = result && !result.ok && exitCode !== 73 && pendingAction
+        && pendingAction.action === "connect" && result.code === "cancelled"
       var modeAction = root.nativePending && root.nativePending.action === "mode"
       var connectionAction = root.nativePending && (["connect", "disconnect"].indexOf(root.nativePending.action) >= 0
         || (root.nativeConnectionTransition && root.nativeConnectionTransition.action === root.nativePending.action
@@ -4474,9 +4520,10 @@ Item {
       } else {
         root.nativeOutcomeUnknown = false
         root.nativePending = null
+        root.nativeStopAttempt = null
         // Subscription failures have their own contextual banner. Recovery
         // still belongs to the global state and must never be hidden.
-        root.nativeActionCode = result.ok || (contextualMetadataAction && result.code !== "manual_recovery_required") ? "" : result.code
+        root.nativeActionCode = result.ok || cancelledConnect || (contextualMetadataAction && result.code !== "manual_recovery_required") ? "" : result.code
       }
       if (contextualMetadataAction && result && !result.ok && exitCode !== 73
           && result.code !== "daemon_restarting" && result.code !== "manual_recovery_required") {
@@ -4491,7 +4538,10 @@ Item {
         }
       }
       if (connectionAction) {
-        if (result && result.ok) nativeConnectionTransitionTimeout.restart()
+        if (cancelledConnect) {
+          root.nativeConnectionTransition = {instanceId:pendingAction.instanceId, revision:pendingAction.revision, action:"disconnect"}
+          nativeConnectionTransitionTimeout.restart()
+        } else if (result && result.ok) nativeConnectionTransitionTimeout.restart()
         else { nativeConnectionTransitionTimeout.stop(); root.nativeConnectionTransition = null }
       }
       if (result && !result.ok && result.code === "dns_pair_required" && (modeAction || connectionAction)) {

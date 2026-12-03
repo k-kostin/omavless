@@ -337,10 +337,11 @@ test('Subscriptions actions form one compact group and preserve actual targets a
   assert.match(source,/onAction: root.browseNativeSubscription\(nativeSubscriptionRow.modelData.id\)/);
 });
 test('recovery Disconnect follows independent stop admission even when profile metadata failed',()=>{
-  const line=source.split('\n').find(s=>s.includes('id: nativeRecoveryDisconnect;'));
-  const visible=line.match(/visible: (.*?); text:/)[1];
-  const enabled=line.match(/enabled: (.*?); onClicked:/)[1];
+  const control=source.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1];
+  const visible=control.match(/visible: ([\s\S]*?)\n\s*text:/)[1];
+  const enabled=control.match(/enabled: ([^\n]*)/)[1];
   const c=context();c.nativeTransitionKind='';c.vless.nativeMetadataBusy=false;
+  c.vless.nativeStopAttempt=null;c.vless.nativeCanTargetedStop=false;
   c.nativeView.state='unavailable';c.nativeView.connected=false;
   c.vless.nativeSnapshot=null;c.vless.nativeSnapshotFailed=false;c.vless.nativeCanStop=false;
   assert.equal(vm.runInContext(visible,c),false);
@@ -361,7 +362,11 @@ test('recovery Disconnect follows independent stop admission even when profile m
   c.vless.nativeCanStop=false;assert.equal(vm.runInContext(enabled,c),false);
   c.nativeTransitionKind='connect';assert.equal(vm.runInContext(visible,c),false);
   c.nativeTransitionKind='';c.nativeView.state='disconnected';assert.equal(vm.runInContext(visible,c),false);
-  assert.match(line,/onClicked: vless.requestNativeAction\("disconnect", "", ""\)/);
+  assert.match(control,/onClicked: vless.requestNativeAction\("disconnect", "", ""\)/);
+  c.nativeTransitionKind='connect';c.vless.nativeCanTargetedStop=true;
+  assert.equal(vm.runInContext(visible,c),true);assert.equal(vm.runInContext(enabled,c),true);
+  c.vless.nativeStopAttempt={state:'accepted'};c.vless.nativeCanTargetedStop=false;
+  assert.equal(vm.runInContext(visible,c),true);assert.equal(vm.runInContext(enabled,c),false);
   assert.equal(c.calls.length,0);
 });
 test('Subscriptions Tab order follows header, recovery, action group and row actions without duplicates',()=>{
