@@ -6112,7 +6112,34 @@ mod tests {
     #[cfg(feature = "product-private-restore")]
     fn product_restore_socket_refuses_every_developer_restore_route_before_parsing() {
         let base = temporary_base("product-restore-dev-refusal");
-        let server = RuntimeServer::bind(RuntimePaths::below(&base)).unwrap();
+        let (mut owner, cutover, calls) = native_owner_fixture(&base);
+        let effects = Arc::clone(&owner.batch_coordinator().host_mut().lifecycle_effects);
+        let before_effects = effects.load(Ordering::Relaxed);
+        let before_calls = calls.load(Ordering::Relaxed);
+        let store = base.join("config/profiles.json");
+        let desired = base.join("state/omavless/desired.json");
+        let before_store = fs::read(&store).unwrap();
+        let before_desired = fs::read(&desired).unwrap();
+        let server = RuntimeServer::bind_with_owner_factory(
+            RuntimePaths::below(&base.join("runtime")),
+            move |_| Ok(owner),
+        )
+        .unwrap();
+        let capabilities = make_request("caps", "capabilities.get", json!({})).unwrap();
+        let before = server.dispatch(&capabilities).unwrap();
+        assert_eq!(before["revision"], 0);
+        assert_eq!(before["result"]["runtimeOwnership"], true);
+        assert!(
+            before["result"]["methods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|method| {
+                    method
+                        .as_str()
+                        .is_some_and(|name| !name.starts_with("developer."))
+                })
+        );
         for method in [
             "developer.restore_current",
             "developer.backup_current",
@@ -6146,8 +6173,17 @@ mod tests {
                 response["error"]["code"], "capability_unavailable",
                 "{method}"
             );
+            assert_eq!(response["error"]["retryable"], false);
+            assert_eq!(response["revision"], before["revision"]);
         }
-        assert!(!base.join("config").exists());
+        assert_eq!(server.dispatch(&capabilities).unwrap(), before);
+        assert_eq!(calls.load(Ordering::Relaxed), before_calls);
+        assert_eq!(effects.load(Ordering::Relaxed), before_effects);
+        assert_eq!(fs::read(store).unwrap(), before_store);
+        assert_eq!(fs::read(desired).unwrap(), before_desired);
+        assert!(!crate::restore_staging_candidate::staging_pending_at(
+            &cutover.state_directory
+        ));
         drop(server);
         fs::remove_dir_all(base).unwrap();
     }

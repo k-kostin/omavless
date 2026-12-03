@@ -203,9 +203,11 @@ fn run() -> Result<(), CliError> {
         return Err("Reply-loss cut requires the explicit Product selected-set workspace".into());
     }
     if omavless_runtime::product_scope::cli_disabled(&arguments) {
-        return Err(
-            "Restore/development selectors are unavailable in this Backup-only build".into(),
-        );
+        return Err(if omavless_runtime::product_scope::backup_only() {
+            "Restore/development selectors are unavailable in this Backup-only build".into()
+        } else {
+            "OmaVLESS development selectors are unavailable in this build".into()
+        });
     }
     if arguments == ["app", "can-start"] {
         if !omavless_runtime::runtime_relaunch::can_start() {

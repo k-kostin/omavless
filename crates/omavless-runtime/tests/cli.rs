@@ -20,6 +20,11 @@ struct ChildGuard(Child);
 #[test]
 fn product_restore_cli_rejects_developer_even_after_option_like_prefixes() {
     let base = file_base();
+    let expected_error = if omavless_runtime::product_scope::backup_only() {
+        "Restore/development selectors are unavailable in this Backup-only build\n"
+    } else {
+        "OmaVLESS development selectors are unavailable in this build\n"
+    };
     for prefix in [
         None,
         Some("--help"),
@@ -39,10 +44,110 @@ fn product_restore_cli_rejects_developer_even_after_option_like_prefixes() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
-        assert!(!output.stderr.is_empty());
-        assert!(!String::from_utf8_lossy(&output.stderr).contains(base.to_str().unwrap()));
+        // Prefixes are invalid syntax and never select the developer command.
+        let error = prefix.map_or(expected_error, |_| "OmaVLESS semantic command is invalid\n");
+        assert_eq!(output.stderr, error.as_bytes(), "{prefix:?}");
         assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
     }
+    for args in [
+        ["developer", "pause-current-intent"],
+        ["developer", "backup-current"],
+        ["tui", "--developer-private-restore"],
+        ["tui", "--developer-private-backup"],
+        ["daemon", "--product-image-witness"],
+    ] {
+        let output = isolated_command(&base)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, expected_error.as_bytes());
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    }
+    fs::remove_dir(base).unwrap();
+}
+
+#[cfg(feature = "product-private-restore")]
+#[test]
+fn product_restore_cli_standalone_actor_refuses_before_scenario_dispatch() {
+    // Keep the subprocess under the actor's independent non-root refusal
+    // even if the product guard regresses.
+    assert!(!nix::unistd::Uid::current().is_root());
+    assert!(!nix::unistd::Uid::effective().is_root());
+    let base = file_base();
+    for action in [
+        "--actor",
+        "--actor-canonical",
+        "--actor-mixed-writer",
+        "--actor-inspector",
+        "--actor-fixed-rollback",
+        "--observe-manager",
+        "--commit-canonical-synthetic-backup",
+    ] {
+        let output = isolated_binary(
+            &base,
+            env!("CARGO_BIN_EXE_omavless-t4-manager-actor-development"),
+        )
+        .arg(action)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+        if omavless_runtime::product_scope::backup_only() {
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stderr.is_empty());
+        } else {
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(
+                output.stderr,
+                b"OmaVLESS developer actor is unavailable in this build\n"
+            );
+        }
+        assert!(output.stdout.is_empty());
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    }
+    fs::remove_dir(base).unwrap();
+}
+
+#[cfg(all(
+    feature = "product-private-restore",
+    feature = "tui",
+    not(any(
+        feature = "product-private-backup",
+        feature = "developer-conditional-close",
+        feature = "developer-upgrade082"
+    ))
+))]
+#[test]
+fn product_restore_cli_ordinary_help_and_tui_are_available() {
+    let base = file_base();
+    let help = isolated_command(&base)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(help.stderr.is_empty());
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("restore abort --confirm-rollback"));
+    for option in [
+        "--developer-",
+        "--acceptance-close-",
+        "--discard-first-confirm-reply",
+        "--product-image-witness",
+    ] {
+        assert!(!help.contains(option), "{option}");
+    }
+    let tui = isolated_command(&base)
+        .args(["tui", "--available"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(tui.status.success());
+    assert!(tui.stderr.is_empty());
+    assert_eq!(tui.stdout, b"omavless.tui.v1\n");
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
     fs::remove_dir(base).unwrap();
 }
 
@@ -148,10 +253,15 @@ fn normal_selected_set_cli_does_not_arm_reply_loss_from_environment() {
             output.stderr,
             b"OmaVLESS TUI requires an interactive terminal\n"
         );
-    } else {
+    } else if omavless_runtime::product_scope::backup_only() {
         assert_eq!(
             output.stderr,
             b"Restore/development selectors are unavailable in this Backup-only build\n"
+        );
+    } else {
+        assert_eq!(
+            output.stderr,
+            b"OmaVLESS development selectors are unavailable in this build\n"
         );
     }
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
@@ -1998,7 +2108,11 @@ fn command(base: &Path, action: &str) -> std::process::Output {
 }
 
 fn isolated_command(base: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_omavless"));
+    isolated_binary(base, env!("CARGO_BIN_EXE_omavless"))
+}
+
+fn isolated_binary(base: &Path, binary: &str) -> Command {
+    let mut command = Command::new(binary);
     command
         .env("XDG_RUNTIME_DIR", base)
         .env("XDG_STATE_HOME", base.join("state"))

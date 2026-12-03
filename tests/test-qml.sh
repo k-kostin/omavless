@@ -434,6 +434,7 @@ test ! -e "$here/../backend.py"
 test ! -e "$here/../omavless_control_protocol.py"
 
 if command -v qmllint >/dev/null 2>&1; then
+  echo 'OVT_QML_LINT present'
   qmllint "$panel"
   qmllint "$service"
   qmllint "$subscription_prompt"
@@ -449,6 +450,9 @@ if command -v qmllint >/dev/null 2>&1; then
   qmllint "$advanced_diagnostics"
   qmllint "$plain_text"
   qmllint "$sparkline"
+  echo 'OVT_QML_LINT pass'
+else
+  echo 'OVT_QML_LINT skip (qmllint unavailable)'
 fi
 
 grep -Fq 'var flick = root.bootstrapRequired ? setupFlick : page === "diagnostics" ? advancedDiagnosticsPage.flickable : vless.nativeOwner ? nativeFlick' "$panel"
