@@ -493,10 +493,10 @@ pub struct NativeLifecycleHost {
     // Retained across stop until disappearance is proved. A replacement at
     // the same configured name cannot silently become our connected device.
     tun_identity: Option<(String, u64)>,
+    last_stop_outcome: Option<crate::core::StopOutcome>,
+    stop_cleanup_pending: bool,
     #[cfg(test)]
     close_fixture: Option<CloseFixture>,
-    #[cfg(test)]
-    close_stop_outcome: Option<crate::core::StopOutcome>,
     #[cfg(all(test, feature = "developer-image-witness"))]
     prepared_image: Option<PreparedImageObservation>,
     #[cfg(all(test, feature = "developer-image-witness"))]
@@ -515,25 +515,48 @@ pub struct NativeLifecycleHost {
 /// This snapshot has no lifecycle effect or caller-selected observation target.
 #[derive(Clone)]
 pub struct StatsOffContext {
-    proc_root: PathBuf,
+    config_directory: PathBuf,
     sys_net: PathBuf,
     controller: PathBuf,
+    retained_tun: Option<String>,
+    uid: u32,
 }
 impl StatsOffContext {
     pub(crate) fn settled(&self) -> bool {
-        processes_named_strict(&self.proc_root, "mihomo").is_ok_and(|pids| pids.is_empty())
-            && crate::tun_scope::inventory(&self.sys_net).is_ok_and(|tuns| tuns.is_empty())
-            && std::fs::symlink_metadata(&self.controller)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        let Ok(inventory) = crate::tun_scope::inventory(&self.sys_net) else {
+            return false;
+        };
+        let no_managed_tuns =
+            match crate::tun_scope::configured_devices(&self.config_directory, self.uid) {
+                Ok(Some(devices)) => inventory.is_disjoint(&devices),
+                Ok(None) => inventory.is_empty(),
+                Err(_) => false,
+            };
+        no_managed_tuns
+            && self
+                .retained_tun
+                .as_ref()
+                .is_none_or(|name| missing_path(&self.sys_net.join(name)))
+            && missing_path(&self.controller)
     }
     #[cfg(test)]
-    pub(crate) fn fixture(proc_root: PathBuf, sys_net: PathBuf, controller: PathBuf) -> Self {
+    pub(crate) fn fixture(
+        config_directory: PathBuf,
+        sys_net: PathBuf,
+        controller: PathBuf,
+    ) -> Self {
         Self {
-            proc_root,
+            config_directory,
             sys_net,
             controller,
+            retained_tun: None,
+            uid: nix::unistd::Uid::current().as_raw(),
         }
     }
+}
+
+fn missing_path(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Detached, read-only observation of a child retained by this runtime. No
@@ -551,32 +574,24 @@ pub struct StatsReadContext {
     lifetime: std::sync::Arc<crate::core::ReadLifetime>,
 }
 impl StatsReadContext {
+    fn owned_topology_matches(&self) -> bool {
+        self.lifetime.live()
+            && self.auxiliary.statistics_idle()
+            && processes_named_strict(&self.proc_root, "mihomo")
+                .is_ok_and(|pids| pids.contains(&self.pid))
+            && crate::tun_scope::inventory(&self.sys_net)
+                .is_ok_and(|devices| devices.contains(&self.tun.0))
+            && crate::tun_scope::device_index(&self.sys_net, &self.tun.0) == Ok(self.tun.1)
+    }
+
     /// Runs exclusively outside the dispatcher/lifecycle mutex. Its complete
     /// controller work shares one deadline; failed acquisition is a gap.
     pub(crate) fn collect(&self) -> Option<crate::traffic::TrafficCounters> {
         use omavless_mihomo::ReadOnlyEndpoint;
         let deadline = Instant::now() + Duration::from_millis(500);
-        let topology = || {
-            if !self.lifetime.live() {
-                return None;
-            }
-            let named = processes_named_strict(&self.proc_root, "mihomo").ok()?;
-            if !self.auxiliary.statistics_idle() {
-                return None;
-            }
-            if !named.contains(&self.pid) || named.len() != 1 {
-                return None;
-            }
-            let inventory = crate::tun_scope::inventory(&self.sys_net).ok()?;
-            if inventory.len() != 1
-                || !inventory.contains(&self.tun.0)
-                || crate::tun_scope::device_index(&self.sys_net, &self.tun.0).ok()? != self.tun.1
-            {
-                return None;
-            }
-            Some((named, inventory))
-        };
-        let before = topology()?;
+        if !self.owned_topology_matches() {
+            return None;
+        }
         let read = |endpoint| {
             crate::core_selector::read_retained(
                 &self.controller,
@@ -605,8 +620,7 @@ impl StatsReadContext {
             crate::traffic::read_device(&self.sys_net, self.pid, self.generation, &self.tun.0)?;
         let after = read(ReadOnlyEndpoint::Configs)?;
         if crate::traffic::controller_device(&after)? != self.tun.0
-            || topology()? != before
-            || !self.lifetime.live()
+            || !self.owned_topology_matches()
             || Instant::now() >= deadline
         {
             return None;
@@ -681,15 +695,18 @@ impl LifecycleHost for ObservationOnlyNativeHost {
 impl NativeLifecycleHost {
     fn stats_off_current(&self) -> bool {
         self.core.is_none()
+            && !self.stop_cleanup_pending
             && self.profile_id.is_none()
             && self.readiness.is_none()
             && self.auxiliary.statistics_idle()
     }
     fn stats_off_context(&self) -> Option<StatsOffContext> {
         self.stats_off_current().then(|| StatsOffContext {
-            proc_root: self.paths.proc_root.clone(),
+            config_directory: self.paths.config_directory.clone(),
             sys_net: self.paths.sys_class_net.clone(),
             controller: self.paths.controller_socket.clone(),
+            retained_tun: self.tun_identity.as_ref().map(|(name, _)| name.clone()),
+            uid: self.uid,
         })
     }
 
@@ -777,7 +794,7 @@ impl NativeLifecycleHost {
     }
     #[cfg(test)]
     pub(crate) fn close_stop_outcome(&self) -> Option<crate::core::StopOutcome> {
-        self.close_stop_outcome
+        self.last_stop_outcome
     }
 
     #[cfg(test)]
@@ -1036,8 +1053,8 @@ impl NativeLifecycleHost {
             tun_identity: None,
             #[cfg(test)]
             close_fixture: None,
-            #[cfg(test)]
-            close_stop_outcome: None,
+            last_stop_outcome: None,
+            stop_cleanup_pending: false,
             #[cfg(all(test, feature = "developer-image-witness"))]
             prepared_image: None,
             #[cfg(all(test, feature = "developer-image-witness"))]
@@ -1342,6 +1359,21 @@ impl NativeLifecycleHost {
             None => inventory.len(),
         };
         u8::try_from(count).map_err(|_| HostStepError::Observation)
+    }
+
+    fn wait_for_managed_tun_release(&self, deadline: Instant) -> Result<(), HostStepError> {
+        while Instant::now() < deadline {
+            let remaining = self.managed_tuns().map_err(|_| HostStepError::Stop)?;
+            let time_left = deadline.saturating_duration_since(Instant::now());
+            if time_left.is_zero() {
+                break;
+            }
+            if remaining == 0 {
+                return Ok(());
+            }
+            std::thread::sleep(crate::core::POLL_INTERVAL.min(time_left));
+        }
+        Err(HostStepError::Stop)
     }
 
     fn verify_tun(&mut self, pid: u32) -> Result<bool, HostStepError> {
@@ -1682,6 +1714,9 @@ impl LifecycleHost for NativeLifecycleHost {
         &mut self,
         desired: &DesiredState,
     ) -> Result<NativeLocalObservation, HostStepError> {
+        if self.stop_cleanup_pending {
+            return Err(HostStepError::Observation);
+        }
         desired.validate().map_err(|_| HostStepError::Observation)?;
         let named = processes_named_strict(&self.paths.proc_root, "mihomo")
             .map_err(|_| HostStepError::Observation)?;
@@ -1815,6 +1850,9 @@ impl LifecycleHost for NativeLifecycleHost {
             .verify()
     }
     fn observe(&mut self, desired: &DesiredState) -> Result<OwnedObservation, HostStepError> {
+        if self.stop_cleanup_pending {
+            return Err(HostStepError::Observation);
+        }
         let (own_pid, own_running, controller_ready) = match self.core.as_mut() {
             Some(core) => {
                 let running = core.running().map_err(|_| HostStepError::Observation)?;
@@ -1954,7 +1992,7 @@ impl LifecycleHost for NativeLifecycleHost {
         if !self.ping_slot.revoke() {
             return Err(HostStepError::Start);
         }
-        if self.core.is_some() || self.profile_id.is_none() {
+        if self.core.is_some() || self.profile_id.is_none() || self.stop_cleanup_pending {
             return Err(HostStepError::Start);
         }
         // Refuse an existing configured device before the child can touch it.
@@ -1972,6 +2010,7 @@ impl LifecycleHost for NativeLifecycleHost {
         }
         self.tun_identity = None;
         self.remove_controller()?;
+        self.last_stop_outcome = None;
         let mut core = OwnedCore::spawn(
             &self.paths.core,
             &self.paths.data_directory,
@@ -2026,6 +2065,9 @@ impl LifecycleHost for NativeLifecycleHost {
         self.revoke_product_image();
         #[cfg(all(test, feature = "developer-image-witness"))]
         self.revoke_prepared_image();
+        if !self.stop_cleanup_pending {
+            self.last_stop_outcome = None;
+        }
         if !self.auxiliary.mutation_safe() {
             return Err(HostStepError::Stop);
         }
@@ -2036,23 +2078,59 @@ impl LifecycleHost for NativeLifecycleHost {
             .readiness
             .as_ref()
             .map_or(STOP_TIMEOUT, ConfigReadiness::stop_timeout);
-        if let Some(mut core) = self.core.take()
-            && {
-                let stopped = core.stop(timeout);
-                #[cfg(test)]
-                {
-                    self.close_stop_outcome = stopped.as_ref().ok().copied();
+        let deadline = Instant::now() + timeout;
+        if let Some(mut core) = self.core.take() {
+            match core.stop_until(deadline) {
+                Ok(outcome) => {
+                    self.last_stop_outcome = Some(outcome);
+                    self.stop_cleanup_pending = true;
                 }
-                stopped.is_err()
+                Err(_) => {
+                    self.core = Some(core);
+                    return Err(HostStepError::Stop);
+                }
             }
-        {
-            self.core = Some(core);
-            return Err(HostStepError::Stop);
+        }
+        if self.stop_cleanup_pending {
+            // The managed broker can still hold the TUN after the core exits.
+            // Its retention is released only past verified per-link cleanup.
+            // Observe disappearance within the same stop budget.
+            self.wait_for_managed_tun_release(deadline)?;
         }
         self.remove_controller().map_err(|_| HostStepError::Stop)?;
+        if self
+            .last_stop_outcome
+            .is_some_and(|outcome| !outcome.graceful)
+        {
+            // The core can install policy rules that survive link removal.
+            // The broker only verifies its own per-link DNS transaction.
+            // Without a route-policy witness this owner cannot settle the stop.
+            return Err(HostStepError::Stop);
+        }
         self.profile_id = None;
         self.readiness = None;
+        self.stop_cleanup_pending = false;
         Ok(())
+    }
+
+    fn last_owned_stop(&self) -> Option<crate::core::StopOutcome> {
+        self.last_stop_outcome
+    }
+
+    fn verify_explicit_stop(&mut self, desired: &DesiredState) -> Result<bool, HostStepError> {
+        if self.last_stop_outcome.is_some() {
+            // A reaped process group was bound to this owner. An independent
+            // Mihomo process is not an effect of this Stop.
+            return Ok(!desired.connected
+                && self.core.is_none()
+                && !self.stop_cleanup_pending
+                && self.managed_tuns()? == 0
+                && missing_path(&self.paths.controller_socket));
+        }
+        self.observe(desired).map(|facts| {
+            crate::desired::reconcile(desired, facts)
+                == crate::desired::ReconcileAction::SettledDisconnected
+        })
     }
 
     fn discard_prepared(&mut self) -> Result<(), HostStepError> {
@@ -2197,6 +2275,193 @@ mod tests {
         );
         let host = NativeLifecycleHost::new(paths, uid).unwrap();
         (root, host)
+    }
+
+    #[test]
+    fn managed_stop_waits_for_the_owned_link_and_keeps_unverified_forced_outcome() {
+        let (root, mut host) = observation_fixture();
+        let template = "tun:\n  enable: true\n  device: Meta\n  disable-system-dns: true\n  omavless-dns-broker: true\n";
+        fs::write(&host.paths.template, template).unwrap();
+        fs::set_permissions(&host.paths.template, fs::Permissions::from_mode(0o600)).unwrap();
+        for name in ["Meta", "foreign"] {
+            let path = host.paths.sys_class_net.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("tun_flags"), b"0x1001\n").unwrap();
+        }
+        let process = host.paths.proc_root.join("4242");
+        fs::create_dir(&process).unwrap();
+        fs::write(process.join("comm"), b"mihomo\n").unwrap();
+        host.tun_identity = Some(("Meta".into(), 7));
+        host.readiness = Some(
+            ConfigReadiness::from_generated_config(
+                crate::desired::RoutingMode::Rule,
+                "Synthetic".into(),
+                template,
+            )
+            .unwrap(),
+        );
+        let graceful = crate::core::StopOutcome { graceful: true };
+        host.last_stop_outcome = Some(graceful);
+        host.stop_cleanup_pending = true;
+        let desired = DesiredState::default();
+        assert_eq!(
+            host.wait_for_managed_tun_release(Instant::now()),
+            Err(HostStepError::Stop)
+        );
+        assert_eq!(host.observe(&desired), Err(HostStepError::Observation));
+        assert_eq!(
+            host.fresh_observation(&desired),
+            Err(HostStepError::Observation)
+        );
+        assert_eq!(host.verify_explicit_stop(&desired), Ok(false));
+        assert!(host.stats_off_context().is_none());
+
+        fs::remove_dir_all(host.paths.sys_class_net.join("Meta")).unwrap();
+        host.stop_owned().unwrap();
+        assert_eq!(host.last_owned_stop(), Some(graceful));
+        assert_eq!(host.verify_explicit_stop(&desired), Ok(true));
+        let forced = crate::core::StopOutcome { graceful: false };
+        host.last_stop_outcome = Some(forced);
+        host.stop_cleanup_pending = true;
+        assert_eq!(host.stop_owned(), Err(HostStepError::Stop));
+        assert_eq!(host.last_owned_stop(), Some(forced));
+        assert_eq!(host.verify_explicit_stop(&desired), Ok(false));
+        assert!(host.paths.sys_class_net.join("foreign").exists() && process.exists());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn statistics_off_keeps_configured_and_retained_tun_collision_checks() {
+        let (root, mut host) = observation_fixture();
+        let tun = |name| {
+            let path = host.paths.sys_class_net.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("tun_flags"), b"0x1001\n").unwrap();
+            path
+        };
+        fs::write(
+            &host.paths.template,
+            b"tun:\n  enable: true\n  device: Meta\n",
+        )
+        .unwrap();
+        fs::set_permissions(&host.paths.template, fs::Permissions::from_mode(0o600)).unwrap();
+        let foreign = tun("foreign");
+        let process = host.paths.proc_root.join("4242");
+        fs::create_dir(&process).unwrap();
+        fs::write(process.join("comm"), b"mihomo\n").unwrap();
+        assert!(host.stats_off_context().unwrap().settled());
+        let collision = tun("Meta");
+        assert!(!host.stats_off_context().unwrap().settled());
+        fs::remove_dir_all(collision).unwrap();
+        host.tun_identity = Some(("foreign".into(), 7));
+        assert!(!host.stats_off_context().unwrap().settled());
+        host.tun_identity = None;
+        fs::write(&host.paths.controller_socket, b"unconfirmed").unwrap();
+        assert!(!host.stats_off_context().unwrap().settled());
+        assert!(foreign.exists() && process.exists());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn statistics_connected_reads_only_authenticated_core_and_pinned_tun_with_foreign_present() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let (root, host) = socket_observation_fixture();
+        let sys = &host.paths.sys_class_net;
+        for (index, name) in [(7, "Meta"), (8, "foreign")] {
+            let path = sys.join(name);
+            fs::create_dir_all(path.join("statistics")).unwrap();
+            fs::write(path.join("tun_flags"), b"0x1001\n").unwrap();
+            fs::write(path.join("ifindex"), index.to_string()).unwrap();
+            fs::write(path.join("statistics/rx_bytes"), (index * 10).to_string()).unwrap();
+            fs::write(path.join("statistics/tx_bytes"), (index * 20).to_string()).unwrap();
+        }
+        let pid = std::process::id();
+        for named in [pid, if pid == 4242 { 4243 } else { 4242 }] {
+            let path = host.paths.proc_root.join(named.to_string());
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("comm"), b"mihomo\n").unwrap();
+        }
+        let mut context = StatsReadContext {
+            pid,
+            generation: 1,
+            profile: "synthetic".into(),
+            readiness: ConfigReadiness::from_generated_config(
+                crate::desired::RoutingMode::Direct,
+                "Synthetic".into(),
+                "tun:\n  enable: true\n  disable-system-dns: true\n  omavless-dns-broker: true\n",
+            )
+            .unwrap(),
+            controller: host.paths.controller_socket.clone(),
+            proc_root: host.paths.proc_root.clone(),
+            sys_net: sys.clone(),
+            tun: ("Meta".into(), 7),
+            auxiliary: std::sync::Arc::default(),
+            lifetime: std::sync::Arc::default(),
+        };
+        assert!(context.owned_topology_matches());
+        context.tun.1 = 8;
+        assert!(context.collect().is_none());
+        context.tun.1 = 7;
+        let listener = UnixListener::bind(&context.controller).unwrap();
+        fs::set_permissions(&context.controller, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(context.collect().is_none());
+        fs::set_permissions(&context.controller, fs::Permissions::from_mode(0o600)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            let config = r#"{"mode":"direct","tun":{"enable":true,"device":"Meta","omavless-dns-broker":true,"disable-system-dns":true,"omavless-dns-ready":true}}"#;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            for (endpoint, payload) in [
+                ("/configs", config),
+                ("/rules", r#"{"rules":[]}"#),
+                ("/providers/rules", r#"{"providers":{}}"#),
+                ("/proxies", r#"{"proxies":{"Synthetic":{}}}"#),
+                ("/configs", config),
+                ("/configs", config),
+            ] {
+                let mut peer = loop {
+                    match listener.accept() {
+                        Ok((peer, _)) => break peer,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                Instant::now() < deadline,
+                                "missing statistics controller read"
+                            );
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        Err(error) => panic!("test controller failed: {error}"),
+                    }
+                };
+                peer.set_nonblocking(false).unwrap();
+                peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                let mut reader = BufReader::new(&peer);
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                assert_eq!(line.split_whitespace().nth(1), Some(endpoint));
+                while line != "\r\n" {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                }
+                write!(
+                    peer,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                )
+                .unwrap();
+            }
+        });
+        let sample = context.collect();
+        let served = worker.join();
+        fs::remove_dir_all(host.paths.proc_root.join(pid.to_string())).unwrap();
+        let wrong_pid = context.owned_topology_matches();
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+        served.unwrap();
+        let sample = sample.unwrap();
+        assert_eq!((sample.rx_bytes, sample.tx_bytes), (70, 140));
+        assert!(!wrong_pid);
     }
 
     #[cfg(feature = "developer-image-witness")]

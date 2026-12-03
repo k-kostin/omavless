@@ -34,6 +34,7 @@ pub enum ConnectionTransactionError {
     TransitionFailedRestored,
     RecoveryFailed,
     ManualRecoveryRequired,
+    StopCleanupUnverified(crate::core::StopOutcome),
 }
 
 impl ConnectionTransactionError {
@@ -49,7 +50,9 @@ impl ConnectionTransactionError {
             Self::Store => StableErrorCode::InternalError,
             Self::TransitionFailedRestored => StableErrorCode::TransitionFailedRestored,
             Self::RecoveryFailed => StableErrorCode::CoreRejected,
-            Self::ManualRecoveryRequired => StableErrorCode::ManualRecoveryRequired,
+            Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
+                StableErrorCode::ManualRecoveryRequired
+            }
         }
     }
 }
@@ -66,7 +69,9 @@ impl fmt::Display for ConnectionTransactionError {
             Self::Store => "Connection metadata update failed",
             Self::TransitionFailedRestored => "Connection transition failed and was restored",
             Self::RecoveryFailed => "Connection recovery failed",
-            Self::ManualRecoveryRequired => "Manual recovery is required",
+            Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
+                "Manual recovery is required"
+            }
         })
     }
 }
@@ -109,6 +114,9 @@ fn lifecycle_error(error: LifecycleError) -> ConnectionTransactionError {
         LifecycleError::ManualRecoveryRequired => {
             ConnectionTransactionError::ManualRecoveryRequired
         }
+        LifecycleError::StopCleanupUnverified(outcome) => {
+            ConnectionTransactionError::StopCleanupUnverified(outcome)
+        }
     }
 }
 
@@ -116,6 +124,7 @@ fn lifecycle_error(error: LifecycleError) -> ConnectionTransactionError {
 pub struct ConnectionTransactionOutcome {
     pub changed: bool,
     pub pruned: usize,
+    pub stop_outcome: Option<crate::core::StopOutcome>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -472,6 +481,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
         Ok(ConnectionTransactionOutcome {
             changed: lifecycle_changed || write == PreparedWrite::Changed,
             pruned: plan.pruned,
+            stop_outcome: None,
         })
     }
 
@@ -536,6 +546,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             Ok(write) => Completion::Ordinary(Ok(ConnectionTransactionOutcome {
                 changed: lifecycle.changed || write == PreparedWrite::Changed,
                 pruned: 0,
+                stop_outcome: None,
             })),
             Err(_) if !lifecycle.changed => {
                 // Never kill a healthy connection merely because its legacy
@@ -598,6 +609,11 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
         );
         let lifecycle = match self.lifecycle.disconnect_admitted(admission) {
             Ok(outcome) => outcome,
+            Err(error @ LifecycleError::StopCleanupUnverified(_)) => {
+                // The Off intent was already written. Preserve the recovery
+                // result at a new revision even when cleanup is unresolved.
+                return Completion::CommittedFailure(lifecycle_error(error));
+            }
             Err(error) => return Completion::Ordinary(Err(lifecycle_error(error))),
         };
         let plan = match plan {
@@ -626,6 +642,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
                 Completion::Ordinary(Ok(ConnectionTransactionOutcome {
                     changed: recovered || lifecycle.changed || write == PreparedWrite::Changed,
                     pruned: plan.pruned,
+                    stop_outcome: lifecycle.stop_outcome,
                 }))
             }
             Err(_) if lifecycle.changed => {
@@ -665,6 +682,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             Ok(outcome) => Completion::Ordinary(Ok(ConnectionTransactionOutcome {
                 changed: outcome.changed,
                 pruned: 0,
+                stop_outcome: None,
             })),
             Err(error) => Completion::Ordinary(Err(lifecycle_error(error))),
         }
@@ -796,7 +814,7 @@ impl<H: LifecycleHost> OfflineConnectionOwner<H> {
         };
         if outcome
             .as_ref()
-            .is_err_and(|error| *error == ConnectionTransactionError::ManualRecoveryRequired)
+            .is_err_and(|error| error.stable_code() == StableErrorCode::ManualRecoveryRequired)
         {
             self.transaction.block_connection();
         }

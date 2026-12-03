@@ -200,7 +200,9 @@ fn lifecycle_error(error: LifecycleError) -> ProfileTransactionError {
         LifecycleError::DnsPairRequired => ProfileTransactionError::DnsPairRequired,
         LifecycleError::UnsupportedProfile => ProfileTransactionError::UnsupportedProfile,
         LifecycleError::State => ProfileTransactionError::Store,
-        LifecycleError::ManualRecoveryRequired => ProfileTransactionError::ManualRecoveryRequired,
+        LifecycleError::ManualRecoveryRequired | LifecycleError::StopCleanupUnverified(_) => {
+            ProfileTransactionError::ManualRecoveryRequired
+        }
         LifecycleError::TransitionFailedRestored => {
             ProfileTransactionError::TransitionFailedRestored
         }

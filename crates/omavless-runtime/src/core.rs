@@ -19,7 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_PATH_BYTES: usize = 4096;
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 // Only tests with an explicit observation scope retain evidence. Release
 // expansion is the same fixed error; never emit private OS/process details.
@@ -105,6 +105,7 @@ pub struct OwnedCore {
     diagnostics: crate::core_diagnostics::Capture,
     conditional_lifetime: Option<Arc<crate::conditional_close_candidate::Lifetime>>,
     read_lifetime: Arc<ReadLifetime>,
+    stop_forced: bool,
 }
 
 impl OwnedCore {
@@ -144,6 +145,7 @@ impl OwnedCore {
             diagnostics,
             conditional_lifetime: None,
             read_lifetime: Arc::new(ReadLifetime::default()),
+            stop_forced: false,
         })
     }
 
@@ -299,6 +301,15 @@ impl OwnedCore {
         if timeout.is_zero() || timeout > Duration::from_secs(60) {
             return Err(CoreError::InvalidArgument);
         }
+        self.stop_until(Instant::now() + timeout)
+    }
+
+    pub(crate) fn stop_until(&mut self, deadline: Instant) -> Result<StopOutcome, CoreError> {
+        let start = Instant::now();
+        let timeout = deadline.saturating_duration_since(start);
+        if timeout.is_zero() || timeout > Duration::from_secs(60) {
+            return Err(CoreError::InvalidArgument);
+        }
         self.read_lifetime.revoke();
         if let Some(lifetime) = &self.conditional_lifetime {
             lifetime.revoke();
@@ -319,9 +330,7 @@ impl OwnedCore {
         }
         kill(Pid::from_raw(-pid), Signal::SIGTERM)
             .map_err(|_error| stop_failure!(TermSignal, Some(_error as i32)))?;
-        let deadline = Instant::now() + timeout;
-        let grace_deadline = Instant::now() + timeout.mul_f32(0.8);
-        let mut forced = false;
+        let grace_deadline = start + timeout.mul_f32(0.8);
         let mut empty_observations = 0;
         while Instant::now() < deadline {
             if !self.running()?
@@ -337,7 +346,9 @@ impl OwnedCore {
                         .wait()
                         .map_err(|_error| stop_failure!(Reap, _error.raw_os_error()))?;
                     self.child.take();
-                    return Ok(StopOutcome { graceful: !forced });
+                    return Ok(StopOutcome {
+                        graceful: !self.stop_forced,
+                    });
                 }
             } else {
                 empty_observations = 0;
@@ -347,7 +358,7 @@ impl OwnedCore {
                 // cannot address a recycled PGID. Repeat for late-forked helpers.
                 kill(Pid::from_raw(-pid), Signal::SIGKILL)
                     .map_err(|_error| stop_failure!(KillSignal, Some(_error as i32)))?;
-                forced = true;
+                self.stop_forced = true;
             }
             thread::sleep(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
         }
@@ -717,6 +728,34 @@ mod tests {
         assert!(owned.pid().is_none());
         state.store(255, Ordering::SeqCst);
         worker.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn term_resistant_owned_child_is_reaped_with_a_forced_stop_outcome() {
+        let root = root("forced-stop");
+        let executable = script(&root, "trap '' TERM\n: > \"$2/ready\"\nexec sleep 60");
+        let mut core = OwnedCore::spawn(
+            &executable,
+            &root,
+            &config(&root),
+            &root.join("unused.sock"),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !root.join("ready").is_file() {
+            assert!(
+                Instant::now() < deadline,
+                "test child did not install its TERM handler"
+            );
+            thread::sleep(POLL_INTERVAL);
+        }
+        assert_eq!(
+            core.stop(Duration::from_secs(1)),
+            Ok(StopOutcome { graceful: false }),
+        );
+        assert!(core.pid().is_none());
+        drop(core);
         fs::remove_dir_all(root).unwrap();
     }
 

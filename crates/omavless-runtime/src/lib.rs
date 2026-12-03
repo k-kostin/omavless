@@ -3426,10 +3426,16 @@ fn dispatch_native(
             let mut response = owner.mutate(&action.canonical)?;
             if response["ok"] == true {
                 let summary = response["result"].get("importSummary").cloned();
+                let stop_graceful = response["result"]
+                    .get("stopGraceful")
+                    .and_then(Value::as_bool);
                 response["result"] = json!({"schemaVersion":1, "instanceId":instance_id,
                     "operationId":action.operation, "action":action.action, "applied":true});
                 if let Some(summary) = summary {
                     response["result"]["importSummary"] = summary;
+                }
+                if let Some(graceful) = stop_graceful {
+                    response["result"]["stopGraceful"] = Value::Bool(graceful);
                 }
             }
             omavless_control_protocol::validate_response(&response)?;
@@ -3680,8 +3686,11 @@ mod tests {
         fresh_calls: Arc<AtomicUsize>,
         fresh_result: std::result::Result<lifecycle::NativeLocalObservation, HostStepError>,
         on_fresh: Option<Box<dyn FnMut() + Send>>,
+        on_start: Option<Box<dyn FnMut() -> std::result::Result<(), HostStepError> + Send>>,
         connection_details_payload: Option<Value>,
         statistics_off: Option<native_host::StatsOffContext>,
+        stop_outcome: Option<core::StopOutcome>,
+        stop_cleanup_unverified: bool,
     }
 
     struct BlockingTransport {
@@ -3851,6 +3860,9 @@ mod tests {
         fn start_prepared(&mut self) -> std::result::Result<(), HostStepError> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             self.lifecycle_effects.fetch_add(1, Ordering::Relaxed);
+            if let Some(hook) = self.on_start.as_mut() {
+                hook()?;
+            }
             self.observation = OwnedObservation {
                 service_active: true,
                 controller_ready: true,
@@ -3877,7 +3889,14 @@ mod tests {
                 tun_count: 0,
                 active_profile_matches: false,
             };
+            if self.stop_cleanup_unverified {
+                return Err(HostStepError::Stop);
+            }
             Ok(())
+        }
+
+        fn last_owned_stop(&self) -> Option<core::StopOutcome> {
+            self.stop_outcome
         }
 
         fn discard_prepared(&mut self) -> std::result::Result<(), HostStepError> {
@@ -4164,7 +4183,10 @@ mod tests {
             fresh_result: Err(HostStepError::Observation),
             connection_details_payload: None,
             statistics_off: None,
+            stop_outcome: None,
+            stop_cleanup_unverified: false,
             on_fresh: None,
+            on_start: None,
             route_config: if route {
                 let path = config.join("route.yaml");
                 fs::write(&path, b"synthetic-config").unwrap();
@@ -4217,12 +4239,18 @@ mod tests {
     fn traffic_statistics_real_ipc_controls_reconcile_two_clients_and_never_touch_lifecycle() {
         let base = temporary_base("stats-ipc");
         let (mut owner, _, calls) = native_owner_fixture(&base);
-        let proc = base.join("stats-proc");
+        let config = base.join("stats-scope-config");
         let sys = base.join("stats-sys");
-        fs::create_dir(&proc).unwrap();
+        fs::create_dir(&config).unwrap();
         fs::create_dir(&sys).unwrap();
+        let template = config.join("route-template.yaml");
+        fs::write(&template, b"tun:\n  enable: true\n  device: Meta\n").unwrap();
+        fs::set_permissions(&template, fs::Permissions::from_mode(0o600)).unwrap();
+        let foreign = sys.join("foreign-tun");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("tun_flags"), b"0x1001\n").unwrap();
         owner.batch_coordinator().host_mut().statistics_off = Some(
-            native_host::StatsOffContext::fixture(proc, sys, base.join("absent-controller")),
+            native_host::StatsOffContext::fixture(config, sys, base.join("absent-controller")),
         );
         let paths = RuntimePaths::below(&base.join("runtime"));
         let server =
@@ -4403,12 +4431,12 @@ mod tests {
         use traffic_statistics::{State, admission::Admission};
         let base = temporary_base("stats-admit-owner");
         let (mut owner, _, _) = native_owner_fixture(&base);
-        let proc = base.join("stats-proc");
+        let config = base.join("stats-scope-config");
         let sys = base.join("stats-sys");
-        fs::create_dir(&proc).unwrap();
+        fs::create_dir(&config).unwrap();
         fs::create_dir(&sys).unwrap();
         owner.batch_coordinator().host_mut().statistics_off = Some(
-            native_host::StatsOffContext::fixture(proc, sys, base.join("absent-controller")),
+            native_host::StatsOffContext::fixture(config, sys, base.join("absent-controller")),
         );
         let server = RuntimeServer::bind_with_owner_factory(
             RuntimePaths::below(&base.join("runtime")),
@@ -6788,6 +6816,72 @@ mod tests {
     }
 
     #[test]
+    fn verified_forced_stop_replays_over_the_socket_without_repeating_cleanup() {
+        check_forced_stop_socket(false);
+    }
+
+    #[test]
+    fn unverified_forced_stop_replays_as_recovery_required_at_committed_off_revision() {
+        check_forced_stop_socket(true);
+    }
+
+    fn check_forced_stop_socket(unverified: bool) {
+        let base = temporary_base("forced-stop");
+        let (mut owner, _, calls) = native_owner_fixture(&base);
+        let host = owner.batch_coordinator().host_mut();
+        host.stop_outcome = Some(core::StopOutcome { graceful: false });
+        host.stop_cleanup_unverified = unverified;
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker = thread::spawn(move || server.serve(Some(5)).unwrap());
+
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = &hello["result"]["instanceId"];
+        let started = call_plugin_action(
+            &paths,
+            json!({"instanceId":instance,
+            "expectedRevision":hello["revision"],"operationId":"start-forced-stop",
+            "action":"connect","profileId":PROFILE_ID,"mode":"rule"}),
+        )
+        .unwrap();
+        assert_eq!(started["ok"], true);
+        let stop = json!({"instanceId":instance,"expectedRevision":started["revision"],
+            "operationId":"original-forced-stop","action":"disconnect"});
+        let applied = call_plugin_action(&paths, stop.clone()).unwrap();
+        let after = calls.load(Ordering::Relaxed);
+        let replay = call_plugin_action(&paths, stop.clone()).unwrap();
+        let mut stale = stop;
+        stale["operationId"] = json!("different-forced-stop");
+        let rejected = call_plugin_action(&paths, stale).unwrap();
+        worker.join().unwrap();
+        let desired = crate::desired::read_desired(
+            &DesiredPaths::below(&base.join("state")),
+            Uid::current().as_raw(),
+        )
+        .unwrap();
+        fs::remove_dir_all(base).unwrap();
+
+        assert!(!desired.connected);
+        assert_eq!(
+            applied["revision"],
+            started["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(applied["ok"], !unverified);
+        if unverified {
+            assert_eq!(applied["error"]["code"], "manual_recovery_required");
+            assert_eq!(applied["error"]["details"], json!({"stopGraceful":false}));
+            assert_eq!(replay["error"], applied["error"]);
+        } else {
+            assert_eq!(applied["result"]["stopGraceful"], false);
+            assert_eq!(replay["result"], applied["result"]);
+        }
+        assert_eq!(replay["revision"], applied["revision"]);
+        assert_eq!(rejected["error"]["code"], "conflict");
+        assert_eq!(calls.load(Ordering::Relaxed), after);
+    }
+
+    #[test]
     fn semantic_lifecycle_wait_is_bounded_and_method_specific() {
         for method in [
             "connection.connect",
@@ -6812,6 +6906,99 @@ mod tests {
             Err(RuntimeError::Protocol)
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn revision_bound_socket_stop_cannot_interrupt_a_dispatcher_owned_connect() {
+        use std::io::Read;
+        use std::sync::mpsc::sync_channel;
+        for reconnect in [false, true] {
+            let base = temporary_base("serial-stop");
+            let (mut owner, _, _) = native_owner_fixture(&base);
+            let (entered_tx, entered_rx) = sync_channel(1);
+            let (release_tx, release_rx) = sync_channel(1);
+            let mut first_start = true;
+            owner.batch_coordinator().host_mut().on_start = Some(Box::new(move || {
+                if std::mem::take(&mut first_start) && reconnect {
+                    return Ok(());
+                }
+                entered_tx.send(()).map_err(|_| HostStepError::Start)?;
+                release_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| HostStepError::Start)
+            }));
+            let paths = RuntimePaths::below(&base.join("runtime"));
+            let server =
+                RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+            let worker =
+                thread::spawn(move || server.serve(Some(4 + usize::from(reconnect))).unwrap());
+            let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+            let instance = &hello["result"]["instanceId"];
+            let revision = if reconnect {
+                let first = call_plugin_action(
+                    &paths,
+                    json!({"instanceId":instance,
+                    "expectedRevision":hello["revision"],"operationId":"first-connect",
+                    "action":"connect","profileId":PROFILE_ID,"mode":"rule"}),
+                )
+                .unwrap();
+                assert_eq!(first["ok"], true);
+                first["revision"].as_u64().unwrap()
+            } else {
+                hello["revision"].as_u64().unwrap()
+            };
+            let connect = json!({"instanceId":instance,"expectedRevision":revision,
+                "operationId":"held-connect","action":"connect","profileId":PROFILE_ID,
+                "mode":"global"});
+            let sender_paths = paths.clone();
+            let original =
+                thread::spawn(move || call_plugin_action(&sender_paths, connect).unwrap());
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+            let stop = make_request(
+                "queued-stop",
+                "plugin.action",
+                json!({
+                    "instanceId":instance,"expectedRevision":revision,"operationId":"queued-stop",
+                    "action":"disconnect"
+                }),
+            )
+            .unwrap();
+            let mut peer = UnixStream::connect(&paths.socket).unwrap();
+            let frame = encode_request(&stop).unwrap();
+            write_unary_frame(&mut peer, &frame, FrameKind::Request).unwrap();
+            peer.shutdown(std::net::Shutdown::Write).unwrap();
+            peer.set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            let before_release = peer.read(&mut [0u8]);
+            release_tx.send(()).unwrap();
+            assert!(before_release.is_err_and(|error| {
+                matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                )
+            }));
+            let started = original.join().unwrap();
+            assert_eq!(started["ok"], true);
+            assert_eq!(started["revision"], revision + 1);
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let stale = decode_response(&read_unary_frame(&mut peer, FrameKind::Response).unwrap())
+                .unwrap();
+            assert_eq!(stale["error"]["code"], "conflict");
+            assert_eq!(stale["revision"], started["revision"]);
+
+            let stopped = call_plugin_action(
+                &paths,
+                json!({"instanceId":instance,
+                "expectedRevision":started["revision"],"operationId":"fresh-stop",
+                "action":"disconnect"}),
+            )
+            .unwrap();
+            assert_eq!(stopped["ok"], true);
+            assert_eq!(stopped["revision"], revision + 2);
+            worker.join().unwrap();
+            fs::remove_dir_all(base).unwrap();
+        }
     }
 
     #[test]
@@ -8983,7 +9170,10 @@ mod tests {
                 fresh_result: Err(HostStepError::Observation),
                 connection_details_payload: None,
                 statistics_off: None,
+                stop_outcome: None,
+                stop_cleanup_unverified: false,
                 on_fresh: None,
+                on_start: None,
                 route_config: None,
                 observation: OwnedObservation {
                     service_active: false,

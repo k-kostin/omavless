@@ -230,9 +230,9 @@ fn subscription_store_error(
 
 fn subscription_lifecycle_error(error: LifecycleError) -> SubscriptionTransactionError {
     match error {
-        LifecycleError::ManualRecoveryRequired | LifecycleError::RecoveryFailed => {
-            SubscriptionTransactionError::ManualRecoveryRequired
-        }
+        LifecycleError::ManualRecoveryRequired
+        | LifecycleError::StopCleanupUnverified(_)
+        | LifecycleError::RecoveryFailed => SubscriptionTransactionError::ManualRecoveryRequired,
         LifecycleError::InvalidRequest
         | LifecycleError::DnsPairRequired
         | LifecycleError::UnsupportedProfile
@@ -263,8 +263,10 @@ impl NativeTransactionError {
     const fn requires_manual_recovery(self) -> bool {
         matches!(
             self,
-            Self::Connection(ConnectionTransactionError::ManualRecoveryRequired)
-                | Self::Profile(ProfileTransactionError::ManualRecoveryRequired)
+            Self::Connection(
+                ConnectionTransactionError::ManualRecoveryRequired
+                    | ConnectionTransactionError::StopCleanupUnverified(_)
+            ) | Self::Profile(ProfileTransactionError::ManualRecoveryRequired)
                 | Self::Subscription(SubscriptionTransactionError::ManualRecoveryRequired)
         )
     }
@@ -1924,9 +1926,16 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             Err(NativeTransactionError::ImportRejected(summary)) => Some(summary),
             _ => None,
         };
-        let cached = self
-            .coordinator
-            .finish_with_import_summary(token, result, import_summary)?;
+        let stop_outcome = match outcome {
+            Ok(NativeMutationOutcome::Connection(value)) => value.stop_outcome,
+            Err(NativeTransactionError::Connection(
+                ConnectionTransactionError::StopCleanupUnverified(stop),
+            )) => Some(stop),
+            _ => None,
+        };
+        let cached =
+            self.coordinator
+                .finish_with_details(token, result, import_summary, stop_outcome)?;
         if cached.error != outcome.as_ref().err().map(|error| error.stable_code()) {
             return Err(NativeOwnerError::Invariant);
         }
@@ -5379,6 +5388,7 @@ mod tests {
             owner.preflight_subscription_fetch(&request).unwrap(),
             SubscriptionFetchPreflight::Replay(CachedOutcome {
                 import_summary: Some(_),
+                stop_outcome: None,
                 revision: 1,
                 error: None
             })
@@ -5445,6 +5455,7 @@ mod tests {
             owner.preflight_subscription_refresh(&request).unwrap(),
             SubscriptionRefreshPreflight::Replay(CachedOutcome {
                 import_summary: Some(_),
+                stop_outcome: None,
                 revision: 2,
                 error: None
             })

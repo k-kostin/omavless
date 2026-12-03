@@ -48,6 +48,7 @@ fn retryable(code: StableErrorCode) -> bool {
 }
 
 fn cached_response(request_id: &str, outcome: CachedOutcome) -> Result<Value, ProtocolError> {
+    let stop_graceful = outcome.stop_outcome.map(|stop| stop.graceful);
     match outcome.error {
         Some(code) => error_response(
             request_id,
@@ -56,12 +57,16 @@ fn cached_response(request_id: &str, outcome: CachedOutcome) -> Result<Value, Pr
             retryable(code),
             outcome
                 .import_summary
-                .map(|summary| json!({"importReasons":summary.reasons.value()})),
+                .map(|summary| json!({"importReasons":summary.reasons.value()}))
+                .or_else(|| stop_graceful.map(|graceful| json!({"stopGraceful":graceful}))),
         ),
         None => {
             let mut result = json!({"accepted": true});
             if let Some(summary) = outcome.import_summary {
                 result["importSummary"] = summary.value();
+            }
+            if let Some(graceful) = stop_graceful {
+                result["stopGraceful"] = Value::Bool(graceful);
             }
             success_response(request_id, outcome.revision, result)
         }

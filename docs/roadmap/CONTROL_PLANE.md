@@ -715,6 +715,18 @@ The direct semantic CLI's connect/disconnect/mode calls use the same bounded
 client wait: a lost reply can follow a committed host transition, so exit 73
 requires a fresh status check before another action, never an automatic retry.
 
+A completed Disconnect that reaped an owned process group includes the
+optional boolean `stopGraceful` in the direct and paired frontend success
+result. It records whether the runtime had to force the group to stop.
+If cleanup is unverified after reaping, the response remains
+`manual_recovery_required` and may include `error.details.stopGraceful`.
+The written Off intent advances the revision and the same operation replays
+that result without stopping again. A no-op can omit the field. The stop
+mechanism alone provides no route, DNS, or Internet verification.
+Ship the paired parsers together. The new panel also accepts the prior
+Disconnect envelope, while a strict older parser can treat extended replies
+as unknown.
+
 ### Fresh local runtime observation (v1)
 
 `runtime.observation` takes empty params; fixed CLI

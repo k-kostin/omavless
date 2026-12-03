@@ -738,23 +738,33 @@ function parseAction(raw, pending) {
       var actionKeys = ["schemaVersion", "instanceId", "operationId", "action", "applied"]
       var summary = r.importSummary === undefined ? null : parseImportSummary(r.importSummary)
       if (r.importSummary !== undefined && (summary === null || ["subscription-add", "subscription-update", "subscription-refresh"].indexOf(pending.action) < 0)) return null
+      if (summary !== null) actionKeys.push("importSummary")
+      if (r.stopGraceful !== undefined) {
+        if (pending.action !== "disconnect" || typeof r.stopGraceful !== "boolean") return null
+        actionKeys.push("stopGraceful")
+      }
       if (!object(p, ["api", "version", "id", "ok", "revision", "result"])
-          || !(object(r, actionKeys) || (summary !== null && object(r, actionKeys.concat(["importSummary"]))))
+          || !object(r, actionKeys)
           || r.schemaVersion !== 1 || r.instanceId !== pending.instanceId || r.operationId !== pending.operationId
           || r.action !== pending.action || r.applied !== true || p.revision < pending.revision) return null
       var result = {ok:true, revision:p.revision, code:""}
       if (summary !== null) result.importSummary = summary
+      if (r.stopGraceful !== undefined) result.stopGraceful = r.stopGraceful
       return result
     }
     var e = p.error
     var importReasons = ["profile-import", "subscription-add", "subscription-update", "subscription-refresh"].indexOf(pending.action) >= 0 ? importRejection(e) : null
+    var unverifiedStop = pending.action === "disconnect" && e.code === "manual_recovery_required"
+        && object(e, ["code", "message", "retryable", "details"])
+        && object(e.details, ["stopGraceful"]) && typeof e.details.stopGraceful === "boolean"
     var codes = ["invalid_request", "unsupported_version", "unknown_method", "invalid_argument", "not_found", "conflict", "busy", "permission_denied", "capability_unavailable", "dns_pair_required", "core_unavailable", "core_rejected", "subscription_unavailable", "timeout", "cancelled", "daemon_restarting", "internal_error", "manual_recovery_required", "transition_failed_restored"]
     if (p.ok !== false || !object(p, ["api", "version", "id", "ok", "revision", "error"])
-        || !(object(e, ["code", "message", "retryable"]) || importReasons !== null) || codes.indexOf(e.code) < 0
+        || !(object(e, ["code", "message", "retryable"]) || importReasons !== null || unverifiedStop) || codes.indexOf(e.code) < 0
         || typeof e.retryable !== "boolean" || !text(e.message, 512, false)) return null
     // Never render the backend message, even from an otherwise valid envelope.
     var rejected = {ok:false, revision:p.revision, code:e.code}
     if (importReasons !== null) rejected.importReasons = importReasons
+    if (unverifiedStop) rejected.stopGraceful = e.details.stopGraceful
     return rejected
   } catch (_) { return null }
 }

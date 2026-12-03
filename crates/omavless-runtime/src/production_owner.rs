@@ -106,7 +106,8 @@ fn lock_error(error: CutoverError) -> ProductionOwnerError {
 fn recovery_error(error: ConnectionTransactionError) -> ProductionOwnerError {
     match error {
         ConnectionTransactionError::Busy => ProductionOwnerError::Busy,
-        ConnectionTransactionError::ManualRecoveryRequired => {
+        ConnectionTransactionError::ManualRecoveryRequired
+        | ConnectionTransactionError::StopCleanupUnverified(_) => {
             ProductionOwnerError::ManualRecoveryRequired
         }
         ConnectionTransactionError::RecoveryFailed => ProductionOwnerError::RecoveryFailed,
@@ -921,6 +922,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             startup: ConnectionTransactionOutcome {
                 changed: false,
                 pruned: 0,
+                stop_outcome: None,
             },
             ownership: ProductionOwnership::Stale,
             login_ready: false,
@@ -1277,6 +1279,7 @@ impl ProductionNativeOwner<NativeLifecycleHost> {
             startup: ConnectionTransactionOutcome {
                 changed: false,
                 pruned: 0,
+                stop_outcome: None,
             },
             ownership: ProductionOwnership::Committed {
                 rust_generation: 2,

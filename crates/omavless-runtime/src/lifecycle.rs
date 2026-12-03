@@ -284,6 +284,13 @@ pub trait LifecycleHost {
     fn start_prepared(&mut self) -> Result<(), HostStepError>;
     fn commit_prepared(&mut self) -> Result<(), HostStepError>;
     fn stop_owned(&mut self) -> Result<(), HostStepError>;
+    fn last_owned_stop(&self) -> Option<crate::core::StopOutcome> {
+        None
+    }
+    fn verify_explicit_stop(&mut self, desired: &DesiredState) -> Result<bool, HostStepError> {
+        self.observe(desired)
+            .map(|facts| reconcile(desired, facts) == ReconcileAction::SettledDisconnected)
+    }
     fn discard_prepared(&mut self) -> Result<(), HostStepError>;
 }
 
@@ -296,6 +303,7 @@ pub enum LifecycleError {
     TransitionFailedRestored,
     RecoveryFailed,
     ManualRecoveryRequired,
+    StopCleanupUnverified(crate::core::StopOutcome),
 }
 
 impl LifecycleError {
@@ -308,7 +316,9 @@ impl LifecycleError {
             Self::State => StableErrorCode::InternalError,
             Self::TransitionFailedRestored => StableErrorCode::TransitionFailedRestored,
             Self::RecoveryFailed => StableErrorCode::CoreRejected,
-            Self::ManualRecoveryRequired => StableErrorCode::ManualRecoveryRequired,
+            Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
+                StableErrorCode::ManualRecoveryRequired
+            }
         }
     }
 }
@@ -322,7 +332,9 @@ impl fmt::Display for LifecycleError {
             Self::State => "Connection state could not be updated",
             Self::TransitionFailedRestored => "Connection transition failed and was restored",
             Self::RecoveryFailed => "Connection recovery failed",
-            Self::ManualRecoveryRequired => "Manual recovery is required",
+            Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
+                "Manual recovery is required"
+            }
         })
     }
 }
@@ -371,6 +383,7 @@ pub struct LifecycleOutcome {
     pub actual: ActualState,
     pub generation: u64,
     pub changed: bool,
+    pub stop_outcome: Option<crate::core::StopOutcome>,
 }
 
 /// Trusted owner observation for one profile-store target. This contains no
@@ -450,6 +463,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             actual: self.actual,
             generation: state.generation,
             changed,
+            stop_outcome: None,
         }
     }
 
@@ -855,29 +869,38 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             .is_err()
         {
             self.actual = ActualState::ManualRecoveryRequired;
+            return disconnect_step(Err(self.unverified_stop()), DisconnectPhase::StopOwned);
+        }
+        if self.connection_discard(admission).is_err() {
             return disconnect_step(
-                Err(LifecycleError::ManualRecoveryRequired),
-                DisconnectPhase::StopOwned,
+                Err(self.unverified_stop()),
+                DisconnectPhase::DiscardPrepared,
             );
         }
         disconnect_step(
-            self.connection_discard(admission),
-            DisconnectPhase::DiscardPrepared,
-        )?;
-        disconnect_step(
-            self.connection_observe(&disconnected, admission)
-                .and_then(|facts| {
-                    if reconcile(&disconnected, facts) != ReconcileAction::SettledDisconnected {
-                        self.actual = ActualState::ManualRecoveryRequired;
-                        Err(LifecycleError::ManualRecoveryRequired)
-                    } else {
+            self.connection_host(admission, |host| host.verify_explicit_stop(&disconnected))
+                .and_then(|verified| {
+                    if verified == Ok(true) {
                         Ok(())
+                    } else {
+                        self.actual = ActualState::ManualRecoveryRequired;
+                        Err(self.unverified_stop())
                     }
                 }),
             DisconnectPhase::VerifyEmpty,
         )?;
         self.actual = ActualState::Disconnected;
-        Ok(self.outcome(&disconnected, true))
+        Ok(LifecycleOutcome {
+            stop_outcome: self.host.last_owned_stop(),
+            ..self.outcome(&disconnected, true)
+        })
+    }
+
+    fn unverified_stop(&self) -> LifecycleError {
+        self.host.last_owned_stop().map_or(
+            LifecycleError::ManualRecoveryRequired,
+            LifecycleError::StopCleanupUnverified,
+        )
     }
 
     /// Classify a profile target from the canonical desired state and a fresh

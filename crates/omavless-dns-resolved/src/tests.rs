@@ -818,6 +818,44 @@ fn opportunistic_tls_requires_matching_reset_defaults_before_writes() {
 }
 
 #[test]
+fn plaintext_tls_also_requires_matching_effective_reset_defaults() {
+    for field in ["tls", "dnssec", "llmnr", "mdns"] {
+        let mut defaults = Unchanged::default();
+        match field {
+            "tls" => defaults.dns_over_tls = "opportunistic".into(),
+            "dnssec" => defaults.dnssec = "yes".into(),
+            "llmnr" => defaults.llmnr = "no".into(),
+            _ => defaults.mdns = "yes".into(),
+        }
+        let fixture = Fixture::new(State {
+            resolver_defaults: defaults,
+            ..State::default()
+        });
+        assert_eq!(
+            fixture.resolved.capture_baseline(&ownership()).unwrap_err(),
+            Error::UnsupportedPolicy
+        );
+        assert!(fixture.state.lock().unwrap().calls.is_empty());
+    }
+}
+
+#[test]
+fn plaintext_tls_refuses_whole_link_reset_after_effective_default_drift() {
+    let mut fixture = Fixture::new(State::default());
+    let baseline = fixture.resolved.capture_baseline(&ownership()).unwrap();
+    fixture.apply().unwrap();
+    fixture.state.lock().unwrap().resolver_defaults.mdns = "yes".into();
+    assert_eq!(
+        fixture.resolved.revert_preserving_untouched(&baseline),
+        Err(Error::OwnershipChanged)
+    );
+    assert_eq!(
+        fixture.state.lock().unwrap().calls,
+        ["SetLinkDNS", "SetLinkDomains", "SetLinkDefaultRoute"]
+    );
+}
+
+#[test]
 fn opportunistic_tls_default_drift_blocks_reset_without_changing_link_mode() {
     let mode = Unchanged {
         dns_over_tls: "opportunistic".into(),

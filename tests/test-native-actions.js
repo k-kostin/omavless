@@ -22,6 +22,27 @@ function pending() { return {instanceId:'instance-one', operationId:'operation-o
 function action() { return frame({schemaVersion:1, instanceId:'instance-one', operationId:'operation-one', action:'connect', applied:true}); }
 function parseObservation(p) { return parser.parseObservation(JSON.stringify(p)); }
 function parseAction(p, q=pending()) { return parser.parseAction(JSON.stringify(p), q); }
+test('disconnect result keeps the verified stop outcome and rejects unrelated fields', () => {
+  const q = {...pending(), action:'disconnect'};
+  const p = action(); p.result.action = q.action;
+  assert.equal(parseAction(p,q).stopGraceful, undefined);
+  for (const graceful of [false, true]) {
+    p.result.stopGraceful = graceful;
+    assert.equal(parseAction(p,q).stopGraceful, graceful);
+  }
+  p.result.stopGraceful = 'false';
+  assert.equal(parseAction(p,q), null);
+  p.result.action = 'connect'; p.result.stopGraceful = false;
+  assert.equal(parseAction(p), null);
+  const recovery = {api:p.api, version:p.version, id:p.id, revision:p.revision + 1,
+    ok:false, error:{code:'manual_recovery_required',message:'Manual recovery is required',
+      retryable:false,details:{stopGraceful:false}}};
+  assert.equal(parseAction(recovery,q).ok, false);
+  assert.equal(parseAction(recovery,q).stopGraceful, false);
+  assert.equal(parseAction(recovery), null);
+  recovery.error.details.raw = 'rejected';
+  assert.equal(parseAction(recovery,q), null);
+});
 test('subscription result keeps fixed import counts and refuses unrelated or malformed summaries',()=>{
   const q={...pending(),action:'subscription-refresh'};
   const p=action(); p.result.action=q.action;

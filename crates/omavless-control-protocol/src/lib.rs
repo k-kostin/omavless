@@ -32,6 +32,11 @@ fn safe_error_details(code: StableErrorCode, details: &Value) -> bool {
     if code == StableErrorCode::UnsupportedVersion {
         return details == &json!({"supported": [1]});
     }
+    if code == StableErrorCode::ManualRecoveryRequired {
+        return details.as_object().is_some_and(|object| {
+            object.len() == 1 && object.get("stopGraceful").is_some_and(Value::is_boolean)
+        });
+    }
     if code != StableErrorCode::InvalidArgument {
         return false;
     }
