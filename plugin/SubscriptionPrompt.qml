@@ -21,6 +21,7 @@ Item {
   property bool loading: false
   property bool error: false
   property string confirmLabel: textFor("common.save")
+  property string draftActionLabel: ""
   property alias nameValue: nameField.text
   property alias urlValue: urlField.text
   property color foreground: Commons.Color.foreground
@@ -32,6 +33,7 @@ Item {
 
   signal confirmed()
   signal canceled()
+  signal draftAction()
 
   function textFor(key, values) {
     return I18n.translate(key, locale, values || {})
@@ -79,6 +81,14 @@ Item {
   function focusUrl() {
     urlField.forceActiveFocus()
     if (reveal.checked) urlEditor.selectAll()
+  }
+
+  function restoreFields(name, url) {
+    nameField.text = name
+    urlField.text = url
+    autoName = false
+    reveal.checked = false
+    nameField.forceActiveFocus()
   }
 
   Rectangle {
@@ -292,7 +302,7 @@ Item {
             fontFamily: prompt.fontFamily
             enabled: !prompt.loading && !urlClipboard.running
             focusable: true
-            KeyNavigation.tab: cancelButton
+            KeyNavigation.tab: draftButton.visible ? draftButton : cancelButton
             KeyNavigation.backtab: reveal
             onClicked: urlField.paste(true)
           }
@@ -314,6 +324,20 @@ Item {
           wrapMode: Text.Wrap
         }
 
+        Button {
+          id: draftButton
+          visible: prompt.draftActionLabel !== ""
+          enabled: visible && !prompt.loading
+          text: prompt.draftActionLabel
+          bordered: true
+          focusable: true
+          foreground: prompt.foreground
+          fontFamily: prompt.fontFamily
+          KeyNavigation.tab: cancelButton
+          KeyNavigation.backtab: prompt.fromFile ? nameField : pasteUrl
+          onClicked: prompt.draftAction()
+        }
+
         Item {
           width: parent.width
           implicitHeight: buttons.implicitHeight
@@ -329,7 +353,7 @@ Item {
               fontFamily: prompt.fontFamily
               focusable: true
               KeyNavigation.tab: confirmButton
-              KeyNavigation.backtab: prompt.fromFile ? nameField : pasteUrl
+              KeyNavigation.backtab: draftButton.visible ? draftButton : prompt.fromFile ? nameField : pasteUrl
               onClicked: prompt.canceled()
             }
             Button {

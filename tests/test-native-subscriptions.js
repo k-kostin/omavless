@@ -2,6 +2,36 @@
 // Execute actual Service and parser functions, no network/private fixture.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
+{
+  const panel = fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
+  const start = panel.indexOf('readonly property string subscriptionHint:');
+  const end = panel.indexOf('\n\n', start);
+  const hint = panel.slice(start, end).split('subscriptionHint:')[1].trim();
+  const c = vm.createContext({vless:{nativeOwner:true,nativeSubscriptionCode:''},
+    nativeSubscriptionStale:true,textFor:key=>key});
+  assert.equal(vm.runInContext(hint,c),'native.subscription.stale');
+  let dismissed = false, restored = null;
+  c.vless.nativeSubscriptionDraft = {id:'record'};
+  c.vless.cancelNativeSubscription = () => { c.vless.nativeSubscriptionDraft = null; };
+  c.subscriptionPrompt = {nameValue:'Edited name',urlValue:'https://synthetic.invalid/edited',
+    dismiss(){ dismissed = true; },restoreFields(...fields){ restored = fields; }};
+  c.keyCatcher = {forceActiveFocus(){}};
+  c.nativeSubscriptionRecovery = null;
+  const a = panel.indexOf('  function recoverNativeSubscriptionEdits(');
+  vm.runInContext(panel.slice(a,panel.indexOf('\n  }',a)+4),c);
+  c.recoverNativeSubscriptionEdits();
+  assert.equal(dismissed,true);
+  assert.equal(c.nativeSubscriptionRecovery.id,'record');
+  assert.equal(c.nativeSubscriptionRecovery.name,'Edited name');
+  c.nativeSubscriptionStale = false;
+  c.nativeSubscriptionCanRestore = false;
+  c.recoverNativeSubscriptionEdits();
+  assert.equal(restored,null);
+  c.nativeSubscriptionCanRestore = true;
+  c.recoverNativeSubscriptionEdits();
+  assert.deepEqual(restored,['Edited name','https://synthetic.invalid/edited']);
+  assert.equal(c.nativeSubscriptionRecovery,null);
+}
 const parser=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../plugin/NativeSnapshot.js'),'utf8'),parser);
 const url='https://synthetic.invalid/private-token';
 function frame(result){return JSON.stringify({api:'omavless.control',version:1,id:'synthetic',ok:true,revision:4,result});}

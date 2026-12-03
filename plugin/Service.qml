@@ -883,9 +883,16 @@ Item {
       && nativeSnapshot.profiles.some(function(p) { return p.id === draft.profileId && p.subscriptionId === "" })
   }
 
+  function nativeLocalProfile(profile) {
+    if (!nativeCanAct || nativeOutcomeUnknown || !nativeSnapshot || !profile) return null
+    return nativeSnapshot.profiles.find(function(p) {
+      return p.id === profile.uuid && p.subscriptionId === "" && !p.missing
+    }) || null
+  }
+
   function startNativeEditor(profile) {
-    if (!nativeCanAct || nativeEditorDraft !== null || nativeEditorRunning || !profile) return false
-    var found = nativeSnapshot.profiles.find(function(p) { return p.id === profile.uuid && p.subscriptionId === "" })
+    if (nativeEditorDraft !== null || nativeEditorRunning) return false
+    var found = nativeLocalProfile(profile)
     if (!found) return false
     nativeEditorDraft = {token:"editor-" + (++_nativeOperationSerial), instanceId:nativeSnapshot.instanceId, revision:nativeSnapshot.revision,
       profileId:found.id, name:"", seed:"", input:"", unresolved:false}
@@ -1138,6 +1145,7 @@ Item {
   signal subscriptionUrlReady(string uuid, string url)
   property bool nativeRoutingToolsVisible: false
   property string nativeRoutingErrorCode: ""
+  signal nativeRoutingRuleAdded(string operationId)
   property var _nativeRoutingRead: null
   property int _nativeRoutingGeneration: 0
   property var _nativeRulesFence: null
@@ -1207,6 +1215,8 @@ Item {
     nativeRoutingErrorCode = unknown ? "error.daemon_restarting" : result.ok ? ""
       : ["invalid_argument", "conflict", "busy", "not_found", "permission_denied", "manual_recovery_required", "transition_failed_restored"].indexOf(result.code) >= 0
         ? "error." + result.code : "error.capability_unavailable"
+    if (!unknown && result.ok && nativePending.action === "custom-rule-add")
+      nativeRoutingRuleAdded(nativePending.operationId)
   }
 
   property var customRules: []
@@ -3398,7 +3408,10 @@ Item {
 
   // Changes only the local display label; the profile link stays intact.
   function renameConfig(profile, newName) {
-    if (nativeOwner) return profile ? requestNativeProfileAction("profile-rename", profile.uuid, String(newName || "").trim()) : false
+    if (nativeOwner) {
+      var found = nativeLocalProfile(profile)
+      return found ? requestNativeProfileAction("profile-rename", found.id, String(newName || "").trim()) : false
+    }
     if (busy) return rejectAction("another OmaVLESS operation is already running")
     if (!profile || !profile.uuid) return rejectAction("no such profile")
     var value = String(newName || "").trim()
@@ -3788,16 +3801,29 @@ Item {
       && !nativePending
   }
 
+  function nativeQrRefusal(profile) {
+    if (!nativeCanAct || nativeOutcomeUnknown || !nativeSnapshot || !profile)
+      return "error.capability_unavailable"
+    var current = nativeSnapshot.profiles.find(function(p) { return p.id === profile.uuid && !p.missing })
+    if (!current) return "error.not_found"
+    if (["wireguard", "amneziawg"].indexOf(current.protocol) >= 0) return "native.main.qr_native_unavailable"
+    if (nativeQrExportProcess !== null || nativeQrRenderProcess !== null) return "error.busy"
+    return ""
+  }
+
   function showNativeQr(profile) {
-    if (!nativeCanAct || !profile || !nativeSnapshot.profiles.some(function(p) { return p.id === profile.uuid })) return ""
-    if (nativeQrExportProcess !== null || nativeQrRenderProcess !== null) return ""
+    var refusal = nativeQrRefusal(profile)
+    if (refusal !== "") return refusal
     closeQr()
     _nativeQrContext = {instanceId: nativeSnapshot.instanceId, revision: nativeSnapshot.revision}
     _nativeQrExportContext = _nativeQrContext
     qrName = String(profile.name)
     qrLoading = true
     nativeQrExportProcess = nativeQrExportComponent.createObject(root, {command: ["bash", backendPath, "native-profile-qr", profile.uuid]})
-    if (nativeQrExportProcess === null) { qrLoading = false; qrErrorCode = "render_failed"; return "" }
+    if (nativeQrExportProcess === null) {
+      closeQr()
+      return "qr.error.render_failed"
+    }
     nativeQrExportProcess.running = true
     return ""
   }

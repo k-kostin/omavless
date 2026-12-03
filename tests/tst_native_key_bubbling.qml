@@ -3,10 +3,26 @@
 import QtQuick
 import QtTest
 import "file:///usr/share/omarchy/shell/Ui" as ShellUi
+import "../plugin/NativePresentation.js" as NativePresentation
 
 Item {
   width: 400; height: 300
   property int moves: 0
+  property var profileRows: []
+  onProfileRowsChanged: NativePresentation.reconcileRows(profileModel, profileRows, function(row) { return row.id })
+  ListModel { id: profileModel }
+  Repeater {
+    id: profileActions
+    model: profileModel
+    delegate: Item {
+      required property string rowJson
+      readonly property var modelData: JSON.parse(rowJson)
+      objectName: modelData.id
+      width: 40
+      height: 20
+      activeFocusOnTab: true
+    }
+  }
   ShellUi.PanelKeyCatcher {
     id: catcher
     anchors.fill: parent
@@ -48,6 +64,21 @@ Item {
       keyClick(Qt.Key_Down)
       compare(moves, 0)
       verify(search.activeFocus)
+    }
+    function test_poll_and_reorder_keep_keyboard_focus_on_the_same_profile() {
+      profileRows = [{id:"a", name:"A"}, {id:"b", name:"B"}]
+      tryCompare(profileActions, "count", 2)
+      var selected = profileActions.itemAt(1)
+      selected.forceActiveFocus()
+      verify(selected.activeFocus)
+      profileRows = [{id:"a", name:"A"}, {id:"b", name:"Renamed B"}]
+      compare(profileActions.itemAt(1), selected)
+      verify(selected.activeFocus)
+      compare(selected.modelData.name, "Renamed B")
+      profileRows = [{id:"b", name:"Renamed B"}, {id:"a", name:"A"}]
+      compare(profileActions.itemAt(0), selected)
+      verify(selected.activeFocus)
+      profileRows = []
     }
   }
 }

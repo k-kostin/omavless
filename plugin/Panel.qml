@@ -121,6 +121,7 @@ Panel {
   property bool editHandedOff: false
   property bool onboardingDismissed: false
   property string nativeOnboardingPresetPending: ""
+  property bool nativeRoutingPresetSwitchMode: false
   property var nativeOnboardingCompletionPending: null
   property bool nativeOnboardingCompletionUnconfirmed: false
   Timer {
@@ -151,6 +152,7 @@ Panel {
     || routingPresetPrompt.visible || importDialog.visible || importEntryPrompt.visible || bundleImportPrompt.visible
     || subscriptionPrompt.visible || pendingEdit !== null
     || pendingDelete !== null || pendingSubscriptionDelete !== null || quitConfirmation
+    || nativePendingPowerTarget !== null
 
   // A refresh can shrink the store below the discovery threshold. Keep an
   // active query editable, and let keyboard users request search at any size.
@@ -231,8 +233,15 @@ Panel {
   }
 
   property string nativeSelectedProfile: ""
+  property string nativePowerProfileId: ""
+  property var nativePendingPowerTarget: null
+  property bool nativePowerConfirmationStale: false
   property string nativeExpandedDetailsId: ""
-  onNativeSelectedProfileChanged: nativeExpandedDetailsId = ""
+  property string nativeQrRefusalCode: ""
+  onNativeSelectedProfileChanged: {
+    nativeExpandedDetailsId = ""
+    nativeQrRefusalCode = ""
+  }
   onPageChanged: {
     nativeExpandedDetailsId = ""
     if (nativeProtocolChoices) nativeProtocolChoices.collapse(false)
@@ -287,14 +296,18 @@ Panel {
     if (root.runtimePanelState !== "") view.state = root.runtimePanelState
     return view
   }
+  onNativeViewChanged: {
+    if (nativeView.connected && !vless.nativePending && !vless.nativeOutcomeUnknown)
+      nativePowerProfileId = nativeView.activeId
+    syncNativeSubscriptionRows()
+  }
   readonly property string nativeSwitchTarget: vless.nativeModeSwitching ? nativeModeLabel(vless.nativeModeTransition.targetMode) : ""
   readonly property bool nativeRealFailure: {
     if (vless.nativeOutcomeUnknown || vless.nativeSnapshotFailed) return true
     if (!vless.nativeSnapshot) return false
     if (vless.nativeSnapshot.lastKnownActual === "manualRecoveryRequired") return true
     if (vless.nativeSnapshot.lastKnownActual !== "failed") return false
-    // A retry may start from a previously failed snapshot. Keep that old
-    // failure visible until admission, then let the bounded retry show waiting.
+    // Keep an old failure visible until a new connection request is admitted.
     return !vless.nativeConnectionTransition
       || vless.nativeSnapshot.revision > vless.nativeConnectionTransition.revision
   }
@@ -350,13 +363,33 @@ Panel {
     : textFor(nativeMetadataAction.indexOf("profile-") === 0 ? "native.progress.profileSave" : "native.progress.settingsSave")
   readonly property var nativeActiveProfile: NativePresentation.activeProfile(nativeView)
   readonly property var nativeActionProfile: nativeView.profiles.find(function(p) { return p.id === root.nativeSelectedProfile }) || null
-  readonly property bool nativeSelectionConnectable: nativeView.profiles.some(function(p) { return p.id === root.nativeSelectedProfile && !p.missing })
   readonly property var nativeIpc: NativePresentation.ipc(vless.nativeSnapshot, vless.nativeObservation,
     vless.nativeSnapshotFailed, vless.nativePending, vless.nativeOutcomeUnknown)
   readonly property var nativeRows: buildNativeRows()
-  onNativeRowsChanged: reconcileNativeCursor()
+  onNativeRowsChanged: {
+    syncNativeProfileRows()
+    reconcileNativeCursor()
+  }
+  ListModel { id: nativeProfileModel }
+  ListModel { id: nativeSubscriptionModel }
+  Component.onCompleted: {
+    syncNativeProfileRows()
+    syncNativeSubscriptionRows()
+  }
   property var nativeSettingsControl: null
   property var nativePowerControl: null
+
+  function syncNativeProfileRows() {
+    if (!nativeProfileModel || !nativeRows) return
+    NativePresentation.reconcileRows(nativeProfileModel, nativeRows, function(row) {
+      return row.kind === "profile" ? "profile:" + row.profile.id : "subscription:" + row.subscription.id
+    })
+  }
+
+  function syncNativeSubscriptionRows() {
+    if (!nativeSubscriptionModel || !nativeView) return
+    NativePresentation.reconcileRows(nativeSubscriptionModel, nativeView.subscriptions, function(row) { return row.id })
+  }
 
   function nativeRecord(profile) {
     return {uuid:profile.id, name:profile.name, protocol:profile.protocol, favorite:profile.favorite, managed:profile.subscriptionId !== ""}
@@ -582,14 +615,52 @@ Panel {
     return textFor(mode === "rule" ? "mode.routing" : mode === "global" ? "mode.full_vpn" : "mode.direct")
   }
 
+  function nativePowerTarget() {
+    // The store also uses Last as a compatibility pointer and can repair it
+    // to another profile on deletion. Only a verified connection seen here
+    // is eligible for a one-step reconnect.
+    var id = nativePowerProfileId || nativeView.lastProfileId
+    return nativeView.profiles.find(function(profile) { return profile.id === id && !profile.missing }) || null
+  }
+
+  function nativePowerAction() {
+    if (modalInputActive || vless.nativeOutcomeUnknown || nativeTransitionKind !== "") return ""
+    if (nativeView.connected) return vless.nativeCanStop ? "disconnect" : ""
+    if (!vless.nativeCanAct || coreComponentMissing || nativeView.state !== "disconnected" || !nativePowerTarget()) return ""
+    return nativePowerProfileId ? "connect" : "confirm"
+  }
+
   function nativeToggleConnection() {
-    if (!vless.nativeCanAct) return false
-    if (nativeView.connected) return vless.requestNativeAction("disconnect", "", "")
-    else if (nativeView.state === "disconnected") {
-      var selected = nativeSelectedProfile
-      if (selected) return nativeActivateProfile(selected)
+    var action = nativePowerAction()
+    if (action === "") return false
+    nativePowerConfirmationStale = false
+    if (action === "disconnect") {
+      if (nativeView.activeId) nativePowerProfileId = nativeView.activeId
+      return vless.requestNativeAction("disconnect", "", "")
     }
-    return false
+    var profile = nativePowerTarget()
+    if (action === "connect") return nativeActivateProfile(profile.id)
+    var snapshot = vless.nativeSnapshot
+    if (!snapshot) return false
+    if (!opened) root.open()
+    nativePendingPowerTarget = {id:profile.id, name:profile.name,
+      instanceId:snapshot.instanceId, revision:snapshot.revision}
+    return true
+  }
+
+  function confirmNativePowerTarget() {
+    var choice = nativePendingPowerTarget
+    nativePendingPowerTarget = null
+    var profile = nativePowerTarget()
+    var snapshot = vless.nativeSnapshot
+    if (!choice || !profile || profile.id !== choice.id || !snapshot
+        || snapshot.instanceId !== choice.instanceId || snapshot.revision !== choice.revision
+        || nativeView.state !== "disconnected" || vless.nativeOutcomeUnknown
+        || !nativeActivateProfile(choice.id)) {
+      nativePowerConfirmationStale = true
+      return false
+    }
+    return true
   }
 
   function nativeLocalStatus() {
@@ -838,8 +909,21 @@ Panel {
     || /^https?:\/\/[^\s]+$/i.test(subscriptionUrlClean)
   readonly property bool subscriptionAccepted: subscriptionNameValid && subscriptionUrlValid
     && (!vless.nativeOwner || (vless.nativeSubscriptionCurrent() && !vless.nativePending))
+  readonly property bool nativeSubscriptionStale: {
+    var draft = vless.nativeSubscriptionDraft
+    var snapshot = vless.nativeSnapshot
+    return vless.nativeOwner && !!draft && !!snapshot && !draft.unresolved
+      && !vless.nativePending && !vless.nativeOutcomeUnknown
+      && (draft.instanceId !== snapshot.instanceId || draft.revision !== snapshot.revision)
+  }
+  property var nativeSubscriptionRecovery: null
+  readonly property bool nativeSubscriptionCanRestore: !!nativeSubscriptionRecovery
+    && vless.nativeOwner && vless.nativeSubscriptionCurrent()
+    && vless.nativeSubscriptionDraft.id === nativeSubscriptionRecovery.id
+    && !vless.nativePending && !vless.nativeOutcomeUnknown
   readonly property string subscriptionHint: vless.nativeOwner
-    ? (vless.nativeSubscriptionCode !== "" ? nativeSubscriptionResultText()
+    ? (nativeSubscriptionStale ? textFor("native.subscription.stale")
+      : vless.nativeSubscriptionCode !== "" ? nativeSubscriptionResultText()
       : textFor("native.subscription.private")) : vless.subscriptionError !== ""
     ? vless.subscriptionError
     : (!subscriptionNameValid
@@ -849,6 +933,19 @@ Panel {
     : (!subscriptionUrlValid
       ? "Use the http:// or https:// URL supplied by your provider"
       : "URL stays private and is shown only in this editor")))
+
+  function recoverNativeSubscriptionEdits() {
+    if (nativeSubscriptionStale) {
+      nativeSubscriptionRecovery = {id:vless.nativeSubscriptionDraft.id,
+        name:subscriptionPrompt.nameValue, url:subscriptionPrompt.urlValue}
+      vless.cancelNativeSubscription()
+      subscriptionPrompt.dismiss()
+      keyCatcher.forceActiveFocus()
+    } else if (nativeSubscriptionCanRestore) {
+      subscriptionPrompt.restoreFields(nativeSubscriptionRecovery.name, nativeSubscriptionRecovery.url)
+      nativeSubscriptionRecovery = null
+    }
+  }
 
   function openSubscriptions() {
     if (vless.nativeOwner) { nativeSubscriptionId = ""; profileFilter = ""; nativeProtocolFilter = ""; page = "subscriptions"; nativeFlick.contentY = 0; return true }
@@ -998,7 +1095,12 @@ Panel {
 
   function closeRoutingTools() {
     routingToolsPrompt.dismiss()
-    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    Qt.callLater(function() {
+      if (root.opened && root.page === "settings" && vless.nativeOwner
+          && nativeRoutingToolsSetting.focusTarget && nativeRoutingToolsSetting.focusTarget.enabled)
+        nativeRoutingToolsSetting.focusTarget.forceActiveFocus()
+      else keyCatcher.forceActiveFocus()
+    })
   }
 
   function closeSettings() {
@@ -1202,6 +1304,15 @@ Panel {
 
   function requestRoutingMode(mode) {
     var value = String(mode || "")
+    if (vless.nativeOwner) {
+      if (!vless.nativeCanAct || vless.nativeOutcomeUnknown || !vless.nativeSnapshot) return false
+      if (value === "rule" && vless.nativeSnapshot.routing.storedPreset === "") {
+        nativeRoutingPresetSwitchMode = true
+        routingPresetPrompt.openWith("")
+        return true
+      }
+      return vless.requestNativeAction("mode", "", value)
+    }
     if (value === "rule" && !vless.routingPresetConfigured) {
       routingPresetPrompt.openWith(vless.routing.preset || "roscomvpn-default")
       return
@@ -1210,8 +1321,10 @@ Panel {
   }
 
   function applyFirstRoutingPreset(preset) {
+    var keepMode = vless.nativeOwner && !nativeRoutingPresetSwitchMode
+    nativeRoutingPresetSwitchMode = false
     routingPresetPrompt.dismiss()
-    vless.useRoutingPreset(preset, vless.nativeOwner)
+    vless.useRoutingPreset(preset, keepMode)
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
@@ -1713,7 +1826,7 @@ Panel {
   // anything to hand over to.
   function requestRename(profile) {
     if (vless.nativeOwner) {
-      if (!vless.nativeCanAct || !profile || profile.managed) return false
+      if (!vless.nativeLocalProfile(profile)) return false
       pendingRename = profile
       renameWindow.openWith(profile.name)
       close()
@@ -1840,8 +1953,13 @@ Panel {
     importEntryPrompt.dismiss()
     componentSetupReview = false
     quitConfirmation = false
+    nativePendingPowerTarget = null
+    nativePowerConfirmationStale = false
     nativeExpandedDetailsId = ""
-    if (!opened && vless.nativeOwner) vless.cancelNativeSubscription()
+    if (!opened && vless.nativeOwner) {
+      vless.cancelNativeSubscription()
+      nativeSubscriptionRecovery = null
+    }
     pendingDelete = null
     pendingSubscriptionDelete = null
     pendingEdit = null
@@ -1850,6 +1968,7 @@ Panel {
     subscriptionImportFile = ""
     subscriptionPrompt.dismiss()
     routingPresetPrompt.dismiss()
+    nativeRoutingPresetSwitchMode = false
     startupPrompt.dismiss()
     removeReview.dismiss()
     removalReturnFocus = null
@@ -1935,7 +2054,15 @@ Panel {
       subscriptionPrompt.confirmLabel = root.textFor(editing ? "common.save" : "common.add")
       subscriptionPrompt.openWith(name, url)
     }
-    function onNativeSubscriptionSaved() { subscriptionPrompt.dismiss(); root.editingSubscription = null }
+    function onNativeSubscriptionSaved() {
+      if (root.nativeSubscriptionRecovery && root.nativeSubscriptionRecovery.id === vless.nativeSubscriptionStatusId)
+        root.nativeSubscriptionRecovery = null
+      subscriptionPrompt.dismiss()
+      root.editingSubscription = null
+    }
+    function onNativeRoutingRuleAdded(operationId) {
+      routingToolsPrompt.completeRule(operationId)
+    }
     function onNativeSnapshotChanged() {
       if (!vless.nativeOwner || !vless.nativeSnapshot) return
       if (root.page === "subscription" && !vless.nativeSnapshot.subscriptions.some(function(s) { return s.id === root.nativeSubscriptionId })) root.openSubscriptions()
@@ -2061,7 +2188,10 @@ Panel {
     // VPN toggle, not panel visibility — open/close/show/hide already cover
     // the popup, and the bar's left click promises the same thing.
     function toggle(): string {
-      if (vless.nativeOwner) return root.nativeToggleConnection() ? "ok" : "error: native action unavailable"
+      if (vless.nativeOwner) {
+        if (!root.nativeToggleConnection()) return "error: native action unavailable"
+        return root.nativePendingPowerTarget !== null ? "ok: confirmation required" : "ok"
+      }
       return vless.toggle() ? "ok" : "error: " + vless.actionRejection
     }
     function refresh(): string {
@@ -2111,6 +2241,7 @@ Panel {
     function edit(target: string): string {
       var resolved = vless.resolveTarget(target)
       if (!resolved.profile) return "error: " + resolved.error
+      if (vless.nativeOwner) return vless.editConfig(resolved.profile, "") ? "ok" : "error: native editor unavailable"
       return vless.editConfig(resolved.profile, "") ? "ok" : "error: " + vless.actionRejection
     }
     // Same target resolution as edit; the new name is a display label, so
@@ -2123,6 +2254,7 @@ Panel {
       var value = String(newName || "").trim()
       if (value === "") return "error: the new name must not be empty"
       if (value !== profile.name && vless.countByName(value) > 0) return "error: a profile named " + value + " already exists"
+      if (vless.nativeOwner) return vless.renameConfig(profile, value) ? "ok" : "error: native rename unavailable"
       return vless.renameConfig(profile, value) ? "ok" : "error: " + vless.actionRejection
     }
     function importPick(): string {
@@ -2152,7 +2284,7 @@ Panel {
       // "ok" has to mean a code is coming: with no panel in the way, the
       // return value is the only thing a headless caller gets back.
       var problem = vless.showQr(resolved.profile)
-      return problem === "" ? "ok" : "error: " + problem
+      return problem === "" ? "ok" : "error: " + (vless.nativeOwner ? root.textFor(problem) : problem)
     }
   }
 
@@ -2253,7 +2385,8 @@ Panel {
           else if (root.page === "main" || root.page === "subscription") {
             if (t === "t" || t === "T") root.nativeToggleConnection()
             else if (t === "/") nativeSearch.forceActiveFocus()
-            else if ((t === "q" || t === "Q") && root.nativeSelectedRecord() !== null) vless.showQr(root.nativeSelectedRecord())
+            else if ((t === "q" || t === "Q") && root.nativeSelectedRecord() !== null)
+              root.nativeQrRefusalCode = vless.showQr(root.nativeSelectedRecord())
           }
           return
         }
@@ -2441,7 +2574,7 @@ Panel {
                     activeFocusOnTab: true
                     anchors.verticalCenter: parent.verticalCenter
                     checked: root.nativeView.connected
-                    enabled: vless.nativeCanAct && (root.nativeView.connected || (!root.coreComponentMissing && root.nativeView.state === "disconnected" && root.nativeSelectionConnectable))
+                    enabled: root.nativePowerAction() !== ""
                     busy: vless.nativeActionRunning || root.nativeTransitionKind !== ""
                     cursorRing: false
                     hasCursor: activeFocus
@@ -2458,6 +2591,20 @@ Panel {
                 }
               }
             }
+          }
+
+          PlainText {
+            Layout.fillWidth: true
+            readonly property var target: root.nativePowerTarget()
+            visible: root.page === "main" && (root.nativePowerConfirmationStale
+              || (root.nativeView.state === "disconnected" && root.nativeView.profiles.length > 0))
+            text: root.nativePowerConfirmationStale ? root.textFor("native.power.changed")
+              : target ? root.textFor("native.power.target", {name:target.name}) : root.textFor("native.power.choose")
+            textFormat: Text.PlainText
+            color: root.nativePowerConfirmationStale ? root.urgent : root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
           }
 
           // Ordinary app lifecycle, not setup or VPN connection. Keep the
@@ -2582,7 +2729,17 @@ Panel {
           PlainText { Layout.fillWidth: true; visible: vless.nativeActionCode !== ""; text: vless.nativeActionCode ? root.textFor("error." + vless.nativeActionCode) : ""; textFormat: Text.PlainText; color: vless.nativeActionCode === "dns_pair_required" ? root.foreground : root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeImportBusy; text: root.textFor("native.importBusy"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeImportCode !== ""; text: vless.nativeImportCode ? root.nativeImportErrorText() : ""; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-          Button { id: nativeRecoveryDisconnect; visible: vless.nativeCanStop && root.nativeTransitionKind === "" && !vless.nativeMetadataBusy && root.nativeView.state !== "disconnected" && !root.nativeView.connected; text: root.textFor("action.disconnect"); focusable: true; bordered: true; enabled: vless.nativeCanStop; onClicked: vless.requestNativeAction("disconnect", "", "") }
+          Button { id: nativeRecoveryDisconnect; visible: vless.nativeCanStop && ["", "starting", "reconnecting"].indexOf(root.nativeTransitionKind) >= 0 && !vless.nativeMetadataBusy && root.nativeView.state !== "disconnected" && !root.nativeView.connected; text: root.textFor("action.disconnect"); focusable: true; bordered: true; enabled: vless.nativeCanStop; onClicked: vless.requestNativeAction("disconnect", "", "") }
+          PlainText {
+            Layout.fillWidth: true
+            visible: nativeRecoveryDisconnect.visible && root.nativeView.state === "failed"
+            text: root.textFor("native.connection.retry_after_disconnect")
+            textFormat: Text.PlainText
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
           PanelSectionHeader { Layout.fillWidth: true; visible: root.page === "settings"; text: root.textFor("settings.connections"); foreground: root.foreground; fontFamily: root.fontFamily }
           // Primary connection controls stay on the main page, like the
           // reference frontend. Settings reuses this same action surface.
@@ -2593,7 +2750,7 @@ Panel {
             Layout.fillWidth: true
             spacing: Style.space(6)
             Button { id: nativeGlobal; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("global"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "global" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && root.nativeView.mode !== "global"; onClicked: vless.requestNativeAction("mode", "", "global") }
-            Button { id: nativeRule; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("rule"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "rule" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && root.nativeView.mode !== "rule"; onClicked: vless.requestNativeAction("mode", "", "rule") }
+            Button { id: nativeRule; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("rule"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "rule" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && (root.nativeView.mode !== "rule" || vless.nativeSnapshot.routing.storedPreset === ""); onClicked: root.requestRoutingMode("rule") }
             Button { id: nativeDirect; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("direct"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "direct" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && root.nativeView.mode !== "direct"; onClicked: vless.requestNativeAction("mode", "", "direct") }
           }
           PlainText { Layout.fillWidth: true; visible: root.page === "settings"; text: root.textFor("native.settings.modeHelp"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
@@ -2607,7 +2764,10 @@ Panel {
               : root.textFor("settings.routing_choose")
             actionText: root.textFor("common.configure")
             actionEnabled: vless.nativeCanAct
-            onAction: routingPresetPrompt.openWith(vless.nativeSnapshot ? vless.nativeSnapshot.routing.storedPreset : "")
+            onAction: {
+              root.nativeRoutingPresetSwitchMode = false
+              routingPresetPrompt.openWith(vless.nativeSnapshot ? vless.nativeSnapshot.routing.storedPreset : "")
+            }
           }
           ColumnLayout {
             Layout.fillWidth: true
@@ -2703,7 +2863,8 @@ Panel {
             visible: root.page === "settings"
             title: root.textFor("native.startup.app_title")
             description: root.textFor(vless.nativeAppStartupState === "loading" ? "common.loading"
-              : "native.startup.app_" + vless.nativeAppStartupState) + "\n" + root.textFor("native.startup.app_scope")
+              : "native.startup.app_" + vless.nativeAppStartupState) + "\n" + root.textFor(
+                vless.nativeAppStartupState === "off" ? "native.startup.app_enable_help" : "native.startup.app_scope")
             actionText: root.textFor("native.setup.check_facts")
             actionEnabled: vless.nativeAppStartupCanRead
             onAction: vless.refreshNativeAppStartup()
@@ -2960,10 +3121,11 @@ Panel {
           PlainText { Layout.fillWidth: true; visible: root.page === "subscriptions" && root.nativeView.subscriptions.length === 0; text: root.nativeEmptySubscriptionsText(); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           Repeater {
             id: nativeSubscriptions
-            model: root.page === "subscriptions" ? root.nativeView.subscriptions : []
+            model: root.page === "subscriptions" ? nativeSubscriptionModel : null
             delegate: ColumnLayout {
               id: nativeSubscriptionRow
-              required property var modelData
+              required property string rowJson
+              readonly property var modelData: JSON.parse(rowJson)
               property var focusTargets: [nativeSubscriptionOpen.focusTarget]
               Layout.fillWidth: true
               SettingsActionRow {
@@ -3084,11 +3246,12 @@ Panel {
               PlainText { Layout.fillWidth: true; visible: (root.page === "main" || root.page === "subscription") && root.nativeRows.length === 0; text: root.nativeEmptyProfilesText(); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
               Repeater {
                 id: nativeProfiles
-                model: root.page === "main" || root.page === "subscription" ? root.nativeRows : []
+                model: root.page === "main" || root.page === "subscription" ? nativeProfileModel : null
                 delegate: ColumnLayout {
                   id: nativeRow
                   required property int index
-                  required property var modelData
+                  required property string rowJson
+                  readonly property var modelData: JSON.parse(rowJson)
                   readonly property bool isProfile: modelData.kind === "profile"
                   readonly property var profile: isProfile ? modelData.profile : null
                   readonly property bool selected: isProfile && root.nativeSelectedProfile === profile.id
@@ -3252,13 +3415,23 @@ Panel {
             font.family: root.fontFamily
             font.pixelSize: Style.font.body
           }
+          PlainText {
+            Layout.fillWidth: true
+            visible: root.nativeQrRefusalCode !== ""
+            text: visible ? root.textFor(root.nativeQrRefusalCode) : ""
+            textFormat: Text.PlainText
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
           RowLayout {
             Layout.fillWidth: true
             spacing: Style.space(8)
             OmaNavigationButton { id: rowPin; iconText: root.nativeActionProfile && root.nativeActionProfile.favorite ? "󰓎" : "󰓒"; tooltipText: root.textFor(root.nativeActionProfile && root.nativeActionProfile.favorite ? "native.unpin" : "native.pin"); focusable: true; enabled: nativeProfileActions.canAct; onClicked: vless.toggleFavorite(nativeProfileActions.record) }
-            OmaNavigationButton { id: rowRename; iconText: "󰑕"; tooltipText: root.textFor("common.rename"); focusable: true; enabled: nativeProfileActions.canAct && !nativeProfileActions.record.managed; onClicked: root.requestRename(nativeProfileActions.record) }
-            OmaNavigationButton { id: rowEdit; iconText: "󰏫"; tooltipText: root.textFor("native.editor.open"); focusable: true; enabled: nativeProfileActions.canAct && !nativeProfileActions.record.managed && vless.nativeEditorDraft === null && !vless.nativeEditorRunning; onClicked: { if (root.handOffToEditor(nativeProfileActions.record)) root.close() } }
-            OmaNavigationButton { id: rowQr; readonly property bool nativeCredential: !!nativeProfileActions.record && ["wireguard", "amneziawg"].indexOf(nativeProfileActions.record.protocol) >= 0; iconText: "󰐲"; tooltipText: root.textFor(nativeCredential ? "native.main.qr_native_unavailable" : "native.main.qr"); focusable: true; enabled: nativeProfileActions.canAct && !nativeCredential; onClicked: vless.showQr(nativeProfileActions.record) }
+            OmaNavigationButton { id: rowRename; iconText: "󰑕"; tooltipText: root.textFor("common.rename"); focusable: true; enabled: !!vless.nativeLocalProfile(nativeProfileActions.record); onClicked: root.requestRename(nativeProfileActions.record) }
+            OmaNavigationButton { id: rowEdit; iconText: "󰏫"; tooltipText: root.textFor("native.editor.open"); focusable: true; enabled: !!vless.nativeLocalProfile(nativeProfileActions.record) && vless.nativeEditorDraft === null && !vless.nativeEditorRunning; onClicked: { if (root.handOffToEditor(nativeProfileActions.record)) root.close() } }
+            OmaNavigationButton { id: rowQr; readonly property string refusal: vless.nativeQrRefusal(nativeProfileActions.record); iconText: "󰐲"; tooltipText: root.textFor(refusal === "native.main.qr_native_unavailable" ? refusal : "native.main.qr"); focusable: true; enabled: refusal === ""; onClicked: root.nativeQrRefusalCode = vless.showQr(nativeProfileActions.record) }
             OmaNavigationButton { id: rowExport; iconText: "󰈔"; tooltipText: root.textFor("native.fileExport.title"); focusable: true; enabled: nativeProfileActions.canAct && vless.nativeFileExportProcess === null; onClicked: root.requestFileExport(nativeProfileActions.record) }
             OmaNavigationButton { id: rowDetails; iconText: "󰋽"; tooltipText: root.textFor("native.details.open"); focusable: true; enabled: nativeProfileActions.canAct; onClicked: root.toggleNativeProfileDetails() }
             Item { Layout.fillWidth: true }
@@ -4617,6 +4790,7 @@ Panel {
         id: startupPrompt
         anchors.fill: parent
         nativeContext: vless.nativeOwner
+        applicationStartup: vless.nativeAppStartupState
         profiles: vless.nativeOwner ? root.nativeView.profiles.filter(function(p) { return !p.missing }).map(function(p) { return root.nativeRecord(p) }) : vless.profiles
         startup: vless.nativeOwner ? (vless.nativeSnapshot ? vless.nativeSnapshot.startup : {}) : vless.startup
         routingAvailable: vless.nativeOwner ? !!(vless.nativeSnapshot && vless.nativeSnapshot.routing.storedPreset !== "") : vless.routingPresetConfigured
@@ -4636,7 +4810,12 @@ Panel {
         }
         onCanceled: {
           dismiss()
-          Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+          Qt.callLater(function() {
+            if (root.opened && root.page === "settings" && nativeStartupSummaryRow.focusTarget
+                && nativeStartupSummaryRow.focusTarget.enabled)
+              nativeStartupSummaryRow.focusTarget.forceActiveFocus()
+            else keyCatcher.forceActiveFocus()
+          })
         }
       }
 
@@ -4659,7 +4838,9 @@ Panel {
         fontFamily: root.fontFamily
         locale: root.uiLocale
         onAddRule: function(kind, action, value) {
-          vless.addCustomRule(kind, action, value)
+          if (!vless.addCustomRule(kind, action, value)) return
+          var operationId = vless.nativeOwner ? vless.nativePending.operationId : ""
+          routingToolsPrompt.trackRule(operationId, kind, action, value)
         }
         onDeleteRule: function(rule) { vless.deleteCustomRule(rule) }
         onCheckRoute: function(value) { vless.checkRoute(value) }
@@ -4671,13 +4852,14 @@ Panel {
         id: routingPresetPrompt
         anchors.fill: parent
         presets: vless.routingPresets
-        accepted: selectedPreset !== "" && !vless.busy && (!vless.nativeOwner || vless.nativeCanAct)
+        accepted: selectedPreset !== "" && !vless.busy && (!vless.nativeOwner || (vless.nativeCanAct && !vless.nativeOutcomeUnknown))
         foreground: root.foreground
         dim: root.dim
         fontFamily: root.fontFamily
         locale: root.uiLocale
         onConfirmed: function(preset) { root.applyFirstRoutingPreset(preset) }
         onCanceled: {
+          root.nativeRoutingPresetSwitchMode = false
           dismiss()
           Qt.callLater(function() { keyCatcher.forceActiveFocus() })
         }
@@ -4732,12 +4914,15 @@ Panel {
         hint: root.subscriptionHint
         accepted: root.subscriptionAccepted
         loading: vless.nativeOwner ? vless.nativeActionRunning : root.editingSubscription !== null && vless.subscriptionEditorLoading
-        error: vless.nativeOwner ? vless.nativeSubscriptionCode !== "" && vless.nativeSubscriptionCode !== "saved" : vless.subscriptionError !== ""
+        error: vless.nativeOwner ? root.nativeSubscriptionStale || (vless.nativeSubscriptionCode !== "" && vless.nativeSubscriptionCode !== "saved") : vless.subscriptionError !== ""
+        draftActionLabel: root.nativeSubscriptionStale ? root.textFor("native.subscription.keep_edits")
+          : root.nativeSubscriptionCanRestore ? root.textFor("native.subscription.restore_edits") : ""
         foreground: root.foreground
         dim: root.dim
         urgent: root.urgent
         fontFamily: root.fontFamily
         onConfirmed: root.confirmSubscription()
+        onDraftAction: root.recoverNativeSubscriptionEdits()
         onCanceled: {
           if (vless.nativeOwner) vless.cancelNativeSubscription()
           root.editingSubscription = null
@@ -4873,6 +5058,31 @@ Panel {
             }
           }
         }
+      }
+
+      ConfirmDialog {
+        id: powerTargetDialog
+        anchors.fill: parent
+        opened: root.nativePendingPowerTarget !== null
+        message: root.safeTooltip(root.textFor("native.power.confirm",
+          {name:root.nativePendingPowerTarget ? root.nativePendingPowerTarget.name : ""}), 240)
+        cancelText: root.textFor("common.cancel")
+        confirmText: root.textFor("action.connect")
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        Keys.onPressed: function(event) { event.accepted = powerTargetDialog.handleKey(event) }
+        onOpenedChanged: {
+          if (opened) {
+            selectedIndex = 0
+            Qt.callLater(function() { if (opened) forceActiveFocus() })
+          } else if (root.opened) {
+            if (root.nativePowerControl && root.nativePowerControl.enabled)
+              root.nativePowerControl.forceActiveFocus()
+            else keyCatcher.forceActiveFocus()
+          }
+        }
+        onCanceled: root.nativePendingPowerTarget = null
+        onConfirmed: root.confirmNativePowerTarget()
       }
 
       ConfirmDialog {

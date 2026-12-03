@@ -7,11 +7,12 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "I18n.js" as I18n
+import "NativePresentation.js" as NativePresentation
 
 // Advanced routing stays behind Settings. The default panel remains a
 // three-button connection surface; this sheet exposes only user-level ideas:
 // what to match, where it goes, and which rule decided a test destination.
-Item {
+FocusScope {
   id: prompt
 
   property var rules: []
@@ -32,6 +33,7 @@ Item {
   readonly property real scrollGutter: Style.space(16)
   property string matchChoice: "suffix"
   property string actionChoice: "proxy"
+  property var submittedRule: null
 
   signal addRule(string kind, string action, string value)
   signal deleteRule(var rule)
@@ -44,13 +46,48 @@ Item {
 
   function openTools() {
     visible = true
-    Qt.callLater(function() { checkField.forceActiveFocus() })
+    Qt.callLater(function() {
+      if (!prompt.visible) return
+      if (checkField.enabled) checkField.forceActiveFocus()
+      else closeButton.forceActiveFocus()
+    })
   }
 
   function dismiss() {
     visible = false
     checkField.text = ""
     ruleField.text = ""
+    submittedRule = null
+  }
+
+  function focusTargets() {
+    var targets = [checkField, checkButton]
+    for (var i = 0; i < matchButtons.count; i++) targets.push(matchButtons.itemAt(i))
+    targets.push(ruleField)
+    for (var j = 0; j < actionButtons.count; j++) targets.push(actionButtons.itemAt(j))
+    targets.push(addButton)
+    for (var k = 0; k < ruleRows.count; k++) {
+      var row = ruleRows.itemAt(k)
+      if (row) targets.push(row.removeControl)
+    }
+    return targets.concat([refreshButton, closeButton])
+  }
+
+  function submitRule() {
+    if (!busy && ruleField.text.trim() !== "") addRule(matchChoice, actionChoice, ruleField.text)
+  }
+
+  function trackRule(operationId, kind, action, value) {
+    submittedRule = {operationId:operationId, kind:kind, action:action, value:value}
+    if (!operationId) completeRule(operationId)
+  }
+
+  function completeRule(operationId) {
+    var match = submittedRule
+    if (!match || match.operationId !== operationId) return
+    if (match.value === ruleField.text && match.kind === matchChoice && match.action === actionChoice)
+      ruleField.text = ""
+    submittedRule = null
   }
 
   function textFor(key, values) {
@@ -89,6 +126,7 @@ Item {
   }
 
   Keys.onEscapePressed: canceled()
+  Keys.onPressed: function(event) { NativePresentation.promptTab(event, focusTargets(), routingScroll) }
 
   Rectangle {
     anchors.fill: parent
@@ -109,6 +147,7 @@ Item {
       MouseArea { anchors.fill: parent; onClicked: {} }
 
       Flickable {
+        id: routingScroll
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -151,6 +190,7 @@ Item {
             spacing: Style.space(7)
             SafeTextField {
               id: checkField
+              Keys.forwardTo: [prompt]
               locale: prompt.locale
               maximumLength: 1024
               width: parent.width - checkButton.width - parent.spacing
@@ -163,10 +203,12 @@ Item {
             }
             Button {
               id: checkButton
+              Keys.forwardTo: [prompt]
               text: prompt.loading
                 ? prompt.textFor("routing_tools.checking") : prompt.textFor("routing_tools.check")
               bordered: true
               enabled: checkField.text.trim() !== "" && !prompt.busy
+              focusable: true
               foreground: enabled ? prompt.foreground : prompt.dim
               fontFamily: prompt.fontFamily
               onClicked: prompt.checkRoute(checkField.text)
@@ -237,9 +279,11 @@ Item {
             wrapMode: Text.WordWrap
           }
 
-          Row {
+          Flow {
+            width: parent.width
             spacing: Style.space(5)
             Repeater {
+              id: matchButtons
               model: [
                 { label: prompt.textFor("routing_tools.match.exact"), value: "domain" },
                 { label: prompt.textFor("routing_tools.match.suffix"), value: "suffix" },
@@ -247,6 +291,9 @@ Item {
               ]
               Button {
                 required property var modelData
+                focusable: true
+                Keys.forwardTo: [prompt]
+                enabled: !prompt.busy
                 text: modelData.label
                 bordered: prompt.matchChoice === modelData.value
                 foreground: prompt.matchChoice === modelData.value ? Commons.Color.accent : prompt.dim
@@ -258,6 +305,7 @@ Item {
 
           SafeTextField {
             id: ruleField
+            Keys.forwardTo: [prompt]
             locale: prompt.locale
             maximumLength: 1024
             width: parent.width
@@ -266,16 +314,18 @@ Item {
             foreground: prompt.foreground
             font.family: prompt.fontFamily
             enabled: !prompt.busy
+            onAccepted: prompt.submitRule()
             Keys.onEscapePressed: prompt.canceled()
           }
 
-          Row {
+          Flow {
             width: parent.width
             spacing: Style.space(7)
             Row {
               id: actionChoices
               spacing: Style.space(5)
               Repeater {
+                id: actionButtons
                 model: [
                   { label: "VPN", value: "proxy" },
                   { label: prompt.textFor("routing_tools.action.direct"), value: "direct" },
@@ -283,6 +333,9 @@ Item {
                 ]
                 Button {
                   required property var modelData
+                  focusable: true
+                  Keys.forwardTo: [prompt]
+                  enabled: !prompt.busy
                   text: modelData.label
                   bordered: prompt.actionChoice === modelData.value
                   foreground: prompt.actionChoice === modelData.value ? Commons.Color.accent : prompt.dim
@@ -292,21 +345,21 @@ Item {
               }
             }
             Item {
+              visible: actionChoices.width + addButton.width + parent.spacing * 2 <= parent.width
               width: Math.max(0, parent.width - actionChoices.width - addButton.width
                 - parent.spacing * 2)
               height: 1
             }
             Button {
               id: addButton
+              Keys.forwardTo: [prompt]
               text: prompt.textFor("routing_tools.add_rule")
               bordered: true
               enabled: ruleField.text.trim() !== "" && !prompt.busy
+              focusable: true
               foreground: enabled ? prompt.foreground : prompt.dim
               fontFamily: prompt.fontFamily
-              onClicked: {
-                prompt.addRule(prompt.matchChoice, prompt.actionChoice, ruleField.text)
-                ruleField.text = ""
-              }
+              onClicked: prompt.submitRule()
             }
           }
 
@@ -320,9 +373,11 @@ Item {
           }
 
           Repeater {
+            id: ruleRows
             model: prompt.rules
             BorderSurface {
               id: ruleRow
+              readonly property Item removeControl: removeButton
               required property var modelData
               width: content.width
               height: ruleBody.implicitHeight + Style.space(14)
@@ -358,6 +413,8 @@ Item {
                 }
                 Button {
                   id: removeButton
+                  Keys.forwardTo: [prompt]
+                  focusable: true
                   text: prompt.textFor("routing_tools.remove")
                   bordered: true
                   enabled: !prompt.busy
@@ -394,6 +451,8 @@ Item {
             }
             Button {
               id: refreshButton
+              Keys.forwardTo: [prompt]
+              focusable: true
               text: prompt.textFor("routing_tools.refresh_now")
               bordered: true
               enabled: prompt.refreshAvailable && !prompt.busy
@@ -428,6 +487,8 @@ Item {
             implicitHeight: closeButton.implicitHeight
             Button {
               id: closeButton
+              Keys.forwardTo: [prompt]
+              focusable: true
               anchors.right: parent.right
               text: prompt.textFor("common.close")
               bordered: true
