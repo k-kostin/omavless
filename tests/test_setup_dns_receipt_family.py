@@ -37,11 +37,23 @@ def fixture(arch="x86_64", source=SOURCE):
     }
 
 
+def upgraded_fixture(arch):
+    value = fixture(arch)
+    value.update(
+        mihomo_commit="0455d0d28c4526937380505153e65a843d8612e8", mihomo_tag="v1.19.34",
+        sing_tun_commit="e454d9c11e5a41ee348dd22fda93e9bb441ea2d8", sing_tun_tag="v0.4.29",
+    )
+    patches = value["patch_sha256"]
+    patches.pop("mihomo-dns-broker.patch")
+    patches["mihomo-dns-broker-v1.19.34.patch"] = "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e"
+    return value
+
+
 def callbacks():
     runtime = (ROOT / "plugin/setup-runtime.sh").read_text()
     predecessor = (ROOT / "plugin/setup-predecessor.sh").read_text()
-    archive = re.findall(r"jq -e --arg source \"\$2\" --arg arch \"\$3\" \\\n    '(.*?)' \\\n", runtime, re.S)
-    inventory = re.findall(r"/usr/bin/jq -er --arg arch \"\$arch\" '\n(.*?)' \"\$dns_receipt\"", predecessor, re.S)
+    archive = re.findall(r"jq --stream -e --arg source \"\$2\" --arg arch \"\$3\" \\\n    '(.*?)' \\\n", runtime, re.S)
+    inventory = re.findall(r"/usr/bin/jq --stream -er --arg arch \"\$arch\" '\n(.*?)' \"\$dns_receipt\"", predecessor, re.S)
     if len(archive) != 1 or len(inventory) != 1:
         raise AssertionError("actual receipt callback extraction changed")
     return archive[0], inventory[0]
@@ -57,7 +69,7 @@ class SetupDNSReceiptFamilyTests(unittest.TestCase):
         results = []
         for program in self.programs:
             result = subprocess.run(
-                ["/usr/bin/jq", "-er", "--arg", "source", source, "--arg", "arch", arch, program],
+                ["/usr/bin/jq", "--stream", "-er", "--arg", "source", source, "--arg", "arch", arch, program],
                 input=raw, text=True, capture_output=True, timeout=5,
                 env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, check=False)
             results.append(result)
@@ -85,14 +97,8 @@ class SetupDNSReceiptFamilyTests(unittest.TestCase):
     def test_upgraded_family_and_mixed_pins(self):
         for arch in ["x86_64", "aarch64"]:
             previous = fixture(arch)
-            upgraded = copy.deepcopy(previous)
-            upgraded.update(
-                mihomo_commit="0455d0d28c4526937380505153e65a843d8612e8", mihomo_tag="v1.19.34",
-                sing_tun_commit="e454d9c11e5a41ee348dd22fda93e9bb441ea2d8", sing_tun_tag="v0.4.29",
-            )
+            upgraded = upgraded_fixture(arch)
             patches = upgraded["patch_sha256"]
-            patches.pop("mihomo-dns-broker.patch")
-            patches["mihomo-dns-broker-v1.19.34.patch"] = "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e"
             self.accepts(upgraded, arch)
             for key in ["mihomo_commit", "mihomo_tag", "sing_tun_commit", "sing_tun_tag", "patch_sha256"]:
                 mixed = copy.deepcopy(upgraded)
@@ -148,6 +154,26 @@ class SetupDNSReceiptFamilyTests(unittest.TestCase):
             changed = fixture()
             changed["patch_sha256"][name] = "f" * 64
             self.rejects(changed)
+
+    def test_duplicate_patch_members_and_objects_never_qualify(self):
+        for arch in ("x86_64", "aarch64"):
+            for value in (fixture(arch), upgraded_fixture(arch)):
+                raw = json.dumps(value)
+                key = next(name for name in value["patch_sha256"] if name.startswith("mihomo-dns-broker"))
+                member = json.dumps(key)
+                escaped_member = member.replace(".", r"\u002e", 1)
+                digest = json.dumps(value["patch_sha256"][key])
+                cases = (
+                    raw.replace(f"{member}: {digest}", f"{escaped_member}: null, {member}: {digest}"),
+                    raw.replace('"patch_sha256":', '"patch_sha256": {"extra": null}, "patch_sha256":'),
+                    raw.replace('"patch_sha256":', '"patch_sha256": {}, "patch_sha256":'),
+                    raw.replace(f"{member}: {digest}", f"{member}: null"),
+                    raw + "\n" + raw,
+                    raw[:-1],
+                )
+                for index, bad in enumerate(cases):
+                    with self.subTest(arch=arch, tag=value["mihomo_tag"], case=index):
+                        self.rejects(bad, arch)
 
     def test_extra_and_mixed_close_fields_never_qualify(self):
         for key, bad in [("conditional_close_abi", 1), ("go_cgo", False),
@@ -211,6 +237,8 @@ class SetupDNSReceiptFamilyTests(unittest.TestCase):
         # the complete definition through the final rust/cargo metadata fence.
         definition = lambda program: program.split("def traffic_pair:", 1)[1].split(";\n    ", 1)[0]
         self.assertEqual(definition(archive), definition(inventory))
+        self.assertEqual(archive.split("def traffic_pair:", 1)[0].strip(),
+                         inventory.split("def traffic_pair:", 1)[0].strip())
         self.assertIn("(.schema == 1 or traffic_pair)", archive)
         self.assertIn("(.schema == 1 or traffic_pair)", inventory)
         self.assertIn(".omavless_commit == $source", archive)

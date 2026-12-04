@@ -163,7 +163,18 @@ _omavless_pair_delivery_inspect() (
     && core_id=$(_omavless_predecessor_file_identity "$core" "$owner" 755 134217728) \
     && broker_id=$(_omavless_predecessor_file_identity "$broker" "$owner" 755 33554432) \
     || { printf 'unknown\n'; return; }
-  IFS=$'\t' read -r dns_source core_sha broker_sha < <(/usr/bin/jq -er --arg arch "$arch" '
+  IFS=$'\t' read -r dns_source core_sha broker_sha < <(/usr/bin/jq --stream -er --arg arch "$arch" '
+    def strict_receipt:
+      # Collect scalar/empty values and the paths of closed nested containers
+      # before fromstream can overwrite duplicate object keys.
+      [., inputs] as $events
+      | reduce ($events[]
+          | if length == 2 then .[0]
+            elif length == 1 and (.[0] | length) > 1 then .[0][:-1]
+            else empty end | @json) as $key
+          ({}; if has($key) then error("duplicate receipt key") else .[$key] = true end)
+      | [fromstream($events[])]
+      | if length == 1 then .[0] else error("invalid receipt") end;
     def traffic_pair:
       type == "object"
       and keys == (["schema", "architecture", "omavless_commit", "mihomo_commit", "mihomo_tag",
@@ -201,7 +212,7 @@ _omavless_pair_delivery_inspect() (
         and test("^go version go1\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9:]+)? linux/" + (if $arch == "x86_64" then "amd64" else "arm64" end) + "\\z"))
       and (.rustc_version | type == "string" and length <= 128 and startswith("rustc ") and test("^[ -~]*\\z"))
       and (.cargo_version | type == "string" and length <= 128 and startswith("cargo ") and test("^[ -~]*\\z"));
-    select((.schema == 1 or traffic_pair) and .architecture == $arch and .package_flavor == "release" and .broker_feature == "release-package")
+    strict_receipt | select((.schema == 1 or traffic_pair) and .architecture == $arch and .package_flavor == "release" and .broker_feature == "release-package")
     | [.omavless_commit, .sha256.mihomo, .sha256["omavless-dns-broker"]]
     | select(all(.[]; type == "string")) | @tsv' "$dns_receipt") \
     || { printf 'unknown\n'; return; }

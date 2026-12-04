@@ -631,6 +631,33 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(stage.Refused):
                 build_pair.tests_completed(wire(events[:index]+events[index+1:]),build_pair.TRAFFIC_TESTS)
 
+    def test_release_dns_build_requires_actual_cases_and_completed_subtests(self):
+        required = build_pair.RELEASE_DNS_TESTS
+        events = []
+        partial_case = "TestSystemDNSModeKeepsPacketPolicySeparate"
+        parent_case = "TestSystemDNSBrokerAcquireRelease"
+        subtest = parent_case + "/direct"
+        for package, names in required.items():
+            events.append({"Action": "start", "Package": package})
+            for name in sorted(names):
+                events.append({"Action": "run", "Package": package, "Test": name})
+                if name == parent_case:
+                    events.extend({"Action": action, "Package": package, "Test": subtest}
+                                  for action in ("run", "pass"))
+                events.append({"Action": "pass", "Package": package, "Test": name})
+            events.append({"Action": "pass", "Package": package})
+        def wire(rows):
+            return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+        build_pair.tests_completed(wire(events), required)
+        for omit in (partial_case, subtest):
+            incomplete = [row for row in events
+                          if (row.get("Test"), row["Action"]) != (omit, "pass")]
+            with self.assertRaises(stage.Refused):
+                build_pair.tests_completed(wire(incomplete), required)
+        missing = [row for row in events if row.get("Test") != partial_case]
+        with self.assertRaises(stage.Refused):
+            build_pair.tests_completed(wire(missing), required)
+
     def render(self, output=None, **changes):
         args = {"pair": self.pair, "architecture": "aarch64", "revision": "a" * 40,
                 "output": output or self.root / "staged"}

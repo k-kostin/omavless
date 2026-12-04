@@ -56,6 +56,18 @@ CONDITIONAL_TESTS = {
         "TestConditionalCloseDelayedLeave", "TestConditionalCloseConcurrentConfirm",
         "TestConditionalCloseExhaustionAndFailure"},
 }
+RELEASE_DNS_TESTS = {
+    "github.com/metacubex/mihomo/config": {
+        "TestSystemDNSOption", "TestSystemDNSBrokerReadyCannotBeConfigured",
+        "TestSystemDNSBrokerFixedVirtualResolver", "TestSystemDNSConflictingModeRejectedWhileParsing"},
+    "github.com/metacubex/mihomo/listener/config": {
+        "TestSystemDNSOwnershipChangeRequiresTunReplacement", "TestSystemDNSModeKeepsPacketPolicySeparate"},
+    "github.com/metacubex/mihomo/listener/sing_tun": {
+        "TestSystemDNSBrokerRefusesPolicyBeforeDeviceAccess", "TestSystemDNSBrokerRejectsUnsolicitedCompletionAndJoins",
+        "TestSystemDNSBrokerAcquireRelease", "TestSystemDNSBrokerRejectsMalformedReplies",
+        "TestSystemDNSBrokerRequiresExpectedPeer", "TestSystemDNSBrokerLossInvalidatesReady",
+        "TestSystemDNSBrokerRefusesUnexpectedRights"},
+}
 TRAFFIC_TESTS = {
     "github.com/metacubex/mihomo/hub/route": {
         "TestOmaVLESSTrafficReadyStates", "TestOmaVLESSTrafficReadyStrictRequest",
@@ -87,7 +99,8 @@ def tests_completed(raw, expected_tests):
             raise stage.Refused("Conditional output followed package completion.")
         if action not in ("start", "run", "output", "pass"):
             raise stage.Refused("Conditional tests failed or skipped.")
-        if test is not None and test not in expected_tests[package]:
+        if test is not None and (not isinstance(test, str)
+                                 or test.split("/", 1)[0] not in expected_tests[package]):
             raise stage.Refused("Conditional test case is unexpected.")
         key = (package, test)
         if action == "start":
@@ -99,16 +112,22 @@ def tests_completed(raw, expected_tests):
         elif action == "run":
             if test is None or key in runs:
                 raise stage.Refused("Conditional test invocation is invalid.")
+            if "/" in test and (package, test.rsplit("/", 1)[0]) not in runs - passed:
+                raise stage.Refused("Conditional subtest has no active parent.")
             runs.add(key)
         elif action == "pass":
             target, member = (passed, key) if test is not None else (packages, package)
             if member in target or (test is not None and key not in runs):
                 raise stage.Refused("Conditional test completion is invalid.")
-            if test is None and {name for pkg, name in passed if pkg == package} != expected_tests[package]:
+            if test is None and {name for pkg, name in passed if pkg == package and "/" not in name} != expected_tests[package]:
                 raise stage.Refused("Conditional package passed before its cases.")
+            if test is not None and any(pkg == package and name.startswith(test + "/")
+                                        for pkg, name in runs - passed):
+                raise stage.Refused("Conditional test passed before its subtests.")
             target.add(member)
     expected = {(package, name) for package, names in expected_tests.items() for name in names}
-    if runs != expected or passed != expected or packages != set(expected_tests):
+    if ({(package, name) for package, name in runs if "/" not in name} != expected
+            or runs != passed or packages != set(expected_tests)):
         raise stage.Refused("Every conditional primitive must actually pass.")
 
 
@@ -334,16 +353,27 @@ def build(mihomo_git, sing_tun_git, go, architecture, output, flavor="experiment
         run([go, "mod", "vendor"], cwd=sources / "mihomo", env=go_env)
         if not (sources / "mihomo/vendor/modules.txt").is_file():
             raise stage.Refused("Offline vendored dependency source is incomplete.")
-        run([go, "test", "-mod=vendor", "-tags="+tags, "./listener/config",
-                 "./config", "./listener/sing_tun", "-run", "TestSystemDNS", "-count=1"],
-                cwd=sources / "mihomo", env=go_env)
         if flavor == "release":
+            # The Rust peer interop fixture remains an explicit opt-in.
+            dns_tests = work / "release-dns-tests.json"
+            names = sorted(set().union(*RELEASE_DNS_TESTS.values()))
+            run([go, "test", "-json", "-mod=vendor", "-tags="+tags, "./listener/config",
+                 "./config", "./listener/sing_tun", "-run", "^(" + "|".join(names) + ")$", "-count=1"],
+                cwd=sources / "mihomo", env=go_env, output=dns_tests)
+            with dns_tests.open("rb") as result:
+                tests_completed(result.read(1024 * 1024 + 1), RELEASE_DNS_TESTS)
             traffic_receipt = work / "traffic-ready-tests.json"
             run([go, "test", "-json", "-mod=vendor", "-tags="+tags, "./hub/route",
                  "-run", "^Test(OmaVLESSTrafficReady|SystemDNSControllerRejectsConflictingMode$)", "-count=1"],
                 cwd=sources / "mihomo", env=go_env, output=traffic_receipt)
             with traffic_receipt.open("rb") as result:
                 tests_completed(result.read(1024 * 1024 + 1), TRAFFIC_TESTS)
+            print(f"release Go tests passed: DNS {len(names)}, route {sum(map(len, TRAFFIC_TESTS.values()))}",
+                  flush=True)
+        else:
+            run([go, "test", "-mod=vendor", "-tags="+tags, "./listener/config",
+                 "./config", "./listener/sing_tun", "-run", "TestSystemDNS", "-count=1"],
+                cwd=sources / "mihomo", env=go_env)
         if k1:
             # One explicit original case required, not a successful zero-test
             # command or ABI assertion. Broader DNS tests above remain intact.
