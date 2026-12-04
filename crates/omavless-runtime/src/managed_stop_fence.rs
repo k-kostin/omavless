@@ -18,12 +18,19 @@ pub(crate) struct ManagedStopFence {
     device_inode: (u64, u64),
 }
 
+struct FenceRecord {
+    boot: String,
+    device_inode: (u64, u64),
+}
+
 impl ManagedStopFence {
     pub(crate) fn inherited(directory: &Path, proc_root: &Path, uid: u32) -> bool {
         let path = directory.join(FILE);
         match read_fence(&path, uid) {
             Ok(None) => false,
-            Ok(Some((boot, _))) => boot_id(proc_root).is_none_or(|current| current == boot),
+            Ok(Some(FenceRecord { boot, .. })) => {
+                boot_id(proc_root).is_none_or(|current| current == boot)
+            }
             Err(()) => true,
         }
     }
@@ -31,7 +38,11 @@ impl ManagedStopFence {
     pub(crate) fn arm(directory: &Path, proc_root: &Path, uid: u32) -> Result<Self, ()> {
         let path = directory.join(FILE);
         let boot = boot_id(proc_root).ok_or(())?;
-        if let Some((previous, device_inode)) = read_fence(&path, uid)? {
+        if let Some(FenceRecord {
+            boot: previous,
+            device_inode,
+        }) = read_fence(&path, uid)?
+        {
             if previous == boot {
                 return Err(());
             }
@@ -50,7 +61,11 @@ impl ManagedStopFence {
         {
             return Err(());
         }
-        let Some((observed, device_inode)) = read_fence(&path, uid)? else {
+        let Some(FenceRecord {
+            boot: observed,
+            device_inode,
+        }) = read_fence(&path, uid)?
+        else {
             return Err(());
         };
         if observed != boot {
@@ -65,7 +80,7 @@ impl ManagedStopFence {
     }
 
     pub(crate) fn clear(&self) -> Result<(), ()> {
-        let Some((boot, device_inode)) = read_fence(&self.path, self.uid)? else {
+        let Some(FenceRecord { boot, device_inode }) = read_fence(&self.path, self.uid)? else {
             return Err(());
         };
         if boot != self.boot || device_inode != self.device_inode {
@@ -82,7 +97,7 @@ fn sync_directory(path: &Path) -> Result<(), ()> {
         .map_err(|_| ())
 }
 
-fn read_fence(path: &Path, uid: u32) -> Result<Option<(String, (u64, u64))>, ()> {
+fn read_fence(path: &Path, uid: u32) -> Result<Option<FenceRecord>, ()> {
     let metadata = match fs::symlink_metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Ok(metadata) => metadata,
@@ -105,7 +120,10 @@ fn read_fence(path: &Path, uid: u32) -> Result<Option<(String, (u64, u64))>, ()>
     if (after.dev(), after.ino()) != identity {
         return Err(());
     }
-    Ok(Some((boot, identity)))
+    Ok(Some(FenceRecord {
+        boot,
+        device_inode: identity,
+    }))
 }
 
 fn boot_id(proc_root: &Path) -> Option<String> {
