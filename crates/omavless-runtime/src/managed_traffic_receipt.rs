@@ -13,7 +13,7 @@ const MIHOMO: &str = "ab405bad5beeeac8b003bb01f60f134f6df54471";
 const TUN: &str = "b50ae28a1409c7bce8e96e6c6966cf57d8ace754";
 const RELEASE_MIHOMO: &str = "0455d0d28c4526937380505153e65a843d8612e8";
 const RELEASE_TUN: &str = "e454d9c11e5a41ee348dd22fda93e9bb441ea2d8";
-const RELEASE_DNS_PATCH: &str = "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e";
+const RELEASE_DNS_PATCH: &str = "56b6dd861e69468cf12820b9d5599ce87fd515419a4d468ab81ae456c877b916";
 
 pub(crate) struct Hashes {
     pub core: [u8; 32],

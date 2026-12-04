@@ -735,7 +735,12 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(stage.Refused):
                 stage.reviewed_pair(self.pair, "aarch64", "a"*40, flavor)
         path = self.pair / "source-receipt.json"
+        superseded_patches = {
+            **receipt["patch_sha256"],
+            stage.RELEASE_DNS_PATCH: "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e",
+        }
         for key, value in (("schema",1),("traffic_ready_abi",True),("traffic_ready_abi",2),
+                           ("patch_sha256",superseded_patches),
                            ("conditional_close_abi",1),("go_build_tags","with_gvisor,omavless_k1_device"),
                            ("mihomo_commit",stage.PINNED_MIHOMO),
                            ("sing_tun_commit",stage.PINNED_SING_TUN),

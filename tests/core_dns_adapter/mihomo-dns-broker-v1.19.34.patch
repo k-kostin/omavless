@@ -393,12 +393,12 @@ diff --git a/listener/sing_tun/server.go b/listener/sing_tun/server.go
 +}
 +
  func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Listener, err error) {
++	if options.OmaVLESSDNSBroker && (runtime.GOOS != "linux" || !fixedDNSBrokerTunPolicy(options)) {
++		return nil, E.New("OmaVLESS DNS broker policy is unavailable")
++	}
 +	systemDNSMode, err := options.EffectiveSystemDNSMode()
 +	if err != nil {
 +		return nil, err
-+	}
-+	if options.OmaVLESSDNSBroker && (runtime.GOOS != "linux" || !fixedDNSBrokerTunPolicy(options)) {
-+		return nil, E.New("OmaVLESS DNS broker policy is unavailable")
 +	}
  	if len(additions) == 0 {
  		additions = []inbound.Addition{
@@ -918,7 +918,7 @@ diff --git a/listener/sing_tun/system_dns_linux_test.go b/listener/sing_tun/syst
 new file mode 100644
 --- /dev/null
 +++ b/listener/sing_tun/system_dns_linux_test.go
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,258 @@
 +//go:build linux
 +
 +package sing_tun
@@ -982,6 +982,14 @@ new file mode 100644
 +		listener, err := New(policy, nil)
 +		if listener != nil || err == nil || err.Error() != "OmaVLESS DNS broker policy is unavailable" {
 +			t.Fatal("invalid broker policy was not refused before device effects")
++		}
++	}
++	for _, mode := range []string{"native", "hijack"} {
++		options := valid
++		options.DNSMode = mode
++		listener, err := New(options, nil)
++		if listener != nil || err == nil || err.Error() != "dns-mode conflicts with disable-system-dns" {
++			t.Errorf("conflicting %s DNS mode was not refused before device effects", mode)
 +		}
 +	}
 +}

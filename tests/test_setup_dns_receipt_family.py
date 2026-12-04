@@ -45,7 +45,7 @@ def upgraded_fixture(arch):
     )
     patches = value["patch_sha256"]
     patches.pop("mihomo-dns-broker.patch")
-    patches["mihomo-dns-broker-v1.19.34.patch"] = "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e"
+    patches["mihomo-dns-broker-v1.19.34.patch"] = "56b6dd861e69468cf12820b9d5599ce87fd515419a4d468ab81ae456c877b916"
     return value
 
 
@@ -104,6 +104,11 @@ class SetupDNSReceiptFamilyTests(unittest.TestCase):
                 mixed = copy.deepcopy(upgraded)
                 mixed[key] = previous[key]
                 self.rejects(mixed, arch)
+            superseded = copy.deepcopy(upgraded)
+            superseded["patch_sha256"]["mihomo-dns-broker-v1.19.34.patch"] = (
+                "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e"
+            )
+            self.rejects(superseded, arch)
             patches["mihomo-dns-broker.patch"] = None
             self.rejects(upgraded, arch)
 

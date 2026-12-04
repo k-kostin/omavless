@@ -196,7 +196,7 @@ _omavless_pair_delivery_inspect() (
         (.mihomo_commit == "0455d0d28c4526937380505153e65a843d8612e8" and .mihomo_tag == "v1.19.34"
         and .sing_tun_commit == "e454d9c11e5a41ee348dd22fda93e9bb441ea2d8" and .sing_tun_tag == "v0.4.29"
         and .patch_sha256 == {
-          "mihomo-dns-broker-v1.19.34.patch": "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e",
+          "mihomo-dns-broker-v1.19.34.patch": "56b6dd861e69468cf12820b9d5599ce87fd515419a4d468ab81ae456c877b916",
           "sing-tun-descriptor.patch": "2556c82aafbeb598a817d43042cf2069c6f209433c7a506395df581b4e31e2ab",
           "mihomo-traffic-ready.patch": "e9a2f1ea78046b6f2cfafe574bc2d989a8381d57d3464a0aff2d71507424beb1"})
       )
