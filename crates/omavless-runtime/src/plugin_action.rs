@@ -1039,12 +1039,34 @@ mod tests {
                 None
             )
             .unwrap(),
-            Some(valid)
+            Some(valid.clone())
         );
+        let mut addressed = valid;
+        addressed["targetOperationId"] = json!("connect-1");
+        assert_eq!(
+            cli_params(
+                &args(&[
+                    "plugin",
+                    "disconnect",
+                    "instance-1",
+                    "0",
+                    "op-1",
+                    "connect-1"
+                ]),
+                None,
+            )
+            .unwrap(),
+            Some(addressed)
+        );
+        let oversized_target = "x".repeat(omavless_control_protocol::MAX_ID_LENGTH + 1);
         for command in [
             vec!["plugin", "disconnect"],
             vec!["plugin", "disconnect", "i", "+1", "o"],
-            vec!["plugin", "disconnect", "i", "0", "o", "extra"],
+            vec!["plugin", "disconnect", "i", "0", "o", "target", "extra"],
+            vec!["plugin", "disconnect", "i", "0", "o", ""],
+            vec!["plugin", "disconnect", "i", "0", "o", "bad\ntarget"],
+            vec!["plugin", "disconnect", "i", "0", "o", &oversized_target],
+            vec!["plugin", "disconnect", "i", "0", "o", "o"],
             vec!["plugin", "mode", "i", "0", "o", "bad"],
         ] {
             assert!(cli_params(&args(&command), None).is_err());

@@ -9665,6 +9665,8 @@ mod tests {
     fn batch_real_http_and_private_socket_preserve_success_cancel_and_error_boundaries() {
         use std::io::{Read, Write};
         use std::net::TcpListener;
+
+        const BLOCKED_URI: &str = "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp&fm=private-token#Managed";
         for (method, outcome) in [
             ("subscriptions.refresh_all", "success"),
             ("subscriptions.refresh_all", "cancel"),
@@ -9674,11 +9676,14 @@ mod tests {
             ("subscriptions.refresh_selected", "cancel"),
             ("subscriptions.refresh_selected", "error"),
             ("subscriptions.refresh_selected", "revoked"),
+            ("subscriptions.refresh_selected", "blocked"),
             ("subscriptions.refresh_selected", "rejected"),
         ] {
             let base = temporary_base("batch-http-socket");
-            let (owner, cutover, calls) = native_owner_fixture(&base);
+            let (mut owner, cutover, calls) = native_owner_fixture(&base);
             let host_calls = calls.load(Ordering::Relaxed);
+            let effects = Arc::clone(&owner.batch_coordinator().host_mut().lifecycle_effects);
+            let baseline_effects = effects.load(Ordering::Relaxed);
             let store = base.join("config/profiles.json");
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
@@ -9720,12 +9725,13 @@ mod tests {
                 }
                 arrived_tx.send(()).unwrap();
                 release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                let body = if outcome == "rejected" {
-                    "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp&fm=private-token#Managed"
-                } else if outcome == "error" {
-                    "synthetic-private-error"
-                } else {
-                    "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp#Managed"
+                let body = match outcome {
+                    "blocked" => BLOCKED_URI,
+                    "rejected" => "vless://malformed-private",
+                    "error" => "synthetic-private-error",
+                    _ => {
+                        "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp#Managed"
+                    }
                 };
                 let status = if outcome == "error" {
                     "503 Unavailable"
@@ -9799,12 +9805,16 @@ mod tests {
                 assert!(std::time::Instant::now() < deadline);
                 thread::sleep(Duration::from_millis(5));
             };
+            let saved = matches!(outcome, "success" | "blocked");
             let expected = match outcome {
-                "success" => "succeeded",
+                "success" | "blocked" => "succeeded",
                 "cancel" => "cancelled",
                 _ => "failed",
             };
-            assert_eq!(terminal["result"]["operation"]["state"], expected);
+            assert_eq!(
+                terminal["result"]["operation"]["state"], expected,
+                "{method}/{outcome}"
+            );
             assert_eq!(terminal["result"]["operation"]["method"], method);
             assert_eq!(terminal["result"]["operation"]["progress"]["total"], 1);
             if selected {
@@ -9816,11 +9826,14 @@ mod tests {
                 );
             }
             if outcome == "rejected" {
+                let error = &terminal["result"]["operation"]["error"];
+                assert_eq!(error["code"], "invalid_argument");
                 assert_eq!(
-                    terminal["result"]["operation"]["error"]["details"]["importReasons"],
-                    json!({"unsupported_field":1})
+                    error["details"]["importReasons"],
+                    json!({"invalid_profile":1})
                 );
             }
+            let published = fs::read(&store).unwrap();
             let replay = call(&paths, method, start_params).unwrap();
             if outcome == "revoked" {
                 assert_eq!(replay["error"]["code"], "capability_unavailable");
@@ -9828,25 +9841,68 @@ mod tests {
                 assert_eq!(replay["result"], terminal["result"]);
             }
             if let Some(sibling) = sibling {
-                let after: Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+                let after: Value = serde_json::from_slice(&published).unwrap();
                 assert_eq!(after["subscriptions"][1], sibling);
                 assert!(!terminal.to_string().contains(&target));
             }
+            assert_eq!(calls.load(Ordering::Relaxed), host_calls);
+            let blocked_connect = if outcome == "blocked" {
+                assert_eq!(
+                    terminal["result"]["operation"]["importSummary"],
+                    json!({"accepted":1,"duplicates":0,"skipped":0,"skipReasons":{}})
+                );
+                let document: Value = serde_json::from_slice(&published).unwrap();
+                assert_eq!(document["version"], 5);
+                let blocked = document["profiles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| {
+                        row["subscriptionId"] == target
+                            && row["blockedReason"] == "unsupported_field"
+                    })
+                    .expect("batch should retain the blocked row");
+                assert!(
+                    blocked["uri"] == BLOCKED_URI,
+                    "batch rewrote the original URI"
+                );
+                let reply = call(
+                    &paths,
+                    "connection.connect",
+                    json!({
+                        "profileId":blocked["id"], "mode":"global",
+                        "operationId":"blocked-batch-link", "expectedRevision":1
+                    }),
+                )
+                .unwrap();
+                assert_eq!(reply["error"]["code"], "core_rejected");
+                assert_eq!(reply["revision"], 1);
+                Some(reply)
+            } else {
+                None
+            };
             for private in [
                 "synthetic-feed",
                 "synthetic-private-error",
+                "malformed-private",
+                "private-token",
                 "vless://",
                 "192.0.2.",
                 "Managed",
             ] {
                 assert!(!terminal.to_string().contains(private));
+                assert!(!replay.to_string().contains(private));
+                if let Some(reply) = &blocked_connect {
+                    assert!(!reply.to_string().contains(private));
+                }
             }
-            assert_eq!(fs::read(&store).unwrap() == before, outcome != "success");
-            assert_eq!(
-                terminal["revision"],
-                if outcome == "success" { 1 } else { 0 }
+            assert!(
+                fs::read(&store).unwrap() == published,
+                "replay or blocked connect changed the store"
             );
-            assert_eq!(calls.load(Ordering::Relaxed), host_calls);
+            assert_eq!(published == before, !saved, "{method}/{outcome}");
+            assert_eq!(terminal["revision"], usize::from(saved));
+            assert_eq!(effects.load(Ordering::Relaxed), baseline_effects);
             stop.store(true, Ordering::Release);
             worker.join().unwrap();
             http.join().unwrap();
@@ -10619,13 +10675,26 @@ mod tests {
 
         // Real loopback HTTP and private unary sockets, but a fake lifecycle
         // host: never send an adversarial feed to the installed daemon/TUN.
-        for method in [
+        for (method, over_limit) in [
             "subscriptions.add",
             "subscriptions.update",
             "subscriptions.refresh",
             "subscriptions.usage",
             "subscriptions.refresh_all",
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|method| [(method, false), (method, true)])
+        {
+            let body_len = omavless_domain::subscription_feed::MAX_SUBSCRIPTION_FEED_BYTES
+                + usize::from(over_limit);
+            // Usage deliberately maps an unusable feed to the same neutral
+            // unavailable result as a transport failure.
+            let parser_rejection = !over_limit && method != "subscriptions.usage";
+            let code = if parser_rejection {
+                "invalid_argument"
+            } else {
+                "subscription_unavailable"
+            };
             let base = temporary_base("max-feed");
             let (owner, _, host_calls) = native_owner_fixture(&base);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -10665,15 +10734,25 @@ mod tests {
                 }
                 arrived_tx.send(()).unwrap();
                 release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                let body =
-                    vec![b'a'; omavless_domain::subscription_feed::MAX_SUBSCRIPTION_FEED_BYTES];
+                let body = vec![b'a'; body_len];
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 )
                 .unwrap();
-                stream.write_all(&body).unwrap();
+                if let Err(error) = stream.write_all(&body) {
+                    // The declared over-limit reply can be refused before the
+                    // server finishes writing the body.
+                    assert!(
+                        over_limit
+                            && matches!(
+                                error.kind(),
+                                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                            )
+                    );
+                }
+                listener
             });
             let paths = RuntimePaths::below(&base.join("runtime"));
             let mut server = RuntimeServer::bind(paths.clone()).unwrap();
@@ -10700,28 +10779,66 @@ mod tests {
                 _ => json!({"subscriptionId":SUBSCRIPTION_ID,"operationId":"max-feed"}),
             };
             let request_paths = paths.clone();
-            let request = thread::spawn(move || call(&request_paths, method, params).unwrap());
+            let first_params = params.clone();
+            let request =
+                thread::spawn(move || call(&request_paths, method, first_params).unwrap());
             arrived_rx.recv_timeout(Duration::from_secs(3)).unwrap();
             assert_eq!(call(&paths, "status.get", json!({})).unwrap()["ok"], true);
             let started = Instant::now();
             release_tx.send(()).unwrap();
             let result = request.join().unwrap();
-            if method == "subscriptions.refresh_all" {
+            let terminal = if method == "subscriptions.refresh_all" {
                 assert_eq!(result["ok"], true);
                 let poll = json!({"instanceId":instance,"operationId":"max-feed"});
                 loop {
                     let response = call(&paths, "operations.get", poll.clone()).unwrap();
-                    if response["result"]["operation"]["state"] == "failed" {
-                        break;
+                    let operation = &response["result"]["operation"];
+                    if matches!(
+                        operation["state"].as_str(),
+                        Some("succeeded" | "failed" | "cancelled")
+                    ) {
+                        assert_eq!(
+                            operation["state"], "failed",
+                            "{method}, over_limit={over_limit}"
+                        );
+                        assert_eq!(operation["outcomeRevision"], 0);
+                        break response;
                     }
                     assert!(started.elapsed() < Duration::from_secs(3));
                     thread::sleep(Duration::from_millis(5));
                 }
             } else {
                 assert_eq!(result["ok"], false);
-                assert_eq!(result["error"]["code"], "subscription_unavailable");
+                result
+            };
+            let error = if method == "subscriptions.refresh_all" {
+                &terminal["result"]["operation"]["error"]
+            } else {
+                &terminal["error"]
+            };
+            assert_eq!(error["code"], code, "{method}, over_limit={over_limit}");
+            if parser_rejection {
+                assert_eq!(
+                    error["details"]["importReasons"],
+                    json!({"invalid_profile":1})
+                );
+            } else {
+                assert!(error.get("details").is_none());
             }
+            assert_eq!(terminal["revision"], 0);
             assert!(started.elapsed() < Duration::from_secs(3));
+
+            let listener = http.join().unwrap();
+            if method != "subscriptions.usage" {
+                let replay = call(&paths, method, params).unwrap();
+                for key in ["ok", "revision", "result", "error"] {
+                    assert_eq!(replay[key], terminal[key], "{method}, replay {key}");
+                }
+                assert_eq!(
+                    listener.accept().unwrap_err().kind(),
+                    io::ErrorKind::WouldBlock
+                );
+            }
             assert_eq!(fs::read(&store).unwrap(), before);
             assert_eq!(
                 call(&paths, "status.get", json!({})).unwrap()["revision"],
@@ -10738,9 +10855,8 @@ mod tests {
                 true
             );
             for private in ["synthetic-feed", "vless://", &url] {
-                assert!(!result.to_string().contains(private));
+                assert!(!terminal.to_string().contains(private));
             }
-            http.join().unwrap();
             stop.store(true, Ordering::Release);
             worker.join().unwrap();
             fs::remove_dir_all(base).unwrap();

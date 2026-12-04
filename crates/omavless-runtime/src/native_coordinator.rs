@@ -2841,6 +2841,7 @@ mod tests {
         fail_stop: bool,
         fail_starts: usize,
         calls: usize,
+        observation_calls: usize,
         support_observation: Option<crate::lifecycle::NativeLocalObservation>,
         support_read_change: Option<(PathBuf, Vec<u8>)>,
         support_late_read_change: Option<(usize, PathBuf, Vec<u8>)>,
@@ -2885,6 +2886,7 @@ mod tests {
         }
         fn observe(&mut self, _desired: &DesiredState) -> Result<OwnedObservation, HostStepError> {
             self.calls += 1;
+            self.observation_calls += 1;
             Ok(self.observation)
         }
 
@@ -2985,6 +2987,7 @@ mod tests {
                 fail_stop: false,
                 fail_starts: 0,
                 calls: 0,
+                observation_calls: 0,
                 support_observation: None,
                 support_read_change: None,
                 support_late_read_change: None,
@@ -5494,6 +5497,26 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    const BLOCKED_SUBSCRIPTION_PROFILE: &str = "30000000-0000-4000-8000-000000000001";
+    const BLOCKED_SUBSCRIPTION_URI: &str =
+        "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?fm=private-sentinel#Hidden";
+
+    fn assert_blocked_subscription_row(document: &Value) {
+        assert_eq!(document["version"], 5);
+        let blocked = document["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == BLOCKED_SUBSCRIPTION_PROFILE)
+            .expect("blocked row should be retained");
+        assert_eq!(blocked["subscriptionId"], SUBSCRIPTION);
+        assert_eq!(blocked["blockedReason"], "unsupported_field");
+        assert!(
+            blocked["uri"] == BLOCKED_SUBSCRIPTION_URI,
+            "original URI changed"
+        );
+    }
+
     #[test]
     fn subscription_import_reasons_replay_without_fetch_or_new_store_changes() {
         let (root, store_path, mut owner) = fixture("import-reason-replay");
@@ -5505,18 +5528,41 @@ mod tests {
             "vless://broken"
         ).as_bytes());
         let request = subscription_add("safe-reasons", 0);
-        let mut ids = [SUBSCRIPTION.to_owned(), SUBSCRIPTION_PROFILE.to_owned()].into_iter();
+        let calls = owner.host().calls;
+        let observations = owner.host().observation_calls;
+        let mut ids = [
+            SUBSCRIPTION,
+            SUBSCRIPTION_PROFILE,
+            BLOCKED_SUBSCRIPTION_PROFILE,
+        ]
+        .into_iter();
         let (cached, _) = applied(
             owner
-                .execute_subscription(&request, &transport, || ids.next().unwrap(), || 100)
+                .execute_subscription(
+                    &request,
+                    &transport,
+                    || ids.next().unwrap().to_owned(),
+                    || 100,
+                )
                 .unwrap(),
         );
+        assert!(ids.next().is_none());
         assert_eq!(
             cached.import_summary.unwrap().value(),
-            json!({"accepted":1,"duplicates":1,"skipped":2,
-            "skipReasons":{"duplicate":1,"unsupported_field":1,"invalid_profile":1}})
+            json!({"accepted":2,"duplicates":1,"skipped":1,
+            "skipReasons":{"duplicate":1,"invalid_profile":1}})
         );
+        assert_eq!(cached.revision, 1);
+        assert_eq!(cached.error, None);
         let written = fs::read(&store_path).unwrap();
+        let document: Value = serde_json::from_slice(&written).unwrap();
+        assert_blocked_subscription_row(&document);
+        assert!(document["profiles"].as_array().unwrap().iter().any(|row| {
+            row["id"] == SUBSCRIPTION_PROFILE
+                && row["subscriptionId"] == SUBSCRIPTION
+                && row.get("blockedReason").is_none()
+        }));
+        assert!(!format!("{cached:?}").contains("private-sentinel"));
         assert_eq!(
             owner
                 .execute_subscription(&request, &transport, || unreachable!(), || unreachable!())
@@ -5534,6 +5580,56 @@ mod tests {
                 .is_err()
         );
         assert_eq!(transport.calls.get(), 1);
+        assert_eq!(owner.host().observation_calls, observations + 1);
+        assert_eq!(owner.host().calls, calls + 1);
+        assert!(fs::read(&store_path).unwrap() == written);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn subscription_all_blocked_is_retained_and_replayed_with_original_uri() {
+        let (root, store_path, mut owner) = fixture("import-all-blocked");
+        let before = fs::read(&store_path).unwrap();
+        let calls = owner.host().calls;
+        let observations = owner.host().observation_calls;
+        let mut transport = FakeTransport::success(&owner);
+        transport.body = Some(BLOCKED_SUBSCRIPTION_URI.as_bytes());
+        let request = subscription_add("all-blocked", 0);
+        let mut ids = [SUBSCRIPTION, BLOCKED_SUBSCRIPTION_PROFILE].into_iter();
+        let (cached, outcome) = applied(
+            owner
+                .execute_subscription(
+                    &request,
+                    &transport,
+                    || ids.next().unwrap().to_owned(),
+                    || 100,
+                )
+                .unwrap(),
+        );
+        assert!(ids.next().is_none());
+        assert!(matches!(outcome, NativeMutationOutcome::Subscription(_)));
+        assert_eq!(cached.revision, 1);
+        assert_eq!(cached.error, None);
+        assert_eq!(
+            cached.import_summary.unwrap().value(),
+            json!({"accepted":1,"duplicates":0,"skipped":0,"skipReasons":{}})
+        );
+        let written = fs::read(&store_path).unwrap();
+        assert!(written != before);
+        let document: Value = serde_json::from_slice(&written).unwrap();
+        assert_blocked_subscription_row(&document);
+        assert!(!format!("{cached:?}").contains("private-sentinel"));
+        assert_eq!(
+            owner
+                .execute_subscription(&request, &transport, || unreachable!(), || unreachable!())
+                .unwrap(),
+            NativeOwnerExecution::Replay(cached)
+        );
+        assert_eq!(transport.calls.get(), 1);
+        assert_eq!(owner.revision(), 1);
+        assert_eq!(owner.host().observation_calls, observations + 1);
+        assert_eq!(owner.host().calls, calls + 1);
+        assert!(fs::read(&store_path).unwrap() == written);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -5542,7 +5638,8 @@ mod tests {
         let (root, store_path, mut owner) = fixture("import-all-rejected");
         let before = fs::read(&store_path).unwrap();
         let mut transport = FakeTransport::success(&owner);
-        transport.body = Some(b"vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?fm=private-sentinel#Hidden");
+        transport.body = Some(b"vless://malformed-private-sentinel");
+        let calls = owner.host().calls;
         let request = subscription_add("all-rejected", 0);
         let NativeOwnerExecution::Applied {
             cached,
@@ -5553,7 +5650,10 @@ mod tests {
         else {
             panic!("expected closed rejection");
         };
-        assert_eq!(summary.reasons.value(), json!({"unsupported_field":1}));
+        assert_eq!(
+            summary.value(),
+            json!({"accepted":0,"duplicates":0,"skipped":1,"skipReasons":{"invalid_profile":1}})
+        );
         assert_eq!(cached.import_summary, Some(summary));
         assert_eq!(cached.error, Some(StableErrorCode::InvalidArgument));
         assert_eq!(owner.revision(), 0);
@@ -5565,7 +5665,9 @@ mod tests {
             NativeOwnerExecution::Replay(cached)
         );
         assert_eq!(transport.calls.get(), 1);
-        assert_eq!(fs::read(&store_path).unwrap(), before);
+        assert_eq!(owner.revision(), 0);
+        assert_eq!(owner.host().calls, calls);
+        assert!(fs::read(&store_path).unwrap() == before);
         assert!(!format!("{cached:?}").contains("private-sentinel"));
         fs::remove_dir_all(root).unwrap();
     }

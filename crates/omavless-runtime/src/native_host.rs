@@ -3447,11 +3447,23 @@ with socket.socket(socket.AF_UNIX) as server:
         );
         assert_eq!(host.managed_tuns().unwrap(), 1);
         fs::write(managed.join("ifindex"), b"8\n").unwrap();
-        assert!(host.managed_tuns().is_err());
-        host.stop_owned().unwrap();
+        assert_eq!(host.managed_tuns(), Err(HostStepError::Observation));
+        assert_eq!(host.stop_owned(), Err(HostStepError::Stop));
+        assert!(host.core.is_none(), "owned child must still be reaped");
+        assert!(host.last_owned_stop().is_some() && host.stop_unverified());
+        assert_eq!(
+            host.verify_explicit_stop(&DesiredState::default()),
+            Ok(false)
+        );
+        assert_eq!(fs::read(managed.join("ifindex")).unwrap(), b"8\n");
+        assert_eq!(fs::read(managed.join("tun_flags")).unwrap(), b"0x1001\n");
         assert_eq!(host.managed_tuns().unwrap(), 1);
         fs::remove_dir_all(managed).unwrap();
         assert_eq!(host.managed_tuns().unwrap(), 0);
+        assert_eq!(
+            host.verify_explicit_stop(&DesiredState::default()),
+            Ok(false)
+        );
         drop(host);
         fs::remove_dir_all(root).unwrap();
     }
