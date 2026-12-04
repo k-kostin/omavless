@@ -4,8 +4,12 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    if omavless_runtime::product_scope::backup_only() {
-        return ExitCode::FAILURE;
+    if !omavless_runtime::product_scope::developer_operations_enabled() {
+        if omavless_runtime::product_scope::backup_only() {
+            return ExitCode::FAILURE;
+        }
+        eprintln!("OmaVLESS developer actor is unavailable in this build");
+        return ExitCode::from(2);
     }
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let result = if arguments == ["--actor"] {

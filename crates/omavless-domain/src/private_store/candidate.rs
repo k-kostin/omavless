@@ -128,7 +128,9 @@ impl CandidatePrivateStore {
             .find(|profile| profile.id == id)
             .ok_or(PrivateStoreError::ProfileNotFound)?;
         match &profile.credential {
-            PrivateProfileCredential::Uri { .. } => profile.credential.private_export(),
+            PrivateProfileCredential::Uri { .. } | PrivateProfileCredential::BlockedUri { .. } => {
+                profile.credential.private_export()
+            }
             PrivateProfileCredential::WireGuard(profile) => Ok(CandidateProfileExport {
                 format: CandidateExportFormat::WireGuardRecord,
                 bytes: profile
@@ -247,7 +249,7 @@ pub fn migrate_legacy_store_candidate(
     }
     parse_unique_private_json(input).map_err(|_| PrivateStoreError::InvalidJson)?;
     let mut store = parse_private_store(input)?;
-    if store.version == 4 {
+    if store.version >= 4 {
         return Err(PrivateStoreError::Store(StoreError::UnsupportedVersion));
     }
     store.document["version"] = Value::from(4);

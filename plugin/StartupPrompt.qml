@@ -7,10 +7,11 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "I18n.js" as I18n
+import "NativePresentation.js" as NativePresentation
 
 // Login behavior is edited in one focused sheet so the general Settings page
 // can describe the result in a single row.
-Item {
+FocusScope {
   id: prompt
 
   property var profiles: []
@@ -18,6 +19,7 @@ Item {
   property bool routingAvailable: false
   property bool coreReady: false
   property bool nativeContext: false
+  property string applicationStartup: "not_checked"
   property bool busy: false
   property color foreground: Commons.Color.foreground
   property color dim: Qt.darker(foreground, 1.55)
@@ -60,12 +62,19 @@ Item {
     profileChoice = String(source.profileId || "")
     modeChoice = source.mode === "global" ? "global" : "rule"
     visible = true
-    Qt.callLater(function() { prompt.forceActiveFocus() })
+    Qt.callLater(function() { if (prompt.visible) autoConnect.firstControl.forceActiveFocus() })
   }
 
   function dismiss() { visible = false }
 
+  function focusTargets() {
+    var targets = autoConnect.focusTargets.concat(serverChoice.focusTargets)
+    for (var i = 0; i < profileChoices.count; i++) targets.push(profileChoices.itemAt(i))
+    return targets.concat(modeChoiceRow.focusTargets, [setupButton, cancelButton, saveButton])
+  }
+
   Keys.onEscapePressed: canceled()
+  Keys.onPressed: function(event) { NativePresentation.promptTab(event, focusTargets(), startupScroll, profileList) }
 
   Rectangle {
     anchors.fill: parent
@@ -86,6 +95,7 @@ Item {
       MouseArea { anchors.fill: parent; onClicked: {} }
 
       Flickable {
+        id: startupScroll
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -124,6 +134,7 @@ Item {
           }
 
           ChoiceRow {
+            id: autoConnect
             label: prompt.textFor("startup_prompt.autoconnect")
             leftText: prompt.textFor("common.off")
             rightText: prompt.textFor("common.on")
@@ -132,12 +143,25 @@ Item {
             onRightChosen: prompt.enabledChoice = true
           }
 
+          PlainText {
+            visible: prompt.nativeContext && prompt.enabledChoice && prompt.applicationStartup !== "on"
+            width: parent.width
+            text: prompt.textFor(prompt.applicationStartup === "off"
+              ? "native.startup.app_required_off" : "native.startup.app_required_check")
+            textFormat: Text.PlainText
+            color: prompt.applicationStartup === "off" ? prompt.urgent : prompt.dim
+            font.family: prompt.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
           Column {
             width: parent.width
             spacing: Style.space(9)
             visible: prompt.enabledChoice
 
             ChoiceRow {
+              id: serverChoice
               label: prompt.textFor("startup_prompt.server")
               leftText: prompt.textFor("startup.last_used")
               rightText: prompt.textFor("common.choose")
@@ -170,9 +194,12 @@ Item {
                   width: Math.max(0, parent.width - Style.space(16))
                   spacing: Style.space(3)
                   Repeater {
+                    id: profileChoices
                     model: prompt.profiles
                     Button {
                       required property var modelData
+                      focusable: true
+                      Keys.forwardTo: [prompt]
                       width: profileColumn.width
                       text: prompt.safeTooltip(modelData.name)
                       tooltipText: prompt.safeTooltip(modelData.name)
@@ -197,6 +224,7 @@ Item {
             }
 
             ChoiceRow {
+              id: modeChoiceRow
               label: prompt.textFor("startup_prompt.mode")
               leftText: prompt.textFor("mode.full_vpn")
               rightText: prompt.textFor("mode.routing")
@@ -216,7 +244,10 @@ Item {
             }
 
             Button {
+              id: setupButton
               visible: !prompt.coreReady
+              focusable: true
+              Keys.forwardTo: [prompt]
               text: prompt.textFor("startup_prompt.open_mihomo_setup")
               bordered: true
               foreground: prompt.foreground
@@ -233,14 +264,20 @@ Item {
               anchors.right: parent.right
               spacing: Style.space(8)
               Button {
+                id: cancelButton
                 text: prompt.textFor("common.cancel")
+                focusable: true
+                Keys.forwardTo: [prompt]
                 bordered: true
                 foreground: prompt.foreground
                 fontFamily: prompt.fontFamily
                 onClicked: prompt.canceled()
               }
               Button {
+                id: saveButton
                 text: prompt.textFor("common.save")
+                focusable: true
+                Keys.forwardTo: [prompt]
                 bordered: true
                 enabled: prompt.valid && !prompt.busy
                 foreground: enabled ? prompt.foreground : prompt.dim
@@ -263,33 +300,51 @@ Item {
     property string leftText: ""
     property string rightText: ""
     property bool rightSelected: false
+    readonly property Item firstControl: leftChoice
+    readonly property var focusTargets: [leftChoice, rightChoice]
+    readonly property real gap: Style.space(8)
+    readonly property bool stacked: choiceLabel.implicitWidth + gap + choices.naturalWidth > width
     signal leftChosen()
     signal rightChosen()
     width: body.width
-    implicitHeight: Math.max(choiceLabel.implicitHeight, choices.implicitHeight)
+    implicitHeight: stacked ? choiceLabel.implicitHeight + gap + choices.implicitHeight
+      : Math.max(choiceLabel.implicitHeight, choices.implicitHeight)
 
     PlainText {
       id: choiceLabel
       anchors.left: parent.left
-      anchors.verticalCenter: parent.verticalCenter
+      y: choiceRow.stacked ? 0 : (parent.height - height) / 2
+      width: choiceRow.stacked ? parent.width : Math.max(0, parent.width - choices.width - choiceRow.gap)
       text: choiceRow.label
       color: prompt.foreground
       font.family: prompt.fontFamily
       font.pixelSize: Style.font.bodySmall
+      wrapMode: Text.WordWrap
     }
-    Row {
+    Flow {
       id: choices
+      readonly property real naturalWidth: leftChoice.implicitWidth + spacing + rightChoice.implicitWidth
       anchors.right: parent.right
+      y: choiceRow.stacked ? choiceLabel.implicitHeight + choiceRow.gap : (parent.height - height) / 2
+      width: Math.min(parent.width, naturalWidth)
       spacing: Style.space(5)
       Button {
+        id: leftChoice
+        width: Math.min(choices.width, implicitWidth)
         text: choiceRow.leftText
+        focusable: true
+        Keys.forwardTo: [prompt]
         bordered: !choiceRow.rightSelected
         foreground: !choiceRow.rightSelected ? Commons.Color.accent : prompt.dim
         fontFamily: prompt.fontFamily
         onClicked: choiceRow.leftChosen()
       }
       Button {
+        id: rightChoice
+        width: Math.min(choices.width, implicitWidth)
         text: choiceRow.rightText
+        focusable: true
+        Keys.forwardTo: [prompt]
         bordered: choiceRow.rightSelected
         foreground: choiceRow.rightSelected ? Commons.Color.accent : prompt.dim
         fontFamily: prompt.fontFamily

@@ -50,6 +50,20 @@ test('last selection clears hidden profile; disabling can retain a missing recor
  c.nativeSnapshot.profiles=[];assert(c.requestNativeStartup(false,'profile',id,'rule'));
  assert(!c.requestNativeStartup(true,'profile',id,'rule'));
 });
+test('Last requires an actual available server and a saved incompatible row never dispatches',()=>{
+ for(const issue of ['unsupported_field','unsupported_option','unsupported_transport','unsupported_protocol']){
+  const c=context();
+  c.nativeSnapshot.lastProfileId=id;
+  c.nativeSnapshot.profiles[0].compatibilityIssue=issue;
+  assert.equal(c.requestNativeStartup(true,'last','','rule'),false);
+  assert.equal(c.requestNativeStartup(true,'profile',id,'rule'),false);
+  assert.equal(c.nativePending,null);
+ }
+ const c=context();
+ assert.equal(c.requestNativeStartup(true,'last','','rule'),false);
+ c.nativeSnapshot.lastProfileId=id;
+ assert(c.requestNativeStartup(true,'last','','rule'));
+});
 test('closed, stale and failed capability reads never enable controls',()=>{
  for(const change of [c=>c.nativeStartupSettingsVisible=false,c=>c.nativeFactsCurrent=false,c=>c.nativeSnapshot.instanceId='other',c=>c.nativeSnapshot.revision++]){
   const c=context();change(c);c.finishNativeStartupCapability(fence,0,JSON.stringify(frame()));assert.equal(c.nativeStartupCapability,null)

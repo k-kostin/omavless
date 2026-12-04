@@ -23,5 +23,24 @@ test('stale selection revision instance admission and deleted record never displ
  for(const change of [c=>c.nativeDetailsProfileId='',c=>c.nativeDetailsProfileId='two',c=>c.nativeSnapshot.revision++,c=>c.nativeSnapshot.instanceId='new',c=>c.nativeCanAct=false,c=>c.nativeSnapshot.profiles=[]]){const c=context();c.refreshNativeProfileDetails();const p=c._nativeDetailsRead;change(c);c.finishNativeProfileDetails(p,0,frame());assert.equal(c.nativeProfileDetails,null);assert(p.destroyed)}
 });
 test('clear erases metadata, failures never echo raw input',()=>{const c=context();c.refreshNativeProfileDetails();c.finishNativeProfileDetails(c._nativeDetailsRead,1,'private-token');assert.equal(c.nativeProfileDetailsStatus,'failed');c.clearNativeProfileDetails();assert.equal(c.nativeProfileDetails,null);assert.equal(c._nativeDetailsContext,null);assert.equal(c.nativeProfileDetailsStatus,'')});
-test('UI explicit expansion reuses old grid and clears on close/selection',()=>{const p=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8');assert(p.includes('onNativeSelectedProfileChanged: nativeExpandedDetailsId = ""'));assert.match(p,/onPageChanged: \{\s*nativeExpandedDetailsId = ""/);assert(p.includes('onClicked: root.toggleNativeProfileDetails()'));assert(p.includes('DetailPair { label: root.textFor("metric.server"); value: vless.nativeProfileDetails'));const component=source.slice(source.indexOf('id: nativeProfileDetailsComponent'),source.indexOf('id: nativeQrRenderComponent'));assert(component.includes('property Timer watchdog: Timer'));assert(!component.includes('console.'))});
+const panel = fs.readFileSync(__dirname + '/../plugin/Panel.qml', 'utf8');
+test('changing selection closes details and clears QR refusal', () => {
+    const handler = /\bonNativeSelectedProfileChanged:\s*\{([^{}]*)\}/.exec(panel);
+    assert.ok(handler, 'expected Panel.qml selection handler');
+    const state = {nativeExpandedDetailsId: 'previous-profile', nativeQrRefusalCode: 'previous-refusal'};
+
+    vm.runInNewContext(handler[1], state, {timeout: 100});
+
+    assert.equal(state.nativeExpandedDetailsId, '', 'expanded details');
+    assert.equal(state.nativeQrRefusalCode, '', 'QR refusal');
+});
+test('UI explicit expansion reuses old grid and clears on page change', () => {
+    assert.match(panel, /onPageChanged: \{\s*nativeExpandedDetailsId = ""/);
+    assert(panel.includes('onClicked: root.toggleNativeProfileDetails()'));
+    assert(panel.includes('DetailPair { label: root.textFor("metric.server"); value: vless.nativeProfileDetails'));
+    const component = source.slice(source.indexOf('id: nativeProfileDetailsComponent'),
+                                   source.indexOf('id: nativeQrRenderComponent'));
+    assert(component.includes('property Timer watchdog: Timer'));
+    assert(!component.includes('console.'));
+});
 console.log(`${count} native profile-details tests passed`);

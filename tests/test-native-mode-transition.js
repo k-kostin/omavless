@@ -127,7 +127,17 @@ assert(service.includes('if (action === "mode") nativeModeTransition = {instance
 assert(service.includes('if (result && result.ok) nativeModeTransitionTimeout.restart()'))
 assert(service.includes('onTriggered: if (!root.nativePending && !root.nativeActionRunning) root.nativeModeTransition = null'))
 assert(panel.includes('id: nativeModeTransitionCard'))
-assert(panel.includes('root.nativeTransitionKind === "" && !vless.nativeMetadataBusy && root.nativeView.state !== "disconnected"'))
+{
+  const control = panel.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1]
+  const visible = control.match(/visible: ([\s\S]*?)\n\s*text:/)[1]
+  const root = {nativeTransitionKind:'mode',nativeView:{state:'reconnecting',connected:false}}
+  const vless = {nativeCanStop:true,nativeMetadataBusy:false,nativeStopAttempt:null,nativeCanTargetedStop:false}
+  assert.equal(vm.runInNewContext(visible,{root,vless}),false)
+  root.nativeTransitionKind = 'reconnecting'
+  assert.equal(vm.runInNewContext(visible,{root,vless}),true)
+  vless.nativeCanStop = false
+  assert.equal(vm.runInNewContext(visible,{root,vless}),false)
+}
 assert(panel.includes('nativeStatusWaiting ? transitionIcon : nativeView.connected'))
 assert(panel.includes('root.nativeTransitionKind !== "" ? "native.progress.traffic" : "traffic.native_unavailable"'))
 assert(panel.includes('visible: vless.nativeTrafficFresh && root.nativeTransitionKind === ""'))

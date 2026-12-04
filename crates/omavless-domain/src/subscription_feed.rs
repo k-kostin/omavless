@@ -7,11 +7,14 @@
 //! implementation. Only fixed error codes and bounded counts may cross a
 //! public control boundary.
 
+use crate::private_store::blocked_uri;
 use base64::Engine;
 use base64::alphabet;
 use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
 use omavless_profile::canonical::{CanonicalError, parse_canonical};
 pub use omavless_profile::import_reason::{ImportReason, ImportReasons};
+use omavless_profile::vless_canonical::VlessCanonicalError;
+use omavless_profile::vless_query::VlessQueryError;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -54,10 +57,9 @@ impl fmt::Display for SubscriptionFeedError {
         formatter.write_str(match self {
             Self::TooLarge => "Subscription response is too large",
             Self::InvalidUtf8 => "Subscription response is not UTF-8 text",
-            Self::TooManyCandidates => "Subscription contains too many supported links",
-            Self::NoSupportedProfiles | Self::Rejected(_) => {
-                "Subscription contains no supported profiles"
-            }
+            Self::TooManyCandidates => "Subscription contains too many entries",
+            Self::NoSupportedProfiles => "Subscription contains no recognizable server entries",
+            Self::Rejected(_) => "The profile list was not applied",
         })
     }
 }
@@ -212,10 +214,7 @@ impl DecodedSubscriptionFeed {
 }
 
 fn supported_scheme(value: &str) -> bool {
-    matches!(
-        value.to_ascii_lowercase().as_str(),
-        "vless" | "trojan" | "hysteria2" | "hy2" | "tuic"
-    )
+    omavless_profile::Protocol::from_scheme(value).is_some()
 }
 
 fn python_whitespace(character: char) -> bool {
@@ -256,18 +255,24 @@ fn candidates_with_scan_work(
             continue;
         }
         let scheme = &input[start..index];
+        let single_quoted = start
+            .checked_sub(1)
+            .is_some_and(|previous| bytes[previous] == b'\'');
         let mut end = index + 3;
         while end < bytes.len() {
             scan_step();
             let Some(character) = input[end..].chars().next() else {
                 break;
             };
-            if python_whitespace(character) || matches!(character, '"' | '\'' | '<' | '>') {
+            if python_whitespace(character)
+                || matches!(character, '"' | '<' | '>')
+                || (single_quoted && character == '\'')
+            {
                 break;
             }
             end += character.len_utf8();
         }
-        if supported_scheme(scheme) {
+        if blocked_uri::recognized_scheme(scheme) {
             result.push(&input[start..end]);
             if result.len() > MAX_SUBSCRIPTION_CANDIDATES {
                 return Err(SubscriptionFeedError::TooManyCandidates);
@@ -302,14 +307,10 @@ fn decoded_text(input: &str) -> Option<String> {
     Some(text.to_owned())
 }
 
-fn parse_candidate(uri: &str) -> Result<(String, String), CanonicalError> {
-    let canonical = parse_canonical(uri)?;
-    Ok((uri.to_owned(), canonical.subscription_identity()))
-}
-
 /// Decode one already bounded transport body using the legacy raw-or-base64
-/// semantics. Unsupported schemes are ignored. Invalid supported links and
-/// canonical duplicates contribute only to the bounded skipped count.
+/// semantics. Recognizable blocked entries travel with the original URI for
+/// private storage. Unsupported content and byte-identical duplicates count
+/// separately, and discarded input makes the refresh incomplete.
 pub fn decode_subscription_feed(
     body: PrivateSubscriptionBody,
 ) -> Result<DecodedSubscriptionFeed, SubscriptionFeedError> {
@@ -319,44 +320,83 @@ pub fn decode_subscription_feed(
     let text = std::str::from_utf8(body).map_err(|_| SubscriptionFeedError::InvalidUtf8)?;
     let raw_candidates = candidates(text)?;
     let decoded;
-    let candidates = if raw_candidates.is_empty() {
+    let (source, candidates) = if raw_candidates.is_empty() {
         decoded = decoded_text(text);
         match decoded.as_deref() {
-            Some(decoded) => candidates(decoded)?,
-            None => Vec::new(),
+            Some(decoded) => (decoded, candidates(decoded)?),
+            None => (text, Vec::new()),
         }
     } else {
-        raw_candidates
+        (text, raw_candidates)
     };
-    decode_candidates(candidates)
+    let mut unseen = candidates.iter().peekable();
+    let mut unrecognized = 0;
+    // Both iterators borrow the same source. Count unreadable lines without
+    // rescanning candidates or treating two links on one line as two failures.
+    for line in source.lines() {
+        let line_end = line.as_ptr().addr() + line.len();
+        let starts_on_line = |uri: &&&str| uri.as_ptr().addr() < line_end;
+        if unseen.next_if(starts_on_line).is_some() {
+            while unseen.next_if(starts_on_line).is_some() {}
+        } else {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with(['#', ';']) {
+                unrecognized += 1;
+                if candidates.len() + unrecognized > MAX_SUBSCRIPTION_CANDIDATES {
+                    return Err(SubscriptionFeedError::TooManyCandidates);
+                }
+            }
+        }
+    }
+    decode_candidates(candidates, true, unrecognized)
 }
 
 fn decode_candidates(
     candidates: Vec<&str>,
+    store_blocked: bool,
+    unrecognized: usize,
 ) -> Result<DecodedSubscriptionFeed, SubscriptionFeedError> {
     let mut seen = BTreeSet::new();
     let mut entries = Vec::with_capacity(candidates.len());
-    let mut skipped = 0;
+    let mut skipped = unrecognized;
     let mut duplicates = 0;
-    let mut reasons = omavless_profile::import_reason::ImportReasons::default();
+    let mut reasons = ImportReasons::default();
+    let mut local_unsupported_extension = false;
+    for _ in 0..unrecognized {
+        reasons.record(ImportReason::InvalidProfile);
+    }
     for candidate in candidates {
-        match parse_candidate(candidate) {
-            Ok((uri, identity)) if seen.insert(identity.clone()) => {
-                entries.push(PrivateFeedEntry { uri });
-            }
-            Ok(_) => {
-                skipped += 1;
-                duplicates += 1;
-                reasons.record(omavless_profile::import_reason::ImportReason::Duplicate);
+        let identity = match parse_canonical(candidate) {
+            Ok(_) if store_blocked => candidate.to_owned(),
+            Ok(canonical) => canonical.subscription_identity(),
+            Err(error) if store_blocked && blocked_uri::classify(candidate, error).is_some() => {
+                candidate.to_owned()
             }
             Err(error) => {
                 skipped += 1;
-                reasons
-                    .record(omavless_profile::import_reason::ImportReason::from_canonical(error));
+                reasons.record(ImportReason::from_canonical(error));
+                local_unsupported_extension |= !store_blocked
+                    && matches!(
+                        error,
+                        CanonicalError::Vless(VlessCanonicalError::Query(
+                            VlessQueryError::UnsupportedProviderExtension
+                                | VlessQueryError::UnsupportedMultiplexing
+                        ))
+                    );
+                continue;
             }
+        };
+        if seen.insert(identity) {
+            entries.push(PrivateFeedEntry {
+                uri: candidate.to_owned(),
+            });
+        } else {
+            skipped += 1;
+            duplicates += 1;
+            reasons.record(ImportReason::Duplicate);
         }
     }
-    if entries.is_empty() {
+    if entries.is_empty() || local_unsupported_extension {
         if skipped > 0 {
             return Err(SubscriptionFeedError::Rejected(ImportSummary {
                 accepted: 0,
@@ -470,16 +510,17 @@ pub fn decode_local_profile_lines(
             reasons,
         }));
     }
-    let mut feed = match decode_candidates(candidates.iter().map(String::as_str).collect()) {
-        Err(SubscriptionFeedError::Rejected(mut summary)) => {
-            summary.skipped += unsupported;
-            for _ in 0..unsupported {
-                summary.reasons.record(ImportReason::UnsupportedProtocol);
+    let mut feed =
+        match decode_candidates(candidates.iter().map(String::as_str).collect(), false, 0) {
+            Err(SubscriptionFeedError::Rejected(mut summary)) => {
+                summary.skipped += unsupported;
+                for _ in 0..unsupported {
+                    summary.reasons.record(ImportReason::UnsupportedProtocol);
+                }
+                return Err(SubscriptionFeedError::Rejected(summary));
             }
-            return Err(SubscriptionFeedError::Rejected(summary));
-        }
-        other => other?,
-    };
+            other => other?,
+        };
     feed.skipped += unsupported;
     for _ in 0..unsupported {
         feed.reasons
@@ -525,7 +566,7 @@ mod tests {
             PrivateSubscriptionBody::from_bytes(vec![b'a'; MAX_SUBSCRIPTION_FEED_BYTES]).unwrap();
         assert_eq!(
             decode_subscription_feed(body).err().unwrap(),
-            SubscriptionFeedError::NoSupportedProfiles
+            SubscriptionFeedError::Rejected(ImportSummary::rejected(ImportReason::InvalidProfile))
         );
     }
 
@@ -625,13 +666,13 @@ mod tests {
             .counts(),
             SubscriptionFeedCounts {
                 accepted: 1,
-                skipped: 2,
+                skipped: 3,
             }
         );
     }
 
     #[test]
-    fn mixed_feed_explains_each_rejection_without_relaxing_acceptance() {
+    fn mixed_feed_keeps_unsupported_servers_and_counts_invalid_entries() {
         let raw = format!(
             "{URI}\n{URI}\n{}\n{}\nvless://broken",
             URI.replace("#Example", "&fm=secret#Example"),
@@ -645,14 +686,14 @@ mod tests {
             assert_eq!(
                 feed.counts(),
                 SubscriptionFeedCounts {
-                    accepted: 1,
-                    skipped: 4
+                    accepted: 3,
+                    skipped: 2
                 }
             );
             assert_eq!(
                 feed.skip_reasons().value(),
                 serde_json::json!({
-                    "duplicate": 1, "unsupported_field": 1, "unsupported_transport": 1, "invalid_profile": 1
+                    "duplicate": 1, "invalid_profile": 1
                 })
             );
         }
@@ -669,6 +710,69 @@ mod tests {
             summary.value(),
             serde_json::json!({"accepted":0,"duplicates":0,"skipped":2,
             "skipReasons":{"unsupported_protocol":1,"invalid_profile":1}})
+        );
+    }
+
+    #[test]
+    fn subscription_extensions_are_retained_without_relaxing_the_execution_parser() {
+        for (fields, reason) in [
+            ("x-durev-type=private-value", "unsupported_field"),
+            ("x-durev-sni-change=false", "unsupported_field"),
+            ("x-durev-fixed=0", "unsupported_field"),
+            ("x-durev-fixed=keep'original", "unsupported_field"),
+            ("mux=true&muxConcurrency=8", "unsupported_option"),
+            ("mux=false&muxconcurrency=0", "unsupported_option"),
+            ("muxconcurrency=private-value", "unsupported_option"),
+            ("%6dux=true&MUX=false", "unsupported_option"),
+            ("type=raw&x-durev-sni-change=%FF", "unsupported_field"),
+            ("x-durev-fixed=0&network=tcp&mux=true", "unsupported_option"),
+            ("mux=true&network=tcp&x-durev-fixed=0", "unsupported_option"),
+        ] {
+            let bad = URI.replace("#Example", &format!("&{fields}#Example"));
+            let raw = format!("{URI}\n{bad}");
+            for input in [raw.clone(), STANDARD.encode(&raw)] {
+                let body = PrivateSubscriptionBody::from_bytes(input.into_bytes())
+                    .expect("bounded synthetic feed");
+                let feed = decode_subscription_feed(body).unwrap();
+                let summary = feed.import_summary();
+                assert_eq!(
+                    summary.value(),
+                    serde_json::json!({"accepted":2,"duplicates":0,"skipped":0,"skipReasons":{}})
+                );
+                let rows = feed.into_private_uris().collect::<Vec<_>>();
+                assert!(rows == [URI, bad.as_str()], "source URI was changed");
+                let error = parse_canonical(&rows[1]).unwrap_err();
+                assert_eq!(ImportReason::from_canonical(error).code(), reason);
+                let diagnostic = format!("{error} {error:?} {}", summary.value());
+                for private in ["private-value", "192.0.2.1", "11111111", "x-durev-", "mux"] {
+                    assert!(!diagnostic.contains(private));
+                }
+            }
+        }
+        let invalid = URI.replace("#Example", "&mux=true#Example");
+        assert!(matches!(
+            decode_local_profile_lines(&format!("{URI}\n{invalid}")),
+            Err(SubscriptionFeedError::Rejected(_))
+        ));
+    }
+
+    #[test]
+    fn all_incompatible_recognizable_entries_are_saved_but_arbitrary_urls_are_discarded() {
+        let opaque = "ss://aes-128-gcm:synthetic@192.0.2.5:443/?plugin=synthetic#Node";
+        let invalid = "https://example.invalid/path?secret=synthetic";
+        let input = format!("{opaque}\n{invalid}\n{opaque}");
+        let body = PrivateSubscriptionBody::from_bytes(input.into_bytes()).unwrap();
+        let feed = decode_subscription_feed(body).unwrap();
+        assert_eq!(
+            feed.import_summary().value(),
+            serde_json::json!({
+                "accepted": 1, "duplicates": 1, "skipped": 1,
+                "skipReasons": {"duplicate": 1, "invalid_profile": 1}
+            })
+        );
+        assert!(
+            feed.into_private_uris().eq([opaque]),
+            "source URI was changed"
         );
     }
 

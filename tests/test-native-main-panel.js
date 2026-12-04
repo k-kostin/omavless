@@ -10,9 +10,9 @@ const standalone={id:'local',name:'Local',protocol:'vless',subscriptionId:'',fav
 const managed={id:'managed',name:'Match',protocol:'vless',subscriptionId:'sub',favorite:true,missing:false};
 function context(){
   const calls=[];
-  const c=vm.createContext({NativePresentation:presentation,subscriptionSortModes:{},profileFilter:'',nativeProtocolFilter:'',nativeExpanded:{},nativeSelectedProfile:'local',nativeSubscriptionId:'',pendingSubscriptionDelete:null,
+  const c=vm.createContext({NativePresentation:presentation,subscriptionSortModes:{},profileFilter:'',nativeProtocolFilter:'',nativeExpanded:{},nativeSelectedProfile:'local',nativePowerProfileId:'local',nativePendingPowerTarget:null,nativeTransitionKind:'',modalInputActive:false,coreComponentMissing:false,nativeSubscriptionId:'',pendingSubscriptionDelete:null,
     nativeView:{state:'disconnected',connected:false,mode:'rule',lastProfileId:'local',profiles:[standalone,managed],subscriptions:[{id:'sub',name:'Synthetic'}]},
-    vless:{nativeCanAct:true,nativeOwner:true,refreshNativeDesktopCapabilities:()=>calls.push(['desktop-capabilities']),requestNativeAction:(...args)=>calls.push(args),nativeSnapshot:{instanceId:'instance',revision:4}},page:'main',nativeFlick:{contentY:90},
+    vless:{nativeCanAct:true,nativeCanStop:true,nativeOwner:true,refreshNativeDesktopCapabilities:()=>calls.push(['desktop-capabilities']),requestNativeAction:(...args)=>calls.push(args),nativeSnapshot:{instanceId:'instance',revision:4}},page:'main',nativeFlick:{contentY:90},
     nativeCursor:-1,nativeCursorTarget:null,nativeExpandedDetailsId:'',nativeUsageVisit:0,nativeUsageQueued:false,nativeUsageTargetId:'',subscriptionUsagePrompt:{visible:false},nativeSubscriptionUsage:{visible:false,enabled:false},nativeProtocolChoices:{expanded:false,collapse(){this.expanded=false}},nativeProfiles:{itemAt:()=>null},keyCatcher:{forceActiveFocus(){}},Qt:{callLater:f=>f()}});
   c.vless.clearNativeSubscriptionUsage=()=>{c.usageCleared=(c.usageCleared||0)+1};
   c.root=c;c.runtimePanelState='';c.calls=calls;c.textFor=(key,values)=>i18n.translate(key,c.locale||'en',values||{});
@@ -24,7 +24,7 @@ function context(){
   c.safeTooltip=value=>{c.sanitizedTooltip=value;return value;};
   const tooltipStart=source.indexOf('  function nativeSubscriptionToggleTooltip(');
   vm.runInContext(source.slice(tooltipStart,source.indexOf('\n  }',tooltipStart)+4),c);
-  for(const name of ['closeNativeUsage','nativeRecord','nativeActivateProfile','toggleNativeProfileDetails','buildNativeRows','nativeFiltersActive','nativeFilterSummary','nativeAvailableProtocols','reconcileNativeProtocolFilter','collapseNativeProtocolChooser','setNativeProtocolFilter','resetNativeFilters','sortNativeProbeProfiles','sortNativeProbeResults','subscriptionSortMode','toggleNativeSubscription','nativeToggleConnection','openSettings','openSubscriptions','browseNativeSubscription','setNativeCursor','reconcileNativeCursor','moveNativeCursor','activateNativeCursor','requestNativeSubscriptionDelete','editSubscription']){
+  for(const name of ['closeNativeUsage','nativeRecord','nativeActivateProfile','toggleNativeProfileDetails','buildNativeRows','nativeFiltersActive','nativeFilterSummary','nativeAvailableProtocols','reconcileNativeProtocolFilter','collapseNativeProtocolChooser','setNativeProtocolFilter','resetNativeFilters','sortNativeProbeProfiles','sortNativeProbeResults','subscriptionSortMode','toggleNativeSubscription','nativePowerTarget','nativePowerAction','nativeToggleConnection','openSettings','openSubscriptions','browseNativeSubscription','setNativeCursor','reconcileNativeCursor','moveNativeCursor','activateNativeCursor','requestNativeSubscriptionDelete','editSubscription']){
     const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;
     assert(start>=0&&end>start);vm.runInContext(source.slice(start,end),c);
   }
@@ -35,6 +35,29 @@ function context(){
   return c;
 }
 let count=0;function test(name,f){try{f();count++;}catch(e){e.message=name+': '+e.message;throw e;}}
+test('saved incompatible server stays visible without becoming a Connect or global target',()=>{
+  const c=context(), blocked={...managed,compatibilityIssue:'unsupported_option'};
+  c.nativeView.profiles=[standalone,blocked];
+  c.nativeExpanded={sub:true};
+  c.nativePowerProfileId=c.nativeSelectedProfile=blocked.id;
+  assert(c.nativeRows.some(row=>row.kind==='profile'&&row.profile.id===blocked.id));
+  assert.equal(c.nativeActivateProfile(blocked.id),false);
+  assert.equal(c.nativeToggleConnection(),false);
+  assert.equal(c.calls.length,0);
+  const start=source.indexOf('  function nativeSubscriptionCompatibilityText(');
+  assert(start>=0);
+  vm.runInContext(source.slice(start,source.indexOf('\n  }',start)+4),c);
+  for (const locale of ['en','ru']) {
+    c.locale=locale;
+    assert.equal(c.nativeSubscriptionCompatibilityText('sub'),
+      c.textFor('subscription.compatibility.count',{count:1}));
+  }
+  c.nativeView.profiles=[standalone,{...managed,missing:true}];
+  c.nativeView.activeId=managed.id;c.nativeView.connected=true;
+  c.vless.nativeCanAct=false;
+  c.nativeActivateProfile(managed.id);
+  assert.deepEqual(c.calls.pop(),['disconnect','','']);
+});
 test('hidden profile rows never read subscription identity while a refresh status is pending',()=>{
   // QML still evaluates text while visible is false. Execute the real binding,
   // including the active-refresh state reported in #850, without a display.
@@ -314,10 +337,11 @@ test('Subscriptions actions form one compact group and preserve actual targets a
   assert.match(source,/onAction: root.browseNativeSubscription\(nativeSubscriptionRow.modelData.id\)/);
 });
 test('recovery Disconnect follows independent stop admission even when profile metadata failed',()=>{
-  const line=source.split('\n').find(s=>s.includes('id: nativeRecoveryDisconnect;'));
-  const visible=line.match(/visible: (.*?); text:/)[1];
-  const enabled=line.match(/enabled: (.*?); onClicked:/)[1];
+  const control=source.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1];
+  const visible=control.match(/visible: ([\s\S]*?)\n\s*text:/)[1];
+  const enabled=control.match(/enabled: ([^\n]*)/)[1];
   const c=context();c.nativeTransitionKind='';c.vless.nativeMetadataBusy=false;
+  c.vless.nativeStopAttempt=null;c.vless.nativeCanTargetedStop=false;
   c.nativeView.state='unavailable';c.nativeView.connected=false;
   c.vless.nativeSnapshot=null;c.vless.nativeSnapshotFailed=false;c.vless.nativeCanStop=false;
   assert.equal(vm.runInContext(visible,c),false);
@@ -326,10 +350,23 @@ test('recovery Disconnect follows independent stop admission even when profile m
   c.vless.nativeCanStop=true;assert.equal(vm.runInContext(visible,c),true);
   c.vless.nativeSnapshotFailed=false;c.nativeView.state='manualRecoveryRequired';c.vless.nativeCanStop=true;
   assert.equal(vm.runInContext(visible,c),true);assert.equal(vm.runInContext(enabled,c),true);
+  for (const transition of ['starting','reconnecting']) {
+    c.nativeTransitionKind=transition;c.nativeView.state=transition;
+    assert.equal(vm.runInContext(visible,c),true);
+    c.vless.nativeCanStop=false;
+    assert.equal(vm.runInContext(visible,c),false);
+    c.vless.nativeCanStop=true;
+  }
+  c.nativeTransitionKind='stopping';c.nativeView.state='stopping';
+  assert.equal(vm.runInContext(visible,c),false);
   c.vless.nativeCanStop=false;assert.equal(vm.runInContext(enabled,c),false);
   c.nativeTransitionKind='connect';assert.equal(vm.runInContext(visible,c),false);
   c.nativeTransitionKind='';c.nativeView.state='disconnected';assert.equal(vm.runInContext(visible,c),false);
-  assert.match(line,/onClicked: vless.requestNativeAction\("disconnect", "", ""\)/);
+  assert.match(control,/onClicked: vless.requestNativeAction\("disconnect", "", ""\)/);
+  c.nativeTransitionKind='connect';c.vless.nativeCanTargetedStop=true;
+  assert.equal(vm.runInContext(visible,c),true);assert.equal(vm.runInContext(enabled,c),true);
+  c.vless.nativeStopAttempt={state:'accepted'};c.vless.nativeCanTargetedStop=false;
+  assert.equal(vm.runInContext(visible,c),true);assert.equal(vm.runInContext(enabled,c),false);
   assert.equal(c.calls.length,0);
 });
 test('Subscriptions Tab order follows header, recovery, action group and row actions without duplicates',()=>{
@@ -426,7 +463,7 @@ test('one fixed dock uses the explicit selected profile, never the active fallba
   assert.equal(c.nativeActionProfile.id,'local');
   c.nativeSelectedProfile='removed';assert.equal(c.nativeActionProfile,null);
   assert(!source.includes('nativeHeaderQrRecord'));
-  assert(source.includes('onClicked: vless.showQr(nativeProfileActions.record)'));
+  assert(source.includes('onClicked: root.nativeQrRefusalCode = vless.showQr(nativeProfileActions.record)'));
   const dock=source.slice(source.indexOf('id: nativeProfileActions\n'),source.indexOf('AdvancedDiagnostics {'));
   assert(dock.includes('anchors.bottom: nativeAppFooter.visible ? nativeAppFooter.top : parent.bottom'));
   assert(dock.includes('record !== null'));
@@ -461,9 +498,9 @@ test('details dock reveals selected hidden profile without connecting',()=>{
   assert.equal(c.calls.length,0);assert(c.toggleNativeProfileDetails());assert.equal(c.nativeExpandedDetailsId,'');
   c.nativeSelectedProfile='deleted';assert.equal(c.toggleNativeProfileDetails(),false);
 });
-test('power and explicit actions reject removed or missing selections without fallback',()=>{
-  const c=context();c.nativeSelectedProfile='removed';assert.equal(c.nativeToggleConnection(),false);
-  c.nativeSelectedProfile='local';c.nativeView.profiles[0]={...standalone,missing:true};
+test('power never falls back from a removed or missing connection target',()=>{
+  const c=context();c.nativePowerProfileId='removed';assert.equal(c.nativeToggleConnection(),false);
+  c.nativePowerProfileId='local';c.nativeView.profiles[0]={...standalone,missing:true};
   assert.equal(c.nativeToggleConnection(),false);assert.equal(c.calls.length,0);
   c.nativeView.profiles[0]=standalone;c.nativeView.state='reconnecting';
   assert.equal(c.nativeActivateProfile('local'),false);assert.equal(c.calls.length,0);
@@ -521,6 +558,26 @@ test('power toggles only verified connected or disconnected state',()=>{
   c.nativeView.connected=true;c.nativeView.state='connected';c.nativeToggleConnection();assert.deepEqual(c.calls.pop(),['disconnect','','']);
   c.nativeView.connected=false;c.nativeView.state='unavailable';c.nativeToggleConnection();assert.equal(c.calls.length,0);
   c.nativeView.state='disconnected';c.vless.nativeCanAct=false;c.nativeToggleConnection();assert.equal(c.calls.length,0);
+});
+test('one-step reconnect follows confirmed row connection and ignores the editor',()=>{
+  const c=context();
+  c.nativeSelectedProfile='';
+  c.nativePowerProfileId='';
+  assert(c.nativeActivateProfile('local'));
+  assert.deepEqual(c.calls.pop(),['connect','local','rule']);
+  c.nativeView.connected=true;
+  c.nativeView.state='connected';
+  c.nativeView.activeId='local';
+  c.nativeSelectedProfile='managed';
+  assert(c.nativeToggleConnection());
+  assert.deepEqual(c.calls.pop(),['disconnect','','']);
+  c.nativeView.connected=false;
+  c.nativeView.state='disconnected';
+  c.nativeView.activeId='';
+  c.nativeView.lastProfileId='managed';
+  assert(c.nativeToggleConnection());
+  assert.deepEqual(c.calls.pop(),['connect','local','rule']);
+  assert.equal(c.nativeSelectedProfile,'managed');
 });
 test('settings opens and reads helper inventory without runtime mutation, locale reuses existing persistence',()=>{
   const c=context();assert(c.openSettings());assert.equal(c.page,'settings');assert.equal(c.nativeFlick.contentY,0);assert.deepEqual(c.calls,[['desktop-capabilities']]);
@@ -754,8 +811,13 @@ test('main has immediate equal-width mode actions before traffic and profiles',(
     const line=modes.split('\n').find(s=>s.includes('id: '+id+';'));
     assert(line);assert(line.includes('Layout.preferredWidth: 1'));assert(line.includes('focusable: true'));
     assert(line.includes('foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "'+mode+'" ? Commons.Color.accent : root.foreground'));
-    assert(line.includes('enabled: vless.nativeCanAct && root.nativeView.mode !== "'+mode+'"'));
-    assert(line.includes('onClicked: vless.requestNativeAction("mode", "", "'+mode+'")'));
+    if (mode === 'rule') {
+      assert(line.includes('vless.nativeSnapshot.routing.storedPreset === ""'));
+      assert(line.includes('onClicked: root.requestRoutingMode("rule")'));
+    } else {
+      assert(line.includes('enabled: vless.nativeCanAct && root.nativeView.mode !== "'+mode+'"'));
+      assert(line.includes('onClicked: vless.requestNativeAction("mode", "", "'+mode+'")'));
+    }
   }
   assert(!source.includes('nativeModeSetting'));
   assert.match(source,/nativePowerControl, nativeGlobal, nativeRule, nativeDirect/);

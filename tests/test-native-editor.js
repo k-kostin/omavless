@@ -16,7 +16,7 @@ function context(){
     nativeConnectionTransition:null,nativeConnectionTransitionTimeout:{stop(){}},
     _nativeOperationSerial:0,backendPath:'/synthetic/backend.sh',attention:0,finished:0});
   c.root=c;c.nativeEditorAttention=()=>c.attention++;c.editFinished=()=>c.finished++;
-  for(const name of ['nativeEditorContextCurrent','nativeEditorFence','startNativeEditor','finishNativeEditorRead','reopenNativeEditor',
+  for(const name of ['nativeEditorContextCurrent','nativeEditorFence','nativeLocalProfile','startNativeEditor','finishNativeEditorRead','reopenNativeEditor',
     'discardNativeEditor','beginNativeProfileLifecycleTransition','finishNativeEditor','finishNativeEditorAction','reconcileNativeAction','acceptRefreshedNativeState']) {
     const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;
     assert(start>=0&&end>start);vm.runInContext(source.slice(start,end),c);

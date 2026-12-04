@@ -203,9 +203,11 @@ fn run() -> Result<(), CliError> {
         return Err("Reply-loss cut requires the explicit Product selected-set workspace".into());
     }
     if omavless_runtime::product_scope::cli_disabled(&arguments) {
-        return Err(
-            "Restore/development selectors are unavailable in this Backup-only build".into(),
-        );
+        return Err(if omavless_runtime::product_scope::backup_only() {
+            "Restore/development selectors are unavailable in this Backup-only build".into()
+        } else {
+            "OmaVLESS development selectors are unavailable in this build".into()
+        });
     }
     if arguments == ["app", "can-start"] {
         if !omavless_runtime::runtime_relaunch::can_start() {
@@ -485,7 +487,7 @@ fn run() -> Result<(), CliError> {
             "  dns-pair status|prepare-template|select\n                                  inspect or opt in to the reviewed pair while stopped"
         );
         println!("  plugin connect INSTANCE REVISION OPERATION PROFILE rule|global|direct");
-        println!("  plugin disconnect INSTANCE REVISION OPERATION");
+        println!("  plugin disconnect INSTANCE REVISION OPERATION [CONNECT_OPERATION]");
         println!(
             "  plugin quit INSTANCE REVISION OPERATION  confirmed full exit; disables runtime and Omarchy plugin"
         );
@@ -863,18 +865,19 @@ fn run() -> Result<(), CliError> {
             .get(1)
             .and_then(|arg| arg.to_str())
             .is_some_and(|arg| {
-                matches!(
-                    arg,
-                    "profile-replace"
-                        | "onboarding-complete"
-                        | "subscription-add"
-                        | "subscription-update"
-                        | "subscription-delete"
-                        | "subscription-refresh"
-                        | "routing-preset"
-                        | "custom-rule-add"
-                        | "custom-rule-delete"
-                )
+                (arg == "disconnect" && arguments.len() > 5)
+                    || matches!(
+                        arg,
+                        "profile-replace"
+                            | "onboarding-complete"
+                            | "subscription-add"
+                            | "subscription-update"
+                            | "subscription-delete"
+                            | "subscription-refresh"
+                            | "routing-preset"
+                            | "custom-rule-add"
+                            | "custom-rule-delete"
+                    )
             });
     // This classification is valid only before dispatch. After entering the
     // socket client, transport errors remain outcome-unknown. Other actions

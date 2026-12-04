@@ -67,7 +67,10 @@ impl StorePlan for PreparedProfileMutation {
             .map_err(|_| ProfileTransactionError::Store)?;
         match store.managed_connection_compatibility(profile_id) {
             Ok(()) => Ok(true),
-            Err(PrivateStoreError::TypedCredentialRequired) => Ok(false),
+            Err(
+                PrivateStoreError::TypedCredentialRequired
+                | PrivateStoreError::IncompatibleSubscriptionProfile,
+            ) => Ok(false),
             Err(_) => Err(ProfileTransactionError::Store),
         }
     }
@@ -197,7 +200,9 @@ fn lifecycle_error(error: LifecycleError) -> ProfileTransactionError {
         LifecycleError::DnsPairRequired => ProfileTransactionError::DnsPairRequired,
         LifecycleError::UnsupportedProfile => ProfileTransactionError::UnsupportedProfile,
         LifecycleError::State => ProfileTransactionError::Store,
-        LifecycleError::ManualRecoveryRequired => ProfileTransactionError::ManualRecoveryRequired,
+        LifecycleError::ManualRecoveryRequired | LifecycleError::StopCleanupUnverified(_) => {
+            ProfileTransactionError::ManualRecoveryRequired
+        }
         LifecycleError::TransitionFailedRestored => {
             ProfileTransactionError::TransitionFailedRestored
         }

@@ -20,7 +20,7 @@ SPEC.loader.exec_module(PAIR)
 class ProducerWorkflowPathsTests(unittest.TestCase):
     WORKFLOWS = {
         'native-package.yml': '3fa416a1f7ebea2c178b9e8732ff82a47046e362747c5b4e9f3efd586475dd3c',
-        'dns-pair-native-arm64.yml': 'f641dfcd7d30a64311ab09cea2fb267f134bb2c37f2e959c5fe6bcbba77d9c87',
+        'dns-pair-native-arm64.yml': '4c9397ff8fd990f2a4ba0b6cae9b6ce5b37f9ce8c9fbbc53d1d09205e6c8f7fa',
     }
 
     def paths(self, workflow):
@@ -88,6 +88,7 @@ class ProducerWorkflowPathsTests(unittest.TestCase):
                     'tests/installed_native_package.py', 'tests/human_authorization.py',
                     'tests/dns_broker_host/package/build_pair.py',
                     'tests/core_dns_adapter/mihomo-dns-broker.patch',
+                    'tests/core_dns_adapter/mihomo-dns-broker-v1.19.34.patch',
                     'packaging/dns/stage.py']:
                 self.assertTrue(self.triggers(workflow, path), (workflow, path))
         self.assertEqual(self.paths('native-package.yml'), self.paths('dns-pair-native-arm64.yml'))

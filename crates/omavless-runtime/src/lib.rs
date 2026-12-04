@@ -76,6 +76,7 @@ pub mod auxiliary_core;
 mod batch_scheduler;
 #[allow(dead_code)]
 mod conditional_close_candidate;
+mod connect_cancellation;
 mod connection_overview;
 mod connection_rows;
 mod connection_test;
@@ -115,6 +116,7 @@ pub mod long_operation;
 pub mod long_operation_protocol;
 mod managed_pair;
 pub mod managed_selection;
+mod managed_stop_fence;
 mod managed_template;
 mod managed_traffic_receipt;
 #[cfg(feature = "t4-manager-actor-service")]
@@ -155,6 +157,7 @@ mod restore_old_stopped;
 #[cfg(feature = "t4-manager-actor-service")]
 pub mod restore_recovery_preview;
 mod route_check_protocol;
+mod route_policy_readback;
 mod route_probe;
 mod routing_preset;
 pub mod routing_read_protocol;
@@ -341,6 +344,7 @@ pub struct RuntimeServer {
     // remote completion, before disconnecting and sealing new admission.
     quit_gate: Arc<RwLock<bool>>,
     quit_requested: AtomicBool,
+    connect_cancellation: connect_cancellation::Slot,
     _owner: OwnerLock,
 }
 
@@ -722,6 +726,7 @@ trait NativeRuntimeOwner: Send {
     fn mutate(
         &mut self,
         request: &Value,
+        cancellation: &connect_cancellation::Slot,
     ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError>;
     fn preflight_remote_subscription(
         &mut self,
@@ -866,14 +871,18 @@ fn profile_list_json(projection: &omavless_domain::private_store::StoreListProje
         .profiles()
         .iter()
         .map(|profile| {
-            json!({
+            let mut item = json!({
                 "id": profile.id(),
                 "name": profile.name(),
                 "protocol": profile.protocol().as_str(),
                 "subscriptionId": profile.subscription_id(),
                 "missing": profile.missing(),
                 "favorite": profile.favorite()
-            })
+            });
+            if let Some(reason) = profile.compatibility_issue() {
+                item["compatibilityIssue"] = reason.code().into();
+            }
+            item
         })
         .collect::<Vec<_>>();
     json!({
@@ -1553,7 +1562,15 @@ where
     fn mutate(
         &mut self,
         request: &Value,
+        cancellation: &connect_cancellation::Slot,
     ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
+        if request["method"] == "connection.connect" {
+            return native_dispatch::respond_to_socket_connect(
+                self.owner.batch_coordinator(),
+                request,
+                cancellation,
+            );
+        }
         if request["method"] == "startup.configure" && !self.owner.login_ready() {
             return error_response(
                 request["id"].as_str().unwrap_or("invalid"),
@@ -1688,6 +1705,7 @@ impl RuntimeServer {
             statistics: std::sync::OnceLock::new(),
             quit_gate: Arc::new(RwLock::new(false)),
             quit_requested: AtomicBool::new(false),
+            connect_cancellation: connect_cancellation::Slot::default(),
             _owner: owner,
         })
     }
@@ -2436,6 +2454,11 @@ impl RuntimeServer {
         &self,
         request: &Value,
     ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
+        if request["method"] == "plugin.action"
+            && request["params"].get("targetOperationId").is_some()
+        {
+            return self.dispatch_addressed_stop(request);
+        }
         #[cfg(feature = "developer-conditional-close")]
         if developer_connection_close::METHODS
             .contains(&request["method"].as_str().unwrap_or_default())
@@ -2521,7 +2544,12 @@ impl RuntimeServer {
                             .as_u64()
                             .is_some_and(|revision| revision != owner.revision())
                     {
-                        return dispatch_native(request, &self.instance_id, owner.as_mut());
+                        return dispatch_native(
+                            request,
+                            &self.instance_id,
+                            owner.as_mut(),
+                            &self.connect_cancellation,
+                        );
                     }
                 }
             }
@@ -2557,10 +2585,42 @@ impl RuntimeServer {
         }
         match &mut *dispatcher {
             RuntimeDispatcher::ReadOnly => dispatch_read_only(request, &self.instance_id),
-            RuntimeDispatcher::Native(owner) => {
-                dispatch_native(request, &self.instance_id, owner.as_mut())
-            }
+            RuntimeDispatcher::Native(owner) => dispatch_native(
+                request,
+                &self.instance_id,
+                owner.as_mut(),
+                &self.connect_cancellation,
+            ),
         }
+    }
+
+    fn dispatch_addressed_stop(
+        &self,
+        request: &Value,
+    ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
+        let id = request["id"].as_str().unwrap_or("invalid");
+        let action = match plugin_action::parse(request) {
+            Ok(action) => action,
+            Err(error) => return error_response(id, 0, error.stable_code(), false, None),
+        };
+        let revision = action.canonical["params"]["expectedRevision"]
+            .as_u64()
+            .unwrap_or(0);
+        if action.instance != self.instance_id {
+            return error_response(id, revision, StableErrorCode::DaemonRestarting, false, None);
+        }
+        let Some(target) = action.target_operation else {
+            return error_response(id, revision, StableErrorCode::InvalidArgument, false, None);
+        };
+        if !self.connect_cancellation.request(&target, revision) {
+            return error_response(id, revision, StableErrorCode::Conflict, false, None);
+        }
+        success_response(
+            id,
+            revision,
+            json!({"schemaVersion":1,"instanceId":self.instance_id,
+            "operationId":action.operation,"action":"disconnect","targetOperationId":target,"accepted":true}),
+        )
     }
 
     fn dispatch_ping(
@@ -3186,6 +3246,7 @@ fn dispatch_native(
     request: &Value,
     instance_id: &str,
     owner: &mut dyn NativeRuntimeOwner,
+    cancellation: &connect_cancellation::Slot,
 ) -> std::result::Result<Value, omavless_control_protocol::ProtocolError> {
     let id = request["id"].as_str().unwrap_or("invalid");
     let method = request["method"].as_str().unwrap_or_default();
@@ -3419,19 +3480,27 @@ fn dispatch_native(
                     None,
                 );
             }
-            let mut response = owner.mutate(&action.canonical)?;
+            let mut response = owner.mutate(&action.canonical, cancellation)?;
             if response["ok"] == true {
                 let summary = response["result"].get("importSummary").cloned();
+                let stop_graceful = response["result"]
+                    .get("stopGraceful")
+                    .and_then(Value::as_bool);
                 response["result"] = json!({"schemaVersion":1, "instanceId":instance_id,
                     "operationId":action.operation, "action":action.action, "applied":true});
                 if let Some(summary) = summary {
                     response["result"]["importSummary"] = summary;
                 }
+                if let Some(graceful) = stop_graceful {
+                    response["result"]["stopGraceful"] = Value::Bool(graceful);
+                }
             }
             omavless_control_protocol::validate_response(&response)?;
             return Ok(response);
         }
-        _ if NATIVE_MUTATION_METHODS.contains(&method) => return owner.mutate(request),
+        _ if NATIVE_MUTATION_METHODS.contains(&method) => {
+            return owner.mutate(request, cancellation);
+        }
         _ => return error_response(id, revision, StableErrorCode::UnknownMethod, false, None),
     };
     success_response(id, revision, result)
@@ -3466,8 +3535,13 @@ pub fn call_semantic_lifecycle(paths: &RuntimePaths, method: &str, params: Value
 pub fn call_plugin_action(paths: &RuntimePaths, params: Value) -> Result<Value> {
     let request = make_request("plugin-client", "plugin.action", params.clone())
         .map_err(|_| RuntimeError::Protocol)?;
-    plugin_action::parse(&request).map_err(|_| RuntimeError::Protocol)?;
-    call_with_timeout(paths, "plugin.action", params, Duration::from_secs(120))
+    let action = plugin_action::parse(&request).map_err(|_| RuntimeError::Protocol)?;
+    let timeout = if action.target_operation.is_some() {
+        IO_TIMEOUT
+    } else {
+        Duration::from_secs(120)
+    };
+    call_with_timeout(paths, "plugin.action", params, timeout)
 }
 
 enum ResponseDelivery {
@@ -3676,8 +3750,12 @@ mod tests {
         fresh_calls: Arc<AtomicUsize>,
         fresh_result: std::result::Result<lifecycle::NativeLocalObservation, HostStepError>,
         on_fresh: Option<Box<dyn FnMut() + Send>>,
+        on_start: Option<Box<dyn FnMut() -> std::result::Result<(), HostStepError> + Send>>,
+        on_commit: Option<Box<dyn FnMut() -> std::result::Result<(), HostStepError> + Send>>,
         connection_details_payload: Option<Value>,
         statistics_off: Option<native_host::StatsOffContext>,
+        stop_outcome: Option<core::StopOutcome>,
+        stop_cleanup_unverified: bool,
     }
 
     struct BlockingTransport {
@@ -3847,6 +3925,9 @@ mod tests {
         fn start_prepared(&mut self) -> std::result::Result<(), HostStepError> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             self.lifecycle_effects.fetch_add(1, Ordering::Relaxed);
+            if let Some(hook) = self.on_start.as_mut() {
+                hook()?;
+            }
             self.observation = OwnedObservation {
                 service_active: true,
                 controller_ready: true,
@@ -3860,6 +3941,9 @@ mod tests {
         fn commit_prepared(&mut self) -> std::result::Result<(), HostStepError> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             self.lifecycle_effects.fetch_add(1, Ordering::Relaxed);
+            if let Some(hook) = self.on_commit.as_mut() {
+                hook()?;
+            }
             Ok(())
         }
 
@@ -3873,7 +3957,14 @@ mod tests {
                 tun_count: 0,
                 active_profile_matches: false,
             };
+            if self.stop_cleanup_unverified {
+                return Err(HostStepError::Stop);
+            }
             Ok(())
+        }
+
+        fn last_owned_stop(&self) -> Option<core::StopOutcome> {
+            self.stop_outcome
         }
 
         fn discard_prepared(&mut self) -> std::result::Result<(), HostStepError> {
@@ -4160,7 +4251,11 @@ mod tests {
             fresh_result: Err(HostStepError::Observation),
             connection_details_payload: None,
             statistics_off: None,
+            stop_outcome: None,
+            stop_cleanup_unverified: false,
             on_fresh: None,
+            on_start: None,
+            on_commit: None,
             route_config: if route {
                 let path = config.join("route.yaml");
                 fs::write(&path, b"synthetic-config").unwrap();
@@ -4213,12 +4308,18 @@ mod tests {
     fn traffic_statistics_real_ipc_controls_reconcile_two_clients_and_never_touch_lifecycle() {
         let base = temporary_base("stats-ipc");
         let (mut owner, _, calls) = native_owner_fixture(&base);
-        let proc = base.join("stats-proc");
+        let config = base.join("stats-scope-config");
         let sys = base.join("stats-sys");
-        fs::create_dir(&proc).unwrap();
+        fs::create_dir(&config).unwrap();
         fs::create_dir(&sys).unwrap();
+        let template = config.join("route-template.yaml");
+        fs::write(&template, b"tun:\n  enable: true\n  device: Meta\n").unwrap();
+        fs::set_permissions(&template, fs::Permissions::from_mode(0o600)).unwrap();
+        let foreign = sys.join("foreign-tun");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("tun_flags"), b"0x1001\n").unwrap();
         owner.batch_coordinator().host_mut().statistics_off = Some(
-            native_host::StatsOffContext::fixture(proc, sys, base.join("absent-controller")),
+            native_host::StatsOffContext::fixture(config, sys, base.join("absent-controller")),
         );
         let paths = RuntimePaths::below(&base.join("runtime"));
         let server =
@@ -4399,12 +4500,12 @@ mod tests {
         use traffic_statistics::{State, admission::Admission};
         let base = temporary_base("stats-admit-owner");
         let (mut owner, _, _) = native_owner_fixture(&base);
-        let proc = base.join("stats-proc");
+        let config = base.join("stats-scope-config");
         let sys = base.join("stats-sys");
-        fs::create_dir(&proc).unwrap();
+        fs::create_dir(&config).unwrap();
         fs::create_dir(&sys).unwrap();
         owner.batch_coordinator().host_mut().statistics_off = Some(
-            native_host::StatsOffContext::fixture(proc, sys, base.join("absent-controller")),
+            native_host::StatsOffContext::fixture(config, sys, base.join("absent-controller")),
         );
         let server = RuntimeServer::bind_with_owner_factory(
             RuntimePaths::below(&base.join("runtime")),
@@ -6013,7 +6114,34 @@ mod tests {
     #[cfg(feature = "product-private-restore")]
     fn product_restore_socket_refuses_every_developer_restore_route_before_parsing() {
         let base = temporary_base("product-restore-dev-refusal");
-        let server = RuntimeServer::bind(RuntimePaths::below(&base)).unwrap();
+        let (mut owner, cutover, calls) = native_owner_fixture(&base);
+        let effects = Arc::clone(&owner.batch_coordinator().host_mut().lifecycle_effects);
+        let before_effects = effects.load(Ordering::Relaxed);
+        let before_calls = calls.load(Ordering::Relaxed);
+        let store = base.join("config/profiles.json");
+        let desired = base.join("state/omavless/desired.json");
+        let before_store = fs::read(&store).unwrap();
+        let before_desired = fs::read(&desired).unwrap();
+        let server = RuntimeServer::bind_with_owner_factory(
+            RuntimePaths::below(&base.join("runtime")),
+            move |_| Ok(owner),
+        )
+        .unwrap();
+        let capabilities = make_request("caps", "capabilities.get", json!({})).unwrap();
+        let before = server.dispatch(&capabilities).unwrap();
+        assert_eq!(before["revision"], 0);
+        assert_eq!(before["result"]["runtimeOwnership"], true);
+        assert!(
+            before["result"]["methods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|method| {
+                    method
+                        .as_str()
+                        .is_some_and(|name| !name.starts_with("developer."))
+                })
+        );
         for method in [
             "developer.restore_current",
             "developer.backup_current",
@@ -6047,8 +6175,17 @@ mod tests {
                 response["error"]["code"], "capability_unavailable",
                 "{method}"
             );
+            assert_eq!(response["error"]["retryable"], false);
+            assert_eq!(response["revision"], before["revision"]);
         }
-        assert!(!base.join("config").exists());
+        assert_eq!(server.dispatch(&capabilities).unwrap(), before);
+        assert_eq!(calls.load(Ordering::Relaxed), before_calls);
+        assert_eq!(effects.load(Ordering::Relaxed), before_effects);
+        assert_eq!(fs::read(store).unwrap(), before_store);
+        assert_eq!(fs::read(desired).unwrap(), before_desired);
+        assert!(!crate::restore_staging_candidate::staging_pending_at(
+            &cutover.state_directory
+        ));
         drop(server);
         fs::remove_dir_all(base).unwrap();
     }
@@ -6784,6 +6921,80 @@ mod tests {
     }
 
     #[test]
+    fn verified_forced_stop_replays_over_the_socket_without_repeating_cleanup() {
+        check_stop_socket(false, false);
+    }
+
+    #[test]
+    fn unverified_forced_stop_replays_as_recovery_required_at_committed_off_revision() {
+        check_stop_socket(false, true);
+    }
+
+    #[test]
+    fn unverified_orderly_stop_preserves_graceful_exit_and_replays_recovery() {
+        check_stop_socket(true, true);
+    }
+
+    fn check_stop_socket(graceful: bool, unverified: bool) {
+        let base = temporary_base("stop-replay");
+        let (mut owner, _, calls) = native_owner_fixture(&base);
+        let host = owner.batch_coordinator().host_mut();
+        host.stop_outcome = Some(core::StopOutcome { graceful });
+        host.stop_cleanup_unverified = unverified;
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker = thread::spawn(move || server.serve(Some(5)).unwrap());
+
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = &hello["result"]["instanceId"];
+        let started = call_plugin_action(
+            &paths,
+            json!({"instanceId":instance,
+            "expectedRevision":hello["revision"],"operationId":"start-stop-replay",
+            "action":"connect","profileId":PROFILE_ID,"mode":"rule"}),
+        )
+        .unwrap();
+        assert_eq!(started["ok"], true);
+        let stop = json!({"instanceId":instance,"expectedRevision":started["revision"],
+            "operationId":"original-stop","action":"disconnect"});
+        let applied = call_plugin_action(&paths, stop.clone()).unwrap();
+        let after = calls.load(Ordering::Relaxed);
+        let replay = call_plugin_action(&paths, stop.clone()).unwrap();
+        let mut stale = stop;
+        stale["operationId"] = json!("different-stop");
+        let rejected = call_plugin_action(&paths, stale).unwrap();
+        worker.join().unwrap();
+        let desired = crate::desired::read_desired(
+            &DesiredPaths::below(&base.join("state")),
+            Uid::current().as_raw(),
+        )
+        .unwrap();
+        fs::remove_dir_all(base).unwrap();
+
+        assert!(!desired.connected);
+        assert_eq!(
+            applied["revision"],
+            started["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(applied["ok"], !unverified);
+        if unverified {
+            assert_eq!(applied["error"]["code"], "manual_recovery_required");
+            assert_eq!(
+                applied["error"]["details"],
+                json!({"stopGraceful":graceful})
+            );
+            assert_eq!(replay["error"], applied["error"]);
+        } else {
+            assert_eq!(applied["result"]["stopGraceful"], graceful);
+            assert_eq!(replay["result"], applied["result"]);
+        }
+        assert_eq!(replay["revision"], applied["revision"]);
+        assert_eq!(rejected["error"]["code"], "conflict");
+        assert_eq!(calls.load(Ordering::Relaxed), after);
+    }
+
+    #[test]
     fn semantic_lifecycle_wait_is_bounded_and_method_specific() {
         for method in [
             "connection.connect",
@@ -6808,6 +7019,354 @@ mod tests {
             Err(RuntimeError::Protocol)
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn revision_bound_socket_stop_cannot_interrupt_a_dispatcher_owned_connect() {
+        use std::io::Read;
+        use std::sync::mpsc::sync_channel;
+        for reconnect in [false, true] {
+            let base = temporary_base("serial-stop");
+            let (mut owner, _, _) = native_owner_fixture(&base);
+            let (entered_tx, entered_rx) = sync_channel(1);
+            let (release_tx, release_rx) = sync_channel(1);
+            let mut first_start = true;
+            owner.batch_coordinator().host_mut().on_start = Some(Box::new(move || {
+                if std::mem::take(&mut first_start) && reconnect {
+                    return Ok(());
+                }
+                entered_tx.send(()).map_err(|_| HostStepError::Start)?;
+                release_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| HostStepError::Start)
+            }));
+            let paths = RuntimePaths::below(&base.join("runtime"));
+            let server =
+                RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+            let worker =
+                thread::spawn(move || server.serve(Some(4 + usize::from(reconnect))).unwrap());
+            let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+            let instance = &hello["result"]["instanceId"];
+            let revision = if reconnect {
+                let first = call_plugin_action(
+                    &paths,
+                    json!({"instanceId":instance,
+                    "expectedRevision":hello["revision"],"operationId":"first-connect",
+                    "action":"connect","profileId":PROFILE_ID,"mode":"rule"}),
+                )
+                .unwrap();
+                assert_eq!(first["ok"], true);
+                first["revision"].as_u64().unwrap()
+            } else {
+                hello["revision"].as_u64().unwrap()
+            };
+            let connect = json!({"instanceId":instance,"expectedRevision":revision,
+                "operationId":"held-connect","action":"connect","profileId":PROFILE_ID,
+                "mode":"global"});
+            let sender_paths = paths.clone();
+            let original =
+                thread::spawn(move || call_plugin_action(&sender_paths, connect).unwrap());
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+            let stop = make_request(
+                "queued-stop",
+                "plugin.action",
+                json!({
+                    "instanceId":instance,"expectedRevision":revision,"operationId":"queued-stop",
+                    "action":"disconnect"
+                }),
+            )
+            .unwrap();
+            let mut peer = UnixStream::connect(&paths.socket).unwrap();
+            let frame = encode_request(&stop).unwrap();
+            write_unary_frame(&mut peer, &frame, FrameKind::Request).unwrap();
+            peer.shutdown(std::net::Shutdown::Write).unwrap();
+            peer.set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            let before_release = peer.read(&mut [0u8]);
+            release_tx.send(()).unwrap();
+            assert!(before_release.is_err_and(|error| {
+                matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                )
+            }));
+            let started = original.join().unwrap();
+            assert_eq!(started["ok"], true);
+            assert_eq!(started["revision"], revision + 1);
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let stale = decode_response(&read_unary_frame(&mut peer, FrameKind::Response).unwrap())
+                .unwrap();
+            assert_eq!(stale["error"]["code"], "conflict");
+            assert_eq!(stale["revision"], started["revision"]);
+
+            let stopped = call_plugin_action(
+                &paths,
+                json!({"instanceId":instance,
+                "expectedRevision":started["revision"],"operationId":"fresh-stop",
+                "action":"disconnect"}),
+            )
+            .unwrap();
+            assert_eq!(stopped["ok"], true);
+            assert_eq!(stopped["revision"], revision + 2);
+            worker.join().unwrap();
+            fs::remove_dir_all(base).unwrap();
+        }
+    }
+
+    #[test]
+    fn addressed_stop_is_admitted_while_the_original_connect_owns_dispatch() {
+        check_addressed_stop(false, false);
+    }
+
+    #[test]
+    fn addressed_stop_of_reconnect_never_restores_the_old_tunnel_and_reconciles_a_lost_reply() {
+        check_addressed_stop(true, false);
+    }
+
+    #[test]
+    fn reconnect_with_unverified_forced_stop_replays_recovery_without_starting_again() {
+        for action in ["connect", "mode"] {
+            check_unverified_forced_reconnect(action);
+        }
+    }
+
+    fn check_unverified_forced_reconnect(action: &str) {
+        let base = temporary_base("forced-reconnect");
+        let (mut owner, _, _) = native_owner_fixture(&base);
+        let host = owner.batch_coordinator().host_mut();
+        let effects = Arc::clone(&host.lifecycle_effects);
+        host.stop_outcome = Some(core::StopOutcome { graceful: false });
+        host.stop_cleanup_unverified = true;
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker = thread::spawn(move || server.serve(Some(5)).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = hello["result"]["instanceId"].as_str().unwrap();
+        let connected = call_plugin_action(&paths, json!({
+            "instanceId":instance,"expectedRevision":hello["revision"],
+            "operationId":"first-connect","action":"connect","profileId":PROFILE_ID,"mode":"rule"
+        })).unwrap();
+        assert_eq!(connected["ok"], true);
+        let before = effects.load(Ordering::Relaxed);
+        let mut request = json!({
+            "instanceId":instance,"expectedRevision":connected["revision"],
+            "operationId":"forced-reconnect","action":action,"mode":"global"
+        });
+        if action == "connect" {
+            request["profileId"] = json!(PROFILE_ID);
+        }
+        let rejected = call_plugin_action(&paths, request.clone()).unwrap();
+        assert_eq!(rejected["error"]["code"], "manual_recovery_required");
+        assert_eq!(rejected["error"]["details"], json!({"stopGraceful":false}));
+        assert_eq!(
+            rejected["revision"],
+            connected["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(effects.load(Ordering::Relaxed), before + 1);
+        assert_eq!(call_plugin_action(&paths, request).unwrap(), rejected);
+        assert_eq!(effects.load(Ordering::Relaxed), before + 1);
+        let status = call(&paths, "runtime.observation", json!({})).unwrap();
+        assert_eq!(status["result"]["manualRecoveryRequired"], true);
+        worker.join().unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn addressed_stop_with_unverified_cleanup_preserves_forced_outcome_and_recovery() {
+        check_addressed_stop(false, true);
+    }
+
+    fn check_addressed_stop(reconnect: bool, unverified: bool) {
+        use std::sync::mpsc::sync_channel;
+        let base = temporary_base("addressed-stop");
+        let (mut owner, _, _) = native_owner_fixture(&base);
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let host = owner.batch_coordinator().host_mut();
+        let effects = Arc::clone(&host.lifecycle_effects);
+        let starts = Arc::new(AtomicUsize::new(0));
+        let start_count = Arc::clone(&starts);
+        host.stop_outcome = Some(core::StopOutcome {
+            graceful: !unverified,
+        });
+        host.stop_cleanup_unverified = unverified;
+        host.on_start = Some(Box::new(move || {
+            if start_count.fetch_add(1, Ordering::Relaxed) == 0 && reconnect {
+                return Ok(());
+            }
+            entered_tx.send(()).map_err(|_| HostStepError::Start)?;
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| HostStepError::Start)
+        }));
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker =
+            thread::spawn(move || server.serve(Some(10 + 2 * usize::from(reconnect))).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = hello["result"]["instanceId"].as_str().unwrap();
+        let mut revision = hello["revision"].as_u64().unwrap();
+        if reconnect {
+            let first = call_plugin_action(
+                &paths,
+                json!({"instanceId":instance,
+                "expectedRevision":revision,"operationId":"first-connect","action":"connect",
+                "profileId":PROFILE_ID,"mode":"rule"}),
+            )
+            .unwrap();
+            assert_eq!(first["ok"], true);
+            revision = first["revision"].as_u64().unwrap();
+        }
+        let connect = json!({"instanceId":instance,"expectedRevision":revision,
+            "operationId":"held-connect","action":"connect","profileId":PROFILE_ID,"mode":"global"});
+        let mut original = UnixStream::connect(&paths.socket).unwrap();
+        let request = make_request("original", "plugin.action", connect.clone()).unwrap();
+        let frame = encode_request(&request).unwrap();
+        write_unary_frame(&mut original, &frame, FrameKind::Request).unwrap();
+        original.shutdown(std::net::Shutdown::Write).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let before = effects.load(Ordering::Relaxed);
+        let desired_paths = DesiredPaths::below(&base.join("state"));
+        let uid = Uid::current().as_raw();
+        let pending_bytes = crate::desired::read_desired(&desired_paths, uid).unwrap();
+        assert!(pending_bytes.connected);
+        let rev_arg = revision.to_string();
+        let args = [
+            "plugin",
+            "disconnect",
+            instance,
+            &rev_arg,
+            "addressed-stop",
+            "held-connect",
+        ]
+        .map(std::ffi::OsString::from);
+        let stop = plugin_action::cli_params(&args, None).unwrap().unwrap();
+        for (field, value, code) in [
+            ("instanceId", json!("old-daemon"), "daemon_restarting"),
+            ("expectedRevision", json!(revision + 1), "conflict"),
+            ("targetOperationId", json!("different-connect"), "conflict"),
+            (
+                "targetDigest",
+                json!("forged-client-digest"),
+                "invalid_argument",
+            ),
+        ] {
+            let mut denied = stop.clone();
+            denied[field] = value;
+            let response =
+                call_with_timeout(&paths, "plugin.action", denied, Duration::from_secs(1)).unwrap();
+            assert_eq!(response["error"]["code"], code);
+        }
+        let accepted = call_plugin_action(&paths, stop.clone()).unwrap();
+        let duplicate = call_plugin_action(&paths, stop.clone()).unwrap();
+        assert_eq!(effects.load(Ordering::Relaxed), before);
+        assert_eq!(
+            crate::desired::read_desired(&desired_paths, uid).unwrap(),
+            pending_bytes
+        );
+        assert_eq!(accepted["revision"], revision);
+        assert_eq!(
+            accepted["result"],
+            json!({"schemaVersion":1,"instanceId":instance,
+            "operationId":"addressed-stop","action":"disconnect","targetOperationId":"held-connect","accepted":true})
+        );
+        assert_eq!(duplicate["error"]["code"], "conflict");
+
+        let original = if reconnect {
+            drop(original);
+            None
+        } else {
+            Some(original)
+        };
+        release_tx.send(()).unwrap();
+        let terminal = if let Some(mut peer) = original {
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            decode_response(&read_unary_frame(&mut peer, FrameKind::Response).unwrap()).unwrap()
+        } else {
+            call_plugin_action(&paths, connect.clone()).unwrap()
+        };
+        let effects_after_cleanup = effects.load(Ordering::Relaxed);
+        let replay = call_plugin_action(&paths, connect).unwrap();
+        let late = call_plugin_action(&paths, stop).unwrap();
+        let desired_after = crate::desired::read_desired(&desired_paths, uid).unwrap();
+        let store: Value =
+            serde_json::from_slice(&fs::read(base.join("config/profiles.json")).unwrap()).unwrap();
+        worker.join().unwrap();
+        fs::remove_dir_all(base).unwrap();
+        assert!(!desired_after.connected);
+        assert!(desired_after.profile_id.is_empty());
+        if reconnect {
+            assert_eq!(store["activeId"], "");
+            assert_eq!(store["lastId"], PROFILE_ID);
+        }
+        assert_eq!(starts.load(Ordering::Relaxed), 1 + usize::from(reconnect));
+        assert_eq!(terminal["revision"], revision + 1);
+        assert_eq!(
+            terminal["error"]["code"],
+            if unverified {
+                "manual_recovery_required"
+            } else {
+                "cancelled"
+            }
+        );
+        assert_eq!(
+            terminal["error"]["details"],
+            json!({"stopGraceful":!unverified})
+        );
+        assert_eq!(replay["revision"], terminal["revision"]);
+        assert_eq!(replay["error"], terminal["error"]);
+        assert_eq!(late["error"]["code"], "conflict");
+        assert_eq!(effects.load(Ordering::Relaxed), effects_after_cleanup);
+    }
+
+    #[test]
+    fn addressed_stop_after_commit_linearization_requires_fresh_ordinary_disconnect() {
+        use std::sync::mpsc::sync_channel;
+        let base = temporary_base("commit-wins");
+        let (mut owner, _, _) = native_owner_fixture(&base);
+        let (entered_tx, entered_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        owner.batch_coordinator().host_mut().on_commit = Some(Box::new(move || {
+            entered_tx.send(()).map_err(|_| HostStepError::Commit)?;
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|_| HostStepError::Commit)
+        }));
+        let paths = RuntimePaths::below(&base.join("runtime"));
+        let server =
+            RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
+        let worker = thread::spawn(move || server.serve(Some(5)).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = &hello["result"]["instanceId"];
+        let revision = &hello["revision"];
+        let connect = json!({"instanceId":instance,"expectedRevision":revision,
+            "operationId":"commit-wins","action":"connect","profileId":PROFILE_ID,"mode":"rule"});
+        let sender = paths.clone();
+        let original = thread::spawn(move || call_plugin_action(&sender, connect).unwrap());
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let stop = json!({"instanceId":instance,"expectedRevision":revision,
+            "operationId":"late-stop","action":"disconnect","targetOperationId":"commit-wins"});
+        let refused = call_plugin_action(&paths, stop.clone()).unwrap();
+        release_tx.send(()).unwrap();
+        let connected = original.join().unwrap();
+        assert_eq!(refused["error"]["code"], "conflict");
+        assert_eq!(connected["ok"], true);
+        assert_eq!(
+            call_plugin_action(&paths, stop).unwrap()["error"]["code"],
+            "conflict"
+        );
+        let ordinary = call_plugin_action(
+            &paths,
+            json!({"instanceId":instance,"expectedRevision":connected["revision"],
+            "operationId":"fresh-stop","action":"disconnect"}),
+        )
+        .unwrap();
+        assert_eq!(ordinary["ok"], true);
+        worker.join().unwrap();
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -8979,7 +9538,11 @@ mod tests {
                 fresh_result: Err(HostStepError::Observation),
                 connection_details_payload: None,
                 statistics_off: None,
+                stop_outcome: None,
+                stop_cleanup_unverified: false,
                 on_fresh: None,
+                on_start: None,
+                on_commit: None,
                 route_config: None,
                 observation: OwnedObservation {
                     service_active: false,
@@ -9102,6 +9665,8 @@ mod tests {
     fn batch_real_http_and_private_socket_preserve_success_cancel_and_error_boundaries() {
         use std::io::{Read, Write};
         use std::net::TcpListener;
+
+        const BLOCKED_URI: &str = "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp&fm=private-token#Managed";
         for (method, outcome) in [
             ("subscriptions.refresh_all", "success"),
             ("subscriptions.refresh_all", "cancel"),
@@ -9111,11 +9676,14 @@ mod tests {
             ("subscriptions.refresh_selected", "cancel"),
             ("subscriptions.refresh_selected", "error"),
             ("subscriptions.refresh_selected", "revoked"),
+            ("subscriptions.refresh_selected", "blocked"),
             ("subscriptions.refresh_selected", "rejected"),
         ] {
             let base = temporary_base("batch-http-socket");
-            let (owner, cutover, calls) = native_owner_fixture(&base);
+            let (mut owner, cutover, calls) = native_owner_fixture(&base);
             let host_calls = calls.load(Ordering::Relaxed);
+            let effects = Arc::clone(&owner.batch_coordinator().host_mut().lifecycle_effects);
+            let baseline_effects = effects.load(Ordering::Relaxed);
             let store = base.join("config/profiles.json");
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
@@ -9157,12 +9725,13 @@ mod tests {
                 }
                 arrived_tx.send(()).unwrap();
                 release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                let body = if outcome == "rejected" {
-                    "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp&fm=private-token#Managed"
-                } else if outcome == "error" {
-                    "synthetic-private-error"
-                } else {
-                    "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp#Managed"
+                let body = match outcome {
+                    "blocked" => BLOCKED_URI,
+                    "rejected" => "vless://malformed-private",
+                    "error" => "synthetic-private-error",
+                    _ => {
+                        "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?security=none&type=tcp#Managed"
+                    }
                 };
                 let status = if outcome == "error" {
                     "503 Unavailable"
@@ -9236,12 +9805,16 @@ mod tests {
                 assert!(std::time::Instant::now() < deadline);
                 thread::sleep(Duration::from_millis(5));
             };
+            let saved = matches!(outcome, "success" | "blocked");
             let expected = match outcome {
-                "success" => "succeeded",
+                "success" | "blocked" => "succeeded",
                 "cancel" => "cancelled",
                 _ => "failed",
             };
-            assert_eq!(terminal["result"]["operation"]["state"], expected);
+            assert_eq!(
+                terminal["result"]["operation"]["state"], expected,
+                "{method}/{outcome}"
+            );
             assert_eq!(terminal["result"]["operation"]["method"], method);
             assert_eq!(terminal["result"]["operation"]["progress"]["total"], 1);
             if selected {
@@ -9253,11 +9826,14 @@ mod tests {
                 );
             }
             if outcome == "rejected" {
+                let error = &terminal["result"]["operation"]["error"];
+                assert_eq!(error["code"], "invalid_argument");
                 assert_eq!(
-                    terminal["result"]["operation"]["error"]["details"]["importReasons"],
-                    json!({"unsupported_field":1})
+                    error["details"]["importReasons"],
+                    json!({"invalid_profile":1})
                 );
             }
+            let published = fs::read(&store).unwrap();
             let replay = call(&paths, method, start_params).unwrap();
             if outcome == "revoked" {
                 assert_eq!(replay["error"]["code"], "capability_unavailable");
@@ -9265,25 +9841,68 @@ mod tests {
                 assert_eq!(replay["result"], terminal["result"]);
             }
             if let Some(sibling) = sibling {
-                let after: Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+                let after: Value = serde_json::from_slice(&published).unwrap();
                 assert_eq!(after["subscriptions"][1], sibling);
                 assert!(!terminal.to_string().contains(&target));
             }
+            assert_eq!(calls.load(Ordering::Relaxed), host_calls);
+            let blocked_connect = if outcome == "blocked" {
+                assert_eq!(
+                    terminal["result"]["operation"]["importSummary"],
+                    json!({"accepted":1,"duplicates":0,"skipped":0,"skipReasons":{}})
+                );
+                let document: Value = serde_json::from_slice(&published).unwrap();
+                assert_eq!(document["version"], 5);
+                let blocked = document["profiles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| {
+                        row["subscriptionId"] == target
+                            && row["blockedReason"] == "unsupported_field"
+                    })
+                    .expect("batch should retain the blocked row");
+                assert!(
+                    blocked["uri"] == BLOCKED_URI,
+                    "batch rewrote the original URI"
+                );
+                let reply = call(
+                    &paths,
+                    "connection.connect",
+                    json!({
+                        "profileId":blocked["id"], "mode":"global",
+                        "operationId":"blocked-batch-link", "expectedRevision":1
+                    }),
+                )
+                .unwrap();
+                assert_eq!(reply["error"]["code"], "core_rejected");
+                assert_eq!(reply["revision"], 1);
+                Some(reply)
+            } else {
+                None
+            };
             for private in [
                 "synthetic-feed",
                 "synthetic-private-error",
+                "malformed-private",
+                "private-token",
                 "vless://",
                 "192.0.2.",
                 "Managed",
             ] {
                 assert!(!terminal.to_string().contains(private));
+                assert!(!replay.to_string().contains(private));
+                if let Some(reply) = &blocked_connect {
+                    assert!(!reply.to_string().contains(private));
+                }
             }
-            assert_eq!(fs::read(&store).unwrap() == before, outcome != "success");
-            assert_eq!(
-                terminal["revision"],
-                if outcome == "success" { 1 } else { 0 }
+            assert!(
+                fs::read(&store).unwrap() == published,
+                "replay or blocked connect changed the store"
             );
-            assert_eq!(calls.load(Ordering::Relaxed), host_calls);
+            assert_eq!(published == before, !saved, "{method}/{outcome}");
+            assert_eq!(terminal["revision"], usize::from(saved));
+            assert_eq!(effects.load(Ordering::Relaxed), baseline_effects);
             stop.store(true, Ordering::Release);
             worker.join().unwrap();
             http.join().unwrap();
@@ -9670,6 +10289,300 @@ mod tests {
     }
 
     #[test]
+    fn c2_subscription_socket_saves_mixed_rows_and_only_connects_supported_entries() {
+        use omavless_domain::subscription_feed::PrivateSubscriptionBody;
+        use subscription_transport::SubscriptionTransportError;
+
+        type FeedResult = std::result::Result<PrivateSubscriptionBody, SubscriptionTransportError>;
+        const GOOD: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=tcp#Supported";
+        const VARIANT: &str = "vless://22222222-2222-4222-8222-222222222222@fixture.invalid:443?security=none&type=raw#Variant";
+        fn blocked() -> [String; 2] {
+            let base = GOOD.split_once('#').unwrap().0;
+            [
+                format!("{base}&mux=true&muxConcurrency=8#North%20Edge"),
+                format!(
+                    "{base}&x-durev-fixed=private-extension-value#%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0"
+                ),
+            ]
+        }
+        struct MixedFeed(AtomicUsize);
+        impl subscription_transport::SubscriptionTransport for MixedFeed {
+            fn fetch(&self, _: &str) -> FeedResult {
+                let [mux, extension] = blocked();
+                let tail = if self.0.fetch_add(1, Ordering::Relaxed) == 2 {
+                    "vless://malformed-private"
+                } else {
+                    VARIANT
+                };
+                PrivateSubscriptionBody::from_bytes(
+                    format!("{GOOD}\n{mux}\n{extension}\n{tail}\n{GOOD}").into_bytes(),
+                )
+                .map_err(|_| SubscriptionTransportError::Unavailable)
+            }
+        }
+        impl subscription_batch_work::BudgetedSubscriptionTransport for MixedFeed {
+            fn fetch_with_budget(&self, url: &str, _: Duration) -> FeedResult {
+                subscription_transport::SubscriptionTransport::fetch(self, url)
+            }
+        }
+
+        let base = tempfile::tempdir().unwrap();
+        let (mut owner, _, _) = native_owner_fixture(base.path());
+        let effects = Arc::clone(&owner.batch_coordinator().host_mut().lifecycle_effects);
+        let store = base.path().join("config/profiles.json");
+        let paths = RuntimePaths::below(&base.path().join("runtime"));
+        let mut server = RuntimeServer::bind(paths.clone()).unwrap();
+        server.register_native_owner(owner, MixedFeed(AtomicUsize::new(0)));
+        let worker = thread::spawn(move || server.serve(Some(10)).unwrap());
+        let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+        let instance = &hello["result"]["instanceId"];
+        let mut revision = hello["revision"].as_u64().unwrap();
+        let assert_public = |stage, response: &Value| {
+            let public = response.to_string();
+            for (index, private) in [
+                "fixture.invalid",
+                "22222222",
+                "private-feed-token",
+                "private-extension-value",
+                "x-durev-fixed",
+                "muxConcurrency",
+                "malformed-private",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert!(
+                    !public.contains(private),
+                    "private subscription data in {stage} response (marker {index})"
+                );
+            }
+        };
+        for (action, extra) in [
+            (
+                "subscription-add",
+                json!({"name":"New","url":"https://feed.invalid/private-feed-token"}),
+            ),
+            (
+                "subscription-update",
+                json!({"subscriptionId":SUBSCRIPTION_ID,"name":"Changed","url":"https://feed.invalid/private-feed-token/update"}),
+            ),
+            (
+                "subscription-refresh",
+                json!({"subscriptionId":SUBSCRIPTION_ID}),
+            ),
+        ] {
+            let mut params = json!({"instanceId":instance,
+                "operationId":action,"expectedRevision":revision,"action":action});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let response = call_plugin_action(&paths, params).unwrap();
+            revision += 1;
+            assert_eq!(response["ok"], true);
+            assert_eq!(response["revision"], revision);
+            let partial = action == "subscription-refresh";
+            let summary = &response["result"]["importSummary"];
+            assert_eq!(summary["accepted"], if partial { 3 } else { 4 });
+            assert_eq!(summary["duplicates"], 1);
+            assert_eq!(summary["skipped"], usize::from(partial));
+            assert_public(action, &response);
+            let document: Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+            assert_eq!(document["version"], 5);
+            let [mux, extension] = blocked();
+            for uri in [GOOD, VARIANT, mux.as_str(), extension.as_str()] {
+                assert!(
+                    document["profiles"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row["uri"] == uri
+                            && (action == "subscription-add"
+                                || row["subscriptionId"] == SUBSCRIPTION_ID)),
+                    "subscription URI was lost or rewritten"
+                );
+            }
+        }
+        let listed = call(&paths, "profiles.list", json!({})).unwrap();
+        assert_eq!(listed["ok"], true);
+        assert_public("profiles.list", &listed);
+        let members = listed["result"]["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["subscriptionId"] == SUBSCRIPTION_ID)
+            .collect::<Vec<_>>();
+        assert_eq!(members.len(), 4);
+        let mux = members
+            .iter()
+            .find(|row| row["compatibilityIssue"] == "unsupported_option")
+            .unwrap();
+        assert_eq!(mux["name"], "North Edge · Changed");
+        assert!(
+            members
+                .iter()
+                .any(|row| row["compatibilityIssue"] == "unsupported_field"
+                    && row["name"] == "Москва · Changed")
+        );
+        let good = members
+            .iter()
+            .find(|row| row.get("compatibilityIssue").is_none() && row["missing"] == false)
+            .unwrap();
+        assert!(
+            members
+                .iter()
+                .any(|row| row.get("compatibilityIssue").is_none() && row["missing"] == true)
+        );
+        let exported = call(
+            &paths,
+            "profiles.export",
+            json!({"profileId":mux["id"],"purpose":"file"}),
+        )
+        .unwrap();
+        assert_eq!(exported["ok"], true);
+        assert!(
+            exported["result"]["content"] == blocked()[0],
+            "explicit export lost original URI"
+        );
+
+        let before = fs::read(&store).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o644)).unwrap();
+        let failed = call_plugin_action(&paths, json!({"instanceId":instance,
+            "operationId":"unsafe-write","expectedRevision":revision,"action":"subscription-refresh",
+            "subscriptionId":SUBSCRIPTION_ID})).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["revision"], revision);
+        assert_public("unsafe refresh", &failed);
+        assert!(fs::read(&store).unwrap() == before, "refusal mutated store");
+        let effects_before = effects.load(Ordering::Relaxed);
+        let refused = call(
+            &paths,
+            "connection.connect",
+            json!({"profileId":mux["id"],
+            "mode":"global","operationId":"blocked-link","expectedRevision":revision}),
+        )
+        .unwrap();
+        assert_eq!(refused["error"]["code"], "core_rejected");
+        assert_eq!(refused["revision"], revision);
+        assert_public("blocked connect", &refused);
+        assert_eq!(effects.load(Ordering::Relaxed), effects_before);
+        assert!(
+            fs::read(&store).unwrap() == before,
+            "blocked connect mutated store"
+        );
+        let connected = call(
+            &paths,
+            "connection.connect",
+            json!({"profileId":good["id"],
+            "mode":"global","operationId":"supported-link","expectedRevision":revision}),
+        )
+        .unwrap();
+        assert_eq!(connected["ok"], true);
+        assert_eq!(connected["revision"], revision + 1);
+        assert_public("supported connect", &connected);
+        assert!(effects.load(Ordering::Relaxed) > effects_before);
+        let disconnected = call(
+            &paths,
+            "connection.disconnect",
+            json!({
+            "operationId":"stop-supported-link","expectedRevision":revision+1}),
+        )
+        .unwrap();
+        assert_eq!(disconnected["ok"], true);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn c2_v5_startup_socket_reports_saved_preference_until_explicit_write() {
+        use omavless_domain::private_store::{
+            IncomingSubscriptionProfile, SubscriptionMutation, SubscriptionMutationContext,
+            apply_subscription_mutation, parse_private_store,
+        };
+        const BLOCKED: &str = "50000000-0000-4000-8000-000000000001";
+        const URI: &str = "vless://11111111-1111-4111-8111-111111111111@192.0.2.1:443?security=none&type=tcp&mux=true#Saved";
+        let base = tempfile::tempdir().unwrap();
+        let (mut owner, _, _) = native_owner_fixture(base.path());
+        owner.set_test_login_ready(true);
+        let store = base.path().join("config/profiles.json");
+        let subscribed = apply_subscription_mutation(
+            &fs::read_to_string(&store).unwrap(),
+            SubscriptionMutation::Update {
+                subscription_id: SUBSCRIPTION_ID.into(),
+                name: "Synthetic feed".into(),
+                url: "https://example.invalid/synthetic-source".into(),
+                entries: vec![IncomingSubscriptionProfile {
+                    uri: URI.into(),
+                    new_id: BLOCKED.into(),
+                }],
+                updated_at: 20,
+            },
+            SubscriptionMutationContext::default(),
+        )
+        .unwrap();
+        let mut saved: Value = serde_json::from_slice(subscribed.payload()).unwrap();
+        saved["startup"] =
+            json!({"enabled":true,"target":"profile","profileId":BLOCKED,"mode":"global"});
+        let saved_bytes = serde_json::to_vec(&saved).unwrap();
+        fs::write(&store, &saved_bytes).unwrap();
+        let parsed = parse_private_store(std::str::from_utf8(&saved_bytes).unwrap()).unwrap();
+        assert!(
+            crate::login_intent::plan_login_intent(
+                crate::login_intent::LoginTrigger::FirstLogin,
+                &DesiredState::default(),
+                &parsed,
+            )
+            .is_err()
+        );
+
+        let paths = RuntimePaths::below(&base.path().join("runtime"));
+        let mut server = RuntimeServer::bind(paths.clone()).unwrap();
+        server.register_native_owner(owner, PanickingBatchTransport);
+        let worker = thread::spawn(move || server.serve(Some(4)).unwrap());
+        let before = call(&paths, "ui.snapshot", json!({})).unwrap();
+        assert_eq!(before["revision"], 0);
+        assert_eq!(before["result"]["startup"]["enabled"], true);
+        assert_eq!(before["result"]["startup"]["profileId"], BLOCKED);
+        assert!(
+            fs::read(&store).unwrap() == saved_bytes,
+            "cold read changed saved file"
+        );
+        let disable = call(
+            &paths,
+            "startup.configure",
+            json!({
+                "enabled":false,"target":"profile","profileId":BLOCKED,"mode":"global",
+                "operationId":"disable-v5-login","expectedRevision":0,
+            }),
+        )
+        .unwrap();
+        assert_eq!(disable["ok"], true);
+        assert_eq!(disable["revision"], 1);
+        let disabled_bytes = fs::read(&store).unwrap();
+        let disabled: Value = serde_json::from_slice(&disabled_bytes).unwrap();
+        saved["startup"]["enabled"] = json!(false);
+        assert!(disabled == saved, "unexpected profile or settings write");
+        let noop = call(
+            &paths,
+            "startup.configure",
+            json!({
+                "enabled":false,"target":"profile","profileId":BLOCKED,"mode":"global",
+                "operationId":"disable-v5-login-again","expectedRevision":1,
+            }),
+        )
+        .unwrap();
+        assert_eq!(noop["ok"], true);
+        assert_eq!(noop["revision"], 1);
+        let after = call(&paths, "ui.snapshot", json!({})).unwrap();
+        assert_eq!(after["result"]["startup"]["enabled"], false);
+        assert!(
+            fs::read(&store).unwrap() == disabled_bytes,
+            "no-op changed saved file"
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn plugin_remote_subscriptions_fence_before_fetch_and_release_owner_during_http() {
         let base = temporary_base("plugin-remote-subscriptions");
         let (owner, _, _) = native_owner_fixture(&base);
@@ -9762,13 +10675,26 @@ mod tests {
 
         // Real loopback HTTP and private unary sockets, but a fake lifecycle
         // host: never send an adversarial feed to the installed daemon/TUN.
-        for method in [
+        for (method, over_limit) in [
             "subscriptions.add",
             "subscriptions.update",
             "subscriptions.refresh",
             "subscriptions.usage",
             "subscriptions.refresh_all",
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|method| [(method, false), (method, true)])
+        {
+            let body_len = omavless_domain::subscription_feed::MAX_SUBSCRIPTION_FEED_BYTES
+                + usize::from(over_limit);
+            // Usage deliberately maps an unusable feed to the same neutral
+            // unavailable result as a transport failure.
+            let parser_rejection = !over_limit && method != "subscriptions.usage";
+            let code = if parser_rejection {
+                "invalid_argument"
+            } else {
+                "subscription_unavailable"
+            };
             let base = temporary_base("max-feed");
             let (owner, _, host_calls) = native_owner_fixture(&base);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -9808,15 +10734,25 @@ mod tests {
                 }
                 arrived_tx.send(()).unwrap();
                 release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                let body =
-                    vec![b'a'; omavless_domain::subscription_feed::MAX_SUBSCRIPTION_FEED_BYTES];
+                let body = vec![b'a'; body_len];
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 )
                 .unwrap();
-                stream.write_all(&body).unwrap();
+                if let Err(error) = stream.write_all(&body) {
+                    // The declared over-limit reply can be refused before the
+                    // server finishes writing the body.
+                    assert!(
+                        over_limit
+                            && matches!(
+                                error.kind(),
+                                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                            )
+                    );
+                }
+                listener
             });
             let paths = RuntimePaths::below(&base.join("runtime"));
             let mut server = RuntimeServer::bind(paths.clone()).unwrap();
@@ -9843,28 +10779,66 @@ mod tests {
                 _ => json!({"subscriptionId":SUBSCRIPTION_ID,"operationId":"max-feed"}),
             };
             let request_paths = paths.clone();
-            let request = thread::spawn(move || call(&request_paths, method, params).unwrap());
+            let first_params = params.clone();
+            let request =
+                thread::spawn(move || call(&request_paths, method, first_params).unwrap());
             arrived_rx.recv_timeout(Duration::from_secs(3)).unwrap();
             assert_eq!(call(&paths, "status.get", json!({})).unwrap()["ok"], true);
             let started = Instant::now();
             release_tx.send(()).unwrap();
             let result = request.join().unwrap();
-            if method == "subscriptions.refresh_all" {
+            let terminal = if method == "subscriptions.refresh_all" {
                 assert_eq!(result["ok"], true);
                 let poll = json!({"instanceId":instance,"operationId":"max-feed"});
                 loop {
                     let response = call(&paths, "operations.get", poll.clone()).unwrap();
-                    if response["result"]["operation"]["state"] == "failed" {
-                        break;
+                    let operation = &response["result"]["operation"];
+                    if matches!(
+                        operation["state"].as_str(),
+                        Some("succeeded" | "failed" | "cancelled")
+                    ) {
+                        assert_eq!(
+                            operation["state"], "failed",
+                            "{method}, over_limit={over_limit}"
+                        );
+                        assert_eq!(operation["outcomeRevision"], 0);
+                        break response;
                     }
                     assert!(started.elapsed() < Duration::from_secs(3));
                     thread::sleep(Duration::from_millis(5));
                 }
             } else {
                 assert_eq!(result["ok"], false);
-                assert_eq!(result["error"]["code"], "subscription_unavailable");
+                result
+            };
+            let error = if method == "subscriptions.refresh_all" {
+                &terminal["result"]["operation"]["error"]
+            } else {
+                &terminal["error"]
+            };
+            assert_eq!(error["code"], code, "{method}, over_limit={over_limit}");
+            if parser_rejection {
+                assert_eq!(
+                    error["details"]["importReasons"],
+                    json!({"invalid_profile":1})
+                );
+            } else {
+                assert!(error.get("details").is_none());
             }
+            assert_eq!(terminal["revision"], 0);
             assert!(started.elapsed() < Duration::from_secs(3));
+
+            let listener = http.join().unwrap();
+            if method != "subscriptions.usage" {
+                let replay = call(&paths, method, params).unwrap();
+                for key in ["ok", "revision", "result", "error"] {
+                    assert_eq!(replay[key], terminal[key], "{method}, replay {key}");
+                }
+                assert_eq!(
+                    listener.accept().unwrap_err().kind(),
+                    io::ErrorKind::WouldBlock
+                );
+            }
             assert_eq!(fs::read(&store).unwrap(), before);
             assert_eq!(
                 call(&paths, "status.get", json!({})).unwrap()["revision"],
@@ -9881,9 +10855,8 @@ mod tests {
                 true
             );
             for private in ["synthetic-feed", "vless://", &url] {
-                assert!(!result.to_string().contains(private));
+                assert!(!terminal.to_string().contains(private));
             }
-            http.join().unwrap();
             stop.store(true, Ordering::Release);
             worker.join().unwrap();
             fs::remove_dir_all(base).unwrap();

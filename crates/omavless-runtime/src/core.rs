@@ -19,7 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_PATH_BYTES: usize = 4096;
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 // Only tests with an explicit observation scope retain evidence. Release
 // expansion is the same fixed error; never emit private OS/process details.
@@ -37,6 +37,7 @@ pub enum CoreError {
     SpawnFailed,
     ExitedBeforeReady,
     ReadinessTimedOut,
+    ReadinessCancelled,
     StopFailed,
 }
 
@@ -47,6 +48,7 @@ impl fmt::Display for CoreError {
             Self::SpawnFailed => "Mihomo child could not be started",
             Self::ExitedBeforeReady => "Mihomo child exited before becoming ready",
             Self::ReadinessTimedOut => "Mihomo child did not become ready in time",
+            Self::ReadinessCancelled => "Mihomo readiness wait was cancelled",
             Self::StopFailed => "Mihomo child could not be stopped",
         })
     }
@@ -56,6 +58,8 @@ impl std::error::Error for CoreError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StopOutcome {
+    /// Managed core: a verified normal shutdown of the running child.
+    /// A known abnormal exit also yields false, even without our SIGKILL.
     pub graceful: bool,
 }
 
@@ -105,6 +109,14 @@ pub struct OwnedCore {
     diagnostics: crate::core_diagnostics::Capture,
     conditional_lifetime: Option<Arc<crate::conditional_close_candidate::Lifetime>>,
     read_lifetime: Arc<ReadLifetime>,
+    stop_forced: bool,
+    managed_stop: Option<ManagedStop>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManagedStop {
+    Pending,
+    Attempted,
 }
 
 impl OwnedCore {
@@ -144,7 +156,13 @@ impl OwnedCore {
             diagnostics,
             conditional_lifetime: None,
             read_lifetime: Arc::new(ReadLifetime::default()),
+            stop_forced: false,
+            managed_stop: None,
         })
+    }
+
+    pub(crate) fn require_managed_stop(&mut self) {
+        self.managed_stop = Some(ManagedStop::Pending);
     }
 
     pub(crate) fn diagnostic_reader(&self) -> crate::core_diagnostics::DiagnosticReader {
@@ -222,15 +240,25 @@ impl OwnedCore {
     }
 
     pub fn wait_ready(&mut self, timeout: Duration) -> Result<(), CoreError> {
-        self.wait_for(timeout, None)
+        self.wait_for(timeout, None, &|| false)
     }
 
+    #[cfg(test)]
     pub(crate) fn wait_configured(
         &mut self,
         timeout: Duration,
         expected: &ConfigReadiness,
     ) -> Result<(), CoreError> {
-        self.wait_for(timeout, Some(expected))
+        self.wait_configured_interruptible(timeout, expected, &|| false)
+    }
+
+    pub(crate) fn wait_configured_interruptible(
+        &mut self,
+        timeout: Duration,
+        expected: &ConfigReadiness,
+        stop_requested: &dyn Fn() -> bool,
+    ) -> Result<(), CoreError> {
+        self.wait_for(timeout, Some(expected), stop_requested)
     }
 
     pub(crate) fn configured_ready(&self, timeout: Duration, expected: &ConfigReadiness) -> bool {
@@ -245,12 +273,16 @@ impl OwnedCore {
         &mut self,
         timeout: Duration,
         expected: Option<&ConfigReadiness>,
+        stop_requested: &dyn Fn() -> bool,
     ) -> Result<(), CoreError> {
         if timeout.is_zero() || timeout > Duration::from_secs(120) {
             return Err(CoreError::InvalidArgument);
         }
         let deadline = Instant::now() + timeout;
         loop {
+            if stop_requested() {
+                return Err(CoreError::ReadinessCancelled);
+            }
             if !self.running()? {
                 return Err(CoreError::ExitedBeforeReady);
             }
@@ -268,7 +300,8 @@ impl OwnedCore {
                     } else {
                         // Startup-only correction; configured_ready remains a
                         // read-only observation and cannot change selectors.
-                        self.running()?
+                        !stop_requested()
+                            && self.running()?
                             && self.pid().is_some_and(|pid| {
                                 expected.restore_selection(
                                     &self.controller_socket,
@@ -284,6 +317,9 @@ impl OwnedCore {
                 }
                 None => self.controller_ready(budget).unwrap_or(false),
             };
+            if stop_requested() {
+                return Err(CoreError::ReadinessCancelled);
+            }
             if ready && Instant::now() < deadline {
                 return if self.running()? {
                     Ok(())
@@ -299,13 +335,29 @@ impl OwnedCore {
         if timeout.is_zero() || timeout > Duration::from_secs(60) {
             return Err(CoreError::InvalidArgument);
         }
+        self.stop_until(Instant::now() + timeout)
+    }
+
+    pub(crate) fn stop_until(&mut self, deadline: Instant) -> Result<StopOutcome, CoreError> {
+        let start = Instant::now();
+        let timeout = deadline.saturating_duration_since(start);
+        if timeout.is_zero() || timeout > Duration::from_secs(60) {
+            return Err(CoreError::InvalidArgument);
+        }
+        let managed = self.managed_stop.is_some();
+        if self.managed_stop == Some(ManagedStop::Attempted) {
+            return Err(CoreError::StopFailed);
+        }
+        if managed {
+            self.managed_stop = Some(ManagedStop::Attempted);
+        }
         self.read_lifetime.revoke();
         if let Some(lifetime) = &self.conditional_lifetime {
             lifetime.revoke();
         }
         // Establish that this is still our unreaped child before signalling.
         // No path in OwnedCore reaps before group cleanup succeeds.
-        let _ = self.running()?;
+        let was_running = self.running()?;
         let Some(pid) = self.pid() else {
             return Err(stop_failure!(ChildIdentity, None));
         };
@@ -317,11 +369,15 @@ impl OwnedCore {
         {
             return Err(stop_failure!(ProcessGroup, None));
         }
-        kill(Pid::from_raw(-pid), Signal::SIGTERM)
-            .map_err(|_error| stop_failure!(TermSignal, Some(_error as i32)))?;
-        let deadline = Instant::now() + timeout;
-        let grace_deadline = Instant::now() + timeout.mul_f32(0.8);
-        let mut forced = false;
+        if !managed
+            || was_running
+            || crate::core_group::group_has_live_members(Path::new("/proc"), pid)
+                .map_err(|_| stop_failure!(InventoryRoot, None))?
+        {
+            kill(Pid::from_raw(-pid), Signal::SIGTERM)
+                .map_err(|_error| stop_failure!(TermSignal, Some(_error as i32)))?;
+        }
+        let grace_deadline = start + timeout.mul_f32(0.8);
         let mut empty_observations = 0;
         while Instant::now() < deadline {
             if !self.running()?
@@ -333,11 +389,17 @@ impl OwnedCore {
                     let Some(child) = self.child.as_mut() else {
                         return Err(stop_failure!(Reap, None));
                     };
-                    child
+                    let status = child
                         .wait()
                         .map_err(|_error| stop_failure!(Reap, _error.raw_os_error()))?;
                     self.child.take();
-                    return Ok(StopOutcome { graceful: !forced });
+                    // The pinned managed core handles TERM in Go and exits
+                    // successfully after shutdown. An earlier exit, a signal
+                    // or nonzero status cannot stand in for that path.
+                    return Ok(StopOutcome {
+                        graceful: !self.stop_forced
+                            && (!managed || (was_running && status.success())),
+                    });
                 }
             } else {
                 empty_observations = 0;
@@ -347,7 +409,7 @@ impl OwnedCore {
                 // cannot address a recycled PGID. Repeat for late-forked helpers.
                 kill(Pid::from_raw(-pid), Signal::SIGKILL)
                     .map_err(|_error| stop_failure!(KillSignal, Some(_error as i32)))?;
-                forced = true;
+                self.stop_forced = true;
             }
             thread::sleep(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
         }
@@ -359,7 +421,9 @@ impl OwnedCore {
 
 impl Drop for OwnedCore {
     fn drop(&mut self) {
-        if self.child.is_some() {
+        // Managed children are stopped by the host that owns the durable
+        // fence and can verify cleanup. Drop here cannot repeat that attempt.
+        if self.child.is_some() && self.managed_stop.is_none() {
             let _ = self.stop(Duration::from_secs(2));
         }
     }
@@ -721,6 +785,34 @@ mod tests {
     }
 
     #[test]
+    fn term_resistant_owned_child_is_reaped_with_a_forced_stop_outcome() {
+        let root = root("forced-stop");
+        let executable = script(&root, "trap '' TERM\n: > \"$2/ready\"\nexec sleep 60");
+        let mut core = OwnedCore::spawn(
+            &executable,
+            &root,
+            &config(&root),
+            &root.join("unused.sock"),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !root.join("ready").is_file() {
+            assert!(
+                Instant::now() < deadline,
+                "test child did not install its TERM handler"
+            );
+            thread::sleep(POLL_INTERVAL);
+        }
+        assert_eq!(
+            core.stop(Duration::from_secs(1)),
+            Ok(StopOutcome { graceful: false }),
+        );
+        assert!(core.pid().is_none());
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn actual_child_pid_managed_ready_and_extended_stop_budget_are_enforced() {
         use crate::desired::RoutingMode;
         let root = socket_root();
@@ -770,6 +862,16 @@ while True:
             owned.wait_configured(Duration::from_millis(100), &expected),
             Err(CoreError::ReadinessTimedOut)
         );
+        let polls = std::cell::Cell::new(0);
+        let requested = || {
+            polls.set(polls.get() + 1);
+            polls.get() > 2
+        };
+        assert_eq!(
+            owned.wait_configured_interruptible(Duration::from_secs(2), &expected, &requested),
+            Err(CoreError::ReadinessCancelled),
+        );
+        assert!(owned.running().unwrap());
         fs::write(root.join("ready"), b"ready").unwrap();
         owned
             .wait_configured(Duration::from_secs(2), &expected)

@@ -13,14 +13,14 @@ const frame = content => JSON.stringify({api:'omavless.control',version:1,id:'qr
 function context() {
   const removed=[];
   const component={createObject:(_root, properties)=>({...properties,running:false})};
-  const c=vm.createContext({NativeSnapshot:parser,nativeOwner:true,nativeCanAct:true,nativePending:null,
+  const c=vm.createContext({NativeSnapshot:parser,nativeOwner:true,nativeCanAct:true,nativePending:null,nativeOutcomeUnknown:false,
     nativeSnapshotFailed:false,nativeSnapshot:{instanceId:'instance',revision:4,profiles:[{id:'record'}]},
     nativeQrExportProcess:null,nativeQrRenderProcess:null,nativeQrExportComponent:component,nativeQrRenderComponent:component,
     _nativeQrContext:null,_nativeQrExportContext:null,_nativeQrRenderContext:null,_nativeQrInput:'',
     qrLoading:false,qrDataUri:'',qrPath:'',qrName:'',qrErrorCode:'',_qrWanted:false,backendPath:'/synthetic/backend.sh',
     removeQrFile:p=>{if(p)removed.push(p);}});
   c.root=c;c.removed=removed;
-  for(const name of ['nativeQrCurrent','showNativeQr','finishNativeQrExport','finishNativeQrRender','disposeNativeQrProcess','closeQr']) {
+  for(const name of ['nativeQrCurrent','nativeQrRefusal','showNativeQr','finishNativeQrExport','finishNativeQrRender','disposeNativeQrProcess','closeQr']) {
     const start=source.indexOf('  function '+name+'(');
     const end=source.indexOf('\n  }',start)+4;
     assert(start>=0 && end>start);vm.runInContext(source.slice(start,end),c);
@@ -70,9 +70,23 @@ test('exact dependency error only, all private errors discarded',()=>{
   }
 });
 test('unknown selection and duplicate request do not start another export',()=>{
-  const c=context();c.showNativeQr({uuid:'other',name:'Synthetic'});assert.equal(c.nativeQrExportProcess,null);
+  const c=context();assert.notEqual(c.showNativeQr({uuid:'other',name:'Synthetic'}),'');
+  assert.equal(c.nativeQrExportProcess,null);
   c.showNativeQr({uuid:'record',name:'Synthetic'});const first=c._nativeQrContext;c.closeQr();c.showNativeQr({uuid:'record',name:'Synthetic'});
   assert.equal(c._nativeQrContext,null);assert.notEqual(first,null);
+});
+test('native QR honors the stored protocol and returns a truthful busy refusal',()=>{
+  const c=context();
+  for (const protocol of ['wireguard','amneziawg']) {
+    c.nativeSnapshot.profiles[0].protocol=protocol;
+    assert.equal(c.showNativeQr({uuid:'record',protocol:'vless'}),'native.main.qr_native_unavailable');
+    assert.equal(c.nativeQrExportProcess,null);
+  }
+  c.nativeSnapshot.profiles[0].protocol='vless';
+  assert.equal(c.showNativeQr({uuid:'record',name:'Synthetic'}),'');
+  const original=c.nativeQrExportProcess;
+  assert.equal(c.showNativeQr({uuid:'record',name:'Synthetic'}),'error.busy');
+  assert.equal(c.nativeQrExportProcess,original);
 });
 test('production sinks clear private output and keep legacy cleanup separate',()=>{
   const window=fs.readFileSync(path.join(__dirname,'../plugin/QrWindow.qml'),'utf8');

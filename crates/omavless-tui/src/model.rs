@@ -50,6 +50,33 @@ pub struct Profile {
     pub subscription_id: Option<String>,
     pub missing: bool,
     pub favorite: bool,
+    pub compatibility_issue: Option<ProfileCompatibilityIssue>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileCompatibilityIssue {
+    UnsupportedField,
+    UnsupportedTransport,
+    UnsupportedOption,
+    UnsupportedProtocol,
+}
+
+impl ProfileCompatibilityIssue {
+    pub const fn translation_key(self) -> &'static str {
+        match self {
+            Self::UnsupportedField => "subscription.compatibility.unsupported_field",
+            Self::UnsupportedTransport => "subscription.compatibility.unsupported_transport",
+            Self::UnsupportedOption => "subscription.compatibility.unsupported_option",
+            Self::UnsupportedProtocol => "subscription.compatibility.unsupported_protocol",
+        }
+    }
+}
+
+impl Profile {
+    pub const fn connectable(&self) -> bool {
+        !self.missing && self.compatibility_issue.is_none()
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -228,6 +255,8 @@ impl Snapshot {
                 || profile.id.len() > 64
                 || !name(&profile.name)
                 || !ids.insert(profile.id.as_str())
+                || (profile.compatibility_issue.is_some()
+                    && profile.subscription_id.as_deref().is_none_or(str::is_empty))
                 || profile
                     .subscription_id
                     .as_deref()

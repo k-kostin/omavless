@@ -138,11 +138,38 @@ class Cases(unittest.TestCase):
         self.assertFalse(result['complete']);self.assertEqual(result['restoration'],'restored')
         self.assertEqual(host.calls,['disconnect','connect','disconnect','connect'])
     def test_unknown_connect_outcome_never_compensates(self):
-        host=Host();host.connect_failure=TimeoutError('private endpoint key')
-        result,host,_=self.run_case(host)
-        self.assertEqual(host.calls,['disconnect','connect'])
-        self.assertEqual(result['restoration'],'manual-recovery-required')
-        self.assertNotIn('private',json.dumps(result))
+        with self.assertRaisesRegex(v0.Refused, '^response_frame$') as eof:
+            v0.response(b'', 'synthetic')
+        for failure in (TimeoutError('private endpoint key'), eof.exception):
+            with self.subTest(failure=type(failure).__name__):
+                host = Host()
+                host.connect_failure = failure
+                result, host, guard = self.run_case(host)
+                self.assertEqual(host.calls, ['disconnect', 'connect'])
+                self.assertEqual(guard.calls, ['disconnect', 'connect'])
+                self.assertEqual(result['restoration'], 'manual-recovery-required')
+                self.assertNotIn('private', json.dumps(result))
+    def test_cancelled_response_preserves_explicit_stop_without_compensation(self):
+        def cancelled_reply():
+            reply = {
+                'api': 'omavless.control', 'version': 1, 'id': 'synthetic', 'ok': False,
+                'revision': 7, 'error': {'code': 'cancelled', 'message': 'private wire canary',
+                                        'retryable': False, 'details': {'stopGraceful': False}},
+            }
+            return v0.response((json.dumps(reply) + '\n').encode(), 'synthetic')
+
+        with self.assertRaisesRegex(v0.Refused, '^cancelled$') as error:
+            cancelled_reply()
+        host = Host()
+        host.connect_failure = error.exception
+        result, host, guard = self.run_case(host)
+        self.assertEqual(host.calls, ['disconnect', 'connect'])
+        self.assertEqual(guard.calls, ['disconnect', 'connect'])
+        self.assertFalse(host.desired['connected'])
+        self.assertEqual(result['results'][0]['errorCode'], 'cancelled')
+        self.assertFalse(result['results'][0]['cleanup'])
+        self.assertNotIn('private wire canary', json.dumps(result))
+
     def test_core_internal_restart_errors_do_not_authorize_compensation(self):
         for code in ('core_rejected','internal_error','daemon_restarting','native_request_failed'):
             host=Host();host.connect_failure=v0.Refused(code)
@@ -156,7 +183,7 @@ class Cases(unittest.TestCase):
         for delta in ({'version':True},{'revision':True},{'revision':-1},{'revision':2**63},
                       {'ok':1},{'result':[]},{'private':'secret'},{'id':'wrong'}):
             with self.assertRaises(v0.Refused):v0.response(encode({**base,**delta}),'synthetic')
-        for code in ([],{},None,'https://private.invalid/password'):
+        for code in ([],{},None,'Cancelled','https://private.invalid/password'):
             error={k:v for k,v in base.items() if k!='result'}
             error.update(ok=False,error={'code':code,'message':'private key material'})
             with self.assertRaisesRegex(v0.Refused,'^native_request_failed$'):

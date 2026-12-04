@@ -250,7 +250,7 @@ impl SubscriptionBatchWork {
                 SubscriptionRefreshError::AggregateTooLarge,
             ))?;
         check_worker(&self.cancellation, self.deadline, clock())?;
-        let skipped = feed.counts().skipped;
+        let skipped = feed.import_summary().skipped;
         let import_summary = feed.import_summary();
         let entries = feed.into_private_entries(next_record_id);
         check_worker(&self.cancellation, self.deadline, clock())?;

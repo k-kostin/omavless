@@ -2,6 +2,36 @@
 // Execute actual Service and parser functions, no network/private fixture.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
+{
+  const panel = fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
+  const start = panel.indexOf('readonly property string subscriptionHint:');
+  const end = panel.indexOf('\n\n', start);
+  const hint = panel.slice(start, end).split('subscriptionHint:')[1].trim();
+  const c = vm.createContext({vless:{nativeOwner:true,nativeSubscriptionCode:''},
+    nativeSubscriptionStale:true,textFor:key=>key});
+  assert.equal(vm.runInContext(hint,c),'native.subscription.stale');
+  let dismissed = false, restored = null;
+  c.vless.nativeSubscriptionDraft = {id:'record'};
+  c.vless.cancelNativeSubscription = () => { c.vless.nativeSubscriptionDraft = null; };
+  c.subscriptionPrompt = {nameValue:'Edited name',urlValue:'https://synthetic.invalid/edited',
+    dismiss(){ dismissed = true; },restoreFields(...fields){ restored = fields; }};
+  c.keyCatcher = {forceActiveFocus(){}};
+  c.nativeSubscriptionRecovery = null;
+  const a = panel.indexOf('  function recoverNativeSubscriptionEdits(');
+  vm.runInContext(panel.slice(a,panel.indexOf('\n  }',a)+4),c);
+  c.recoverNativeSubscriptionEdits();
+  assert.equal(dismissed,true);
+  assert.equal(c.nativeSubscriptionRecovery.id,'record');
+  assert.equal(c.nativeSubscriptionRecovery.name,'Edited name');
+  c.nativeSubscriptionStale = false;
+  c.nativeSubscriptionCanRestore = false;
+  c.recoverNativeSubscriptionEdits();
+  assert.equal(restored,null);
+  c.nativeSubscriptionCanRestore = true;
+  c.recoverNativeSubscriptionEdits();
+  assert.deepEqual(restored,['Edited name','https://synthetic.invalid/edited']);
+  assert.equal(c.nativeSubscriptionRecovery,null);
+}
 const parser=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../plugin/NativeSnapshot.js'),'utf8'),parser);
 const url='https://synthetic.invalid/private-token';
 function frame(result){return JSON.stringify({api:'omavless.control',version:1,id:'synthetic',ok:true,revision:4,result});}
@@ -161,6 +191,30 @@ test('ordinary subscription failure is not styled as a fatal VPN failure on the 
   const line=panel.split('\n').find(line=>line.includes('visible: vless.nativeSubscriptionCode !== ""'));
   assert(line && line.includes('color: vless.nativeSubscriptionCode === "unknown" ? root.urgent : root.dim'));
   assert(line.includes('wrapMode: Text.Wrap'));
+});
+test('ordinary subscription refusal gives an EN/RU profile count and safe reasons',()=>{
+  const c=context();
+  assert(c.requestNativeSubscriptionAction('subscription-refresh','record','',''));
+  c.nativeActionStdout.text=JSON.stringify({api:'omavless.control',version:1,id:'synthetic',ok:false,revision:4,
+    error:{code:'invalid_argument',message:url,retryable:false,details:{importReasons:{unsupported_field:35,unsupported_option:1}}}});
+  c.actionExited(1);
+  const panel=fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
+  const start=panel.indexOf('  function nativeSubscriptionResultText(');
+  vm.runInContext(panel.slice(start,panel.indexOf('\n  }',start)+4),c);
+  c.I18n=require('../plugin/I18n.js');
+  c.vless=c;
+  c.textFor=(key,values)=>c.I18n.translate(key,c.uiLocale,values);
+  for(const [locale,total,fields,options] of [
+    ['en','Rejected profiles — 36','Profiles with unsupported fields — 35','Profiles with unsupported connection options — 1'],
+    ['ru','Отклонено профилей — 36','Профили с неподдерживаемыми параметрами — 35','Профили с неподдерживаемыми настройками подключения — 1']]){
+    c.uiLocale=locale;
+    const message=c.nativeSubscriptionResultText();
+    for(const text of [total,fields,options])assert(message.includes(text),text);
+    assert(!message.includes(url));
+    assert(!message.includes('invalid_argument'));
+  }
+  assert.equal(c.nativeSnapshot.revision,4);
+  assert.equal(c.saved,0);
 });
 test('private confirmation explanation has full width below URL controls',()=>{
   const prompt=fs.readFileSync(path.join(__dirname,'../plugin/SubscriptionPrompt.qml'),'utf8');

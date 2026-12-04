@@ -55,6 +55,56 @@ function activeProfile(view) {
   return view.profiles.find(function(profile) { return profile.id === view.activeId }) || null
 }
 
+// Update a Qt ListModel by record identity. Replacing a JS array model on
+// each poll recreates its delegates, including the focused control.
+function reconcileRows(model, rows, keyFor) {
+  var keys = rows.map(keyFor)
+  var retained = Object.create(null)
+  keys.forEach(function(key) { retained[key] = true })
+  for (var old = model.count - 1; old >= 0; old--) {
+    if (!retained[model.get(old).rowKey]) model.remove(old)
+  }
+  for (var i = 0; i < rows.length; i++) {
+    var key = keys[i]
+    var value = JSON.stringify(rows[i])
+    var from = i
+    while (from < model.count && model.get(from).rowKey !== key) from++
+    if (from === model.count) {
+      model.insert(i, {rowKey:key, rowJson:value})
+    } else {
+      if (from !== i) model.move(from, i, 1)
+      if (model.get(i).rowJson !== value) model.setProperty(i, "rowJson", value)
+    }
+  }
+}
+
+function promptTab(event, controls, scroll, nestedScroll) {
+  if (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab) return
+  event.accepted = true
+  var targets = controls.filter(function(item) { return item && item.visible && item.enabled })
+  if (targets.length === 0) return
+  var backward = event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)
+  var index = targets.findIndex(function(item) { return item.activeFocus })
+  var next = index < 0 ? (backward ? targets.length - 1 : 0)
+    : (index + (backward ? -1 : 1) + targets.length) % targets.length
+  var target = targets[next]
+  target.forceActiveFocus(backward ? Qt.BacktabFocusReason : Qt.TabFocusReason)
+  if (nestedScroll) revealPromptControl(nestedScroll, target)
+  revealPromptControl(scroll, target)
+}
+
+function revealPromptControl(scroll, target) {
+  var ancestor = target.parent
+  while (ancestor && ancestor !== scroll.contentItem) ancestor = ancestor.parent
+  if (!ancestor) return
+  var top = target.mapToItem(scroll.contentItem, 0, 0).y
+  var bottom = top + target.height
+  var maximum = Math.max(0, scroll.contentHeight - scroll.height)
+  if (top < scroll.contentY) scroll.contentY = Math.max(0, top)
+  else if (bottom > scroll.contentY + scroll.height)
+    scroll.contentY = Math.min(maximum, bottom - scroll.height)
+}
+
 // Options come from the current list scope BEFORE search/filtering. Never
 // advertise a protocol merely because the application supports importing it.
 function availableProtocols(profiles) {

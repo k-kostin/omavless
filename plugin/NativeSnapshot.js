@@ -297,7 +297,7 @@ function parseProbeResults(raw, job, snapshot) {
         || p.version !== 1 || !id(p.id, false) || p.ok !== true || p.revision !== job.revision
         || !object(r, ["version", "subscriptionId", "results"]) || r.version !== 1 || r.subscriptionId !== job.subscriptionId
         || !Array.isArray(r.results) || r.results.length !== job.profileIds.length || r.results.length !== job.total) return null
-    var members = snapshot.profiles.filter(function(p) { return p.subscriptionId === job.subscriptionId && !p.missing }).map(function(p) { return p.id })
+    var members = snapshot.profiles.filter(function(p) { return p.subscriptionId === job.subscriptionId && !p.missing && !p.compatibilityIssue }).map(function(p) { return p.id })
     if (members.length !== job.profileIds.length || !members.every(function(id) { return job.profileIds.indexOf(id) >= 0 })) return null
     var seen = Object.create(null), rows = Object.create(null)
     for (var i = 0; i < r.results.length; i++) {
@@ -470,13 +470,23 @@ function parse(raw, previous) {
     }
     for (var k = 0; k < r.profiles.length; k++) {
       var profile = r.profiles[k]
-      if (!object(profile, ["id", "name", "protocol", "subscriptionId", "missing", "favorite"])
+      var keys = ["id", "name", "protocol", "subscriptionId", "missing", "favorite"]
+      var issue = profile && profile.compatibilityIssue
+      var blocked = issue !== undefined
+      if (!object(profile, blocked ? keys.concat(["compatibilityIssue"]) : keys)
           || !id(profile.id, false) || seen[profile.id] || !text(profile.name, 80, false)
-          || ["vless", "trojan", "hysteria2", "tuic", "wireguard", "amneziawg"].indexOf(profile.protocol) < 0
+          || (blocked
+            ? !profile.subscriptionId || (profile.protocol === "unsupported"
+                ? issue !== "unsupported_protocol"
+                : ["vless", "trojan", "hysteria2", "tuic"].indexOf(profile.protocol) < 0
+                  || ["unsupported_field", "unsupported_option", "unsupported_transport"].indexOf(issue) < 0)
+            : ["vless", "trojan", "hysteria2", "tuic", "wireguard", "amneziawg"].indexOf(profile.protocol) < 0)
           || !id(profile.subscriptionId, true) || (profile.subscriptionId && !subs[profile.subscriptionId])
           || typeof profile.missing !== "boolean" || typeof profile.favorite !== "boolean") return null
       seen[profile.id] = true
-      profiles.push({id: profile.id, name: profile.name, protocol: profile.protocol, subscriptionId: profile.subscriptionId, missing: profile.missing, favorite: profile.favorite})
+      var projected = {id: profile.id, name: profile.name, protocol: profile.protocol, subscriptionId: profile.subscriptionId, missing: profile.missing, favorite: profile.favorite}
+      if (blocked) projected.compatibilityIssue = issue
+      profiles.push(projected)
     }
     if (r.lastProfileId && !seen[r.lastProfileId]) return null
     return {instanceId: r.instanceId, revision: p.revision, desired: d, lastKnownActual: r.lastKnownActual,
@@ -728,24 +738,59 @@ function parseAction(raw, pending) {
       var actionKeys = ["schemaVersion", "instanceId", "operationId", "action", "applied"]
       var summary = r.importSummary === undefined ? null : parseImportSummary(r.importSummary)
       if (r.importSummary !== undefined && (summary === null || ["subscription-add", "subscription-update", "subscription-refresh"].indexOf(pending.action) < 0)) return null
+      if (summary !== null) actionKeys.push("importSummary")
+      if (r.stopGraceful !== undefined) {
+        if (pending.action !== "disconnect" || typeof r.stopGraceful !== "boolean") return null
+        actionKeys.push("stopGraceful")
+      }
       if (!object(p, ["api", "version", "id", "ok", "revision", "result"])
-          || !(object(r, actionKeys) || (summary !== null && object(r, actionKeys.concat(["importSummary"]))))
+          || !object(r, actionKeys)
           || r.schemaVersion !== 1 || r.instanceId !== pending.instanceId || r.operationId !== pending.operationId
           || r.action !== pending.action || r.applied !== true || p.revision < pending.revision) return null
       var result = {ok:true, revision:p.revision, code:""}
       if (summary !== null) result.importSummary = summary
+      if (r.stopGraceful !== undefined) result.stopGraceful = r.stopGraceful
       return result
     }
     var e = p.error
     var importReasons = ["profile-import", "subscription-add", "subscription-update", "subscription-refresh"].indexOf(pending.action) >= 0 ? importRejection(e) : null
+    var stoppedConnection = (["connect", "disconnect"].indexOf(pending.action) >= 0 && e.code === "manual_recovery_required")
+        || (pending.action === "connect" && e.code === "cancelled")
+    var unverifiedStop = stoppedConnection
+        && object(e, ["code", "message", "retryable", "details"])
+        && object(e.details, ["stopGraceful"]) && typeof e.details.stopGraceful === "boolean"
     var codes = ["invalid_request", "unsupported_version", "unknown_method", "invalid_argument", "not_found", "conflict", "busy", "permission_denied", "capability_unavailable", "dns_pair_required", "core_unavailable", "core_rejected", "subscription_unavailable", "timeout", "cancelled", "daemon_restarting", "internal_error", "manual_recovery_required", "transition_failed_restored"]
     if (p.ok !== false || !object(p, ["api", "version", "id", "ok", "revision", "error"])
-        || !(object(e, ["code", "message", "retryable"]) || importReasons !== null) || codes.indexOf(e.code) < 0
-        || typeof e.retryable !== "boolean" || !text(e.message, 512, false)) return null
+        || !(object(e, ["code", "message", "retryable"]) || importReasons !== null || unverifiedStop) || codes.indexOf(e.code) < 0
+        || typeof e.retryable !== "boolean" || !text(e.message, 512, false)
+        || (e.code === "cancelled" && (pending.action !== "connect" || p.revision <= pending.revision || e.retryable))) return null
     // Never render the backend message, even from an otherwise valid envelope.
     var rejected = {ok:false, revision:p.revision, code:e.code}
     if (importReasons !== null) rejected.importReasons = importReasons
+    if (unverifiedStop) rejected.stopGraceful = e.details.stopGraceful
     return rejected
+  } catch (_) { return null }
+}
+
+function parseStopAdmission(raw, pending) {
+  try {
+    var p = envelope(raw)
+    if (!p || !pending || !id(pending.instanceId, false) || !id(pending.operationId, false)
+        || !id(pending.targetOperationId, false) || !number(pending.revision, 9007199254740991)) return null
+    if (p.ok === true) {
+      var r = p.result
+      if (!object(p, ["api", "version", "id", "ok", "revision", "result"])
+          || !object(r, ["schemaVersion", "instanceId", "operationId", "action", "targetOperationId", "accepted"])
+          || r.schemaVersion !== 1 || r.instanceId !== pending.instanceId || r.operationId !== pending.operationId
+          || r.action !== "disconnect" || r.targetOperationId !== pending.targetOperationId
+          || r.accepted !== true || p.revision !== pending.revision) return null
+      return {accepted:true, code:""}
+    }
+    if (p.ok !== false || !object(p, ["api", "version", "id", "ok", "revision", "error"])
+        || !object(p.error, ["code", "message", "retryable"])
+        || ["busy", "conflict", "daemon_restarting", "invalid_argument", "invalid_request", "internal_error"].indexOf(p.error.code) < 0
+        || typeof p.error.retryable !== "boolean" || !text(p.error.message, 512, false)) return null
+    return {accepted:false, code:p.error.code}
   } catch (_) { return null }
 }
 

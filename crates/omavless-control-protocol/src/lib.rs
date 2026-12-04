@@ -32,6 +32,14 @@ fn safe_error_details(code: StableErrorCode, details: &Value) -> bool {
     if code == StableErrorCode::UnsupportedVersion {
         return details == &json!({"supported": [1]});
     }
+    if matches!(
+        code,
+        StableErrorCode::ManualRecoveryRequired | StableErrorCode::Cancelled
+    ) {
+        return details.as_object().is_some_and(|object| {
+            object.len() == 1 && object.get("stopGraceful").is_some_and(Value::is_boolean)
+        });
+    }
     if code != StableErrorCode::InvalidArgument {
         return false;
     }
@@ -80,13 +88,14 @@ pub enum StableErrorCode {
     CoreRejected,
     SubscriptionUnavailable,
     TransitionFailedRestored,
+    Cancelled,
     ManualRecoveryRequired,
     DaemonRestarting,
     InternalError,
 }
 
 impl StableErrorCode {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::InvalidRequest,
         Self::UnsupportedVersion,
         Self::UnknownMethod,
@@ -100,6 +109,7 @@ impl StableErrorCode {
         Self::CoreRejected,
         Self::SubscriptionUnavailable,
         Self::TransitionFailedRestored,
+        Self::Cancelled,
         Self::ManualRecoveryRequired,
         Self::DaemonRestarting,
         Self::InternalError,
@@ -121,6 +131,7 @@ impl StableErrorCode {
             Self::CoreRejected => "core_rejected",
             Self::SubscriptionUnavailable => "subscription_unavailable",
             Self::TransitionFailedRestored => "transition_failed_restored",
+            Self::Cancelled => "cancelled",
             Self::ManualRecoveryRequired => "manual_recovery_required",
             Self::DaemonRestarting => "daemon_restarting",
             Self::InternalError => "internal_error",
@@ -143,6 +154,7 @@ impl StableErrorCode {
             Self::CoreRejected => "The proxy core rejected the operation",
             Self::SubscriptionUnavailable => "The subscription could not be downloaded",
             Self::TransitionFailedRestored => "The transition failed and prior state was restored",
+            Self::Cancelled => "The connection attempt was cancelled and stopped",
             Self::ManualRecoveryRequired => "Manual recovery is required",
             Self::DaemonRestarting => "The OmaVLESS runtime is restarting",
             Self::InternalError => "The OmaVLESS runtime encountered an internal error",

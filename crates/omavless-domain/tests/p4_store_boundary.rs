@@ -545,6 +545,7 @@ fn mixed_bundle_and_subscription_refresh_preserve_native_ownership() {
         },
         SubscriptionMutationContext {
             active_service: false,
+            incomplete_feed: false,
         },
     )
     .unwrap();

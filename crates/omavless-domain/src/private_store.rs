@@ -17,19 +17,22 @@ use crate::store::{
     SubscriptionState, normalize_store_state, valid_record_id,
 };
 use crate::subscription::{
-    IncomingProfile, ManagedProfile, SyncCounts, SyncError, plan_subscription_sync,
+    IncomingProfile, ManagedProfile, SyncCounts, SyncError, plan_subscription_sync_with_retention,
 };
 use omavless_profile::Protocol;
 use omavless_profile::canonical::{CanonicalError, CanonicalProfile, parse_canonical};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub(crate) mod backup_candidate;
+pub(crate) mod blocked_uri;
 mod candidate;
 mod credential;
 mod dns;
 use crate::store::normalize_candidate_store_state;
+use crate::store::normalize_subscription_store_state;
 pub use credential::PrivateProfileCredential;
 pub use dns::{DnsPreset, apply_dns_preset};
 use omavless_profile::import::ImportFamily;
@@ -99,6 +102,7 @@ pub enum PrivateStoreError {
     SubscriptionSync(SyncError),
     CustomRuleNotFound,
     TypedCredentialRequired,
+    IncompatibleSubscriptionProfile,
 }
 
 impl PrivateStoreError {
@@ -126,6 +130,7 @@ impl PrivateStoreError {
             Self::SubscriptionSync(error) => error.code(),
             Self::CustomRuleNotFound => "custom_rule_not_found",
             Self::TypedCredentialRequired => "typed_credential_required",
+            Self::IncompatibleSubscriptionProfile => "incompatible_subscription_profile",
         }
     }
 }
@@ -160,6 +165,9 @@ impl fmt::Display for PrivateStoreError {
             Self::SubscriptionSync(error) => return error.fmt(formatter),
             Self::CustomRuleNotFound => "Requested custom routing rule was not found",
             Self::TypedCredentialRequired => "Typed profile operation is required",
+            Self::IncompatibleSubscriptionProfile => {
+                "Subscription profile cannot be used with this runtime"
+            }
         })
     }
 }
@@ -273,6 +281,7 @@ pub struct ProfileListItem {
     id: String,
     name: String,
     protocol: ImportFamily,
+    compatibility_issue: Option<omavless_profile::import_reason::ImportReason>,
     subscription_id: String,
     missing: bool,
     favorite: bool,
@@ -292,6 +301,13 @@ impl ProfileListItem {
     #[must_use]
     pub const fn protocol(&self) -> ImportFamily {
         self.protocol
+    }
+
+    #[must_use]
+    pub const fn compatibility_issue(
+        &self,
+    ) -> Option<omavless_profile::import_reason::ImportReason> {
+        self.compatibility_issue
     }
 
     #[must_use]
@@ -484,6 +500,7 @@ pub enum SubscriptionMutation {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SubscriptionMutationContext {
     pub active_service: bool,
+    pub incomplete_feed: bool,
 }
 
 /// Credential-free result facts for add/update/delete commits.
@@ -523,6 +540,7 @@ impl PrivateStoreMutation {
 /// the corresponding lifecycle fact. `desired.json`, never these pointers,
 /// remains the durable connection authority.
 pub enum CompatibilityPointerTarget {
+    RequestedConnection { profile_id: String },
     Connected { profile_id: String },
     Disconnected { prune_missing: bool },
 }
@@ -645,7 +663,8 @@ pub fn apply_subscription_refresh(
         .checked_add(1)
         .ok_or(PrivateStoreError::InvalidTimestamp)?
         .max(updated_at);
-    let counts = sync_private_subscription(&mut store, &snapshot.subscription_id, entries)?;
+    let counts =
+        sync_private_subscription(&mut store, &snapshot.subscription_id, entries, skipped > 0)?;
     store
         .subscriptions
         .iter_mut()
@@ -764,8 +783,12 @@ pub fn apply_subscription_refresh_batch(
                 SyncError::TooManyEntries,
             ));
         }
-        let counts =
-            sync_private_subscription(&mut store, &captured.subscription_id, update.entries)?;
+        let counts = sync_private_subscription(
+            &mut store,
+            &captured.subscription_id,
+            update.entries,
+            update.skipped > 0,
+        )?;
         store
             .subscriptions
             .iter_mut()
@@ -967,7 +990,7 @@ fn protocol(value: &str) -> Option<Protocol> {
     }
 }
 
-/// Parse and normalize a legacy v1-v3 or strict typed v4 store in memory.
+/// Parse and normalize a legacy v1-v3 or typed v4/v5 store in memory.
 /// URI-only legacy reads retain their historical v3 normalization. V4 is
 /// sticky after explicit native insertion; no startup migration or I/O occurs.
 pub fn parse_private_store(input: &str) -> Result<PrivateStore, PrivateStoreError> {
@@ -981,12 +1004,12 @@ pub fn parse_private_store(input: &str) -> Result<PrivateStore, PrivateStoreErro
         .map(|value| value.as_u64().ok_or(PrivateStoreError::InvalidShape))
         .unwrap_or(Ok(1))?;
     let version = u8::try_from(version).map_err(|_| PrivateStoreError::InvalidShape)?;
-    if !(1..=4).contains(&version) {
+    if !(1..=5).contains(&version) {
         return Err(PrivateStoreError::Store(StoreError::UnsupportedVersion));
     }
 
     // Preserve historical v1-v3 semantics; validate v4 original bytes strictly.
-    let value = if version == 4 {
+    let value = if version >= 4 {
         parse_unique_private_json(input).map_err(|_| PrivateStoreError::InvalidJson)?
     } else {
         value
@@ -1044,7 +1067,7 @@ pub fn parse_private_store(input: &str) -> Result<PrivateStore, PrivateStoreErro
         let record = object(value)?;
         let id = required_string(record, "id")?;
         let name = required_string(record, "name")?;
-        if version == 4
+        if version >= 4
             && subscriptions
                 .iter()
                 .any(|subscription| subscription.id == id)
@@ -1149,10 +1172,10 @@ pub fn parse_private_store(input: &str) -> Result<PrivateStore, PrivateStoreErro
         startup_configured,
         onboarding_complete,
     };
-    let normalized = if version == 4 {
-        normalize_candidate_store_state(input)
-    } else {
-        normalize_store_state(input)
+    let normalized = match version {
+        5 => normalize_subscription_store_state(input),
+        4 => normalize_candidate_store_state(input),
+        _ => normalize_store_state(input),
     }
     .map_err(PrivateStoreError::Store)?;
     let mut store = PrivateStore {
@@ -1169,11 +1192,19 @@ pub fn parse_private_store(input: &str) -> Result<PrivateStore, PrivateStoreErro
         startup_configured: normalized.startup_configured,
         onboarding_complete: normalized.onboarding_complete,
     };
+    if store.profiles.iter().any(|profile| {
+        profile.id == store.active_id && profile.credential.compatibility_issue().is_some()
+    }) {
+        return Err(PrivateStoreError::InvalidShape);
+    }
+    if store.version == 5 {
+        store.startup_preferences().validate()?;
+    }
     store.normalize_document()?;
     Ok(store)
 }
 
-/// Existing schema-3/4 snapshot admission without duplicate collapse, extension
+/// Existing schema-3/4/5 snapshot admission without duplicate collapse, extension
 /// interpretation, default insertion or stale-pointer/startup repair. Reuses
 /// the portable backup's strict shape and semantic equality validator.
 pub fn validate_existing_store_without_repair(
@@ -1203,18 +1234,24 @@ impl PrivateStore {
         self,
         profile_id: Option<&str>,
     ) -> Result<Vec<(String, PrivateProfileCredential)>, PrivateStoreError> {
-        if profile_id.is_some_and(|id| {
-            !self
+        if let Some(id) = profile_id {
+            let profile = self
                 .profiles
                 .iter()
-                .any(|item| item.id == id && !item.missing)
-        }) {
-            return Err(PrivateStoreError::ProfileNotFound);
+                .find(|item| item.id == id && !item.missing)
+                .ok_or(PrivateStoreError::ProfileNotFound)?;
+            if profile.credential.compatibility_issue().is_some() {
+                return Err(PrivateStoreError::IncompatibleSubscriptionProfile);
+            }
         }
         Ok(self
             .profiles
             .into_iter()
-            .filter(|item| !item.missing && profile_id.is_none_or(|id| item.id == id))
+            .filter(|item| {
+                !item.missing
+                    && item.credential.compatibility_issue().is_none()
+                    && profile_id.is_none_or(|id| item.id == id)
+            })
             .map(|item| (item.id, item.credential))
             .collect())
     }
@@ -1234,7 +1271,11 @@ impl PrivateStore {
         }
         self.profiles
             .into_iter()
-            .filter(|item| item.subscription_id == subscription_id && !item.missing)
+            .filter(|item| {
+                item.subscription_id == subscription_id
+                    && !item.missing
+                    && item.credential.compatibility_issue().is_none()
+            })
             .map(|item| Ok((item.id, item.credential.into_uri()?)))
             .collect::<Result<Vec<_>, PrivateStoreError>>()
     }
@@ -1434,7 +1475,7 @@ impl PrivateStore {
 
         // V4 retains validated extension fields, including startup extensions.
         // Legacy normalization remains unchanged for v1-v3 inputs.
-        let mut startup = if self.version == 4 {
+        let mut startup = if self.version >= 4 {
             root.get("startup")
                 .and_then(Value::as_object)
                 .cloned()
@@ -1471,6 +1512,7 @@ impl PrivateStore {
                 ImportFamily::Tuic => 3,
                 ImportFamily::WireGuard => 4,
                 ImportFamily::AmneziaWg => 5,
+                ImportFamily::Unsupported => continue,
             };
             counts[index] += 1;
         }
@@ -1505,6 +1547,7 @@ impl PrivateStore {
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 protocol: profile.credential.family(),
+                compatibility_issue: profile.credential.compatibility_issue(),
                 subscription_id: profile.subscription_id.clone(),
                 missing: profile.missing,
                 favorite: profile.favorite,
@@ -1566,9 +1609,12 @@ impl PrivateStore {
             .find(|profile| profile.id == profile_id)
             .ok_or(PrivateStoreError::ProfileNotFound)?;
         match &profile.credential {
-            PrivateProfileCredential::Uri { original_uri, .. } => Ok(PrivateProfileExport {
-                uri: original_uri.clone(),
-            }),
+            PrivateProfileCredential::Uri { original_uri, .. }
+            | PrivateProfileCredential::BlockedUri { original_uri, .. } => {
+                Ok(PrivateProfileExport {
+                    uri: original_uri.clone(),
+                })
+            }
             PrivateProfileCredential::WireGuard(_) => {
                 Err(PrivateStoreError::TypedCredentialRequired)
             }
@@ -1599,7 +1645,9 @@ impl PrivateStore {
             .find(|profile| profile.id == profile_id)
             .ok_or(PrivateStoreError::ProfileNotFound)?;
         Ok(match &profile.credential {
-            PrivateProfileCredential::Uri { .. } => None,
+            PrivateProfileCredential::Uri { .. } | PrivateProfileCredential::BlockedUri { .. } => {
+                None
+            }
             PrivateProfileCredential::WireGuard(profile) => Some(profile.facts().flavor),
         })
     }
@@ -1617,10 +1665,30 @@ impl PrivateStore {
             .ok_or(PrivateStoreError::ProfileNotFound)?;
         match &profile.credential {
             PrivateProfileCredential::Uri { .. } => Ok(()),
+            PrivateProfileCredential::BlockedUri { .. } => {
+                Err(PrivateStoreError::IncompatibleSubscriptionProfile)
+            }
             PrivateProfileCredential::WireGuard(profile) => profile
                 .managed_compatibility()
                 .map_err(|_| PrivateStoreError::TypedCredentialRequired),
         }
+    }
+
+    /// An unconfirmed v5 row can still identify an already owned connection.
+    /// A newly requested connection needs a current server.
+    fn requested_connection_available(&self, profile_id: &str) -> Result<(), PrivateStoreError> {
+        let profile = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .ok_or(PrivateStoreError::ProfileNotFound)?;
+        if profile.credential.compatibility_issue().is_some() {
+            return Err(PrivateStoreError::IncompatibleSubscriptionProfile);
+        }
+        if self.version == 5 && profile.missing {
+            return Err(PrivateStoreError::ProfileNotFound);
+        }
+        Ok(())
     }
 
     pub fn profile_details(
@@ -1634,6 +1702,9 @@ impl PrivateStore {
             .ok_or(PrivateStoreError::ProfileNotFound)?;
         // Reuse the already validated canonical model, not a second URI parser.
         // Reconstruct an allowlisted projection instead of removing known secrets.
+        if profile.credential.compatibility_issue().is_some() {
+            return Err(PrivateStoreError::IncompatibleSubscriptionProfile);
+        }
         let preview = profile.credential.private_preview();
         let field = |key: &str, max: usize| -> Result<String, PrivateStoreError> {
             let value = preview[key]
@@ -1826,8 +1897,8 @@ pub fn apply_profile_import(
         // First insertion prepares one complete v4+WG payload, never an
         // intermediate migrated write. Existing publication/lease is the owner.
         parse_unique_private_json(input).map_err(|_| PrivateStoreError::InvalidJson)?;
-        store.version = 4;
-        store.document["version"] = Value::from(4);
+        store.version = store.version.max(4);
+        store.document["version"] = Value::from(store.version);
     }
     let profiles = store
         .document
@@ -2001,8 +2072,8 @@ pub fn apply_profile_mutation(
                     return Err(PrivateStoreError::InvalidShape);
                 }
                 parse_unique_private_json(input).map_err(|_| PrivateStoreError::InvalidJson)?;
-                store.version = 4;
-                store.document["version"] = Value::from(4);
+                store.version = store.version.max(4);
+                store.document["version"] = Value::from(store.version);
             }
             let profile = &mut store.profiles[index];
             let changed = profile.name != name
@@ -2075,10 +2146,7 @@ pub fn apply_profile_mutation(
                 store.active_id.clear();
             }
             if store.last_id == profile_id {
-                store.last_id = store
-                    .profiles
-                    .first()
-                    .map_or_else(String::new, |profile| profile.id.clone());
+                store.replace_removed_last();
             }
             if store.startup.profile_id == profile_id {
                 store.startup.enabled = false;
@@ -2090,6 +2158,7 @@ pub fn apply_profile_mutation(
             true
         }
     };
+    store.disable_unavailable_startup();
     store.normalize_document()?;
     // Replacement can promote legacy v3 to strict v4. Validate the complete
     // resulting graph, not only the selected row, before releasing any bytes.
@@ -2130,13 +2199,21 @@ pub fn apply_compatibility_pointer_update(
     let mut store = parse_private_store(input)?;
     let original_profile_count = store.profiles.len();
 
+    if let CompatibilityPointerTarget::RequestedConnection { profile_id } = &target {
+        store.requested_connection_available(profile_id)?;
+    }
     match target {
-        CompatibilityPointerTarget::Connected { profile_id } => {
-            if !store
+        CompatibilityPointerTarget::RequestedConnection { profile_id }
+        | CompatibilityPointerTarget::Connected { profile_id } => {
+            let profile = store
                 .profiles
                 .iter()
-                .any(|profile| profile.id == profile_id)
-            {
+                .find(|profile| profile.id == profile_id)
+                .ok_or(PrivateStoreError::ProfileNotFound)?;
+            if profile.credential.compatibility_issue().is_some() {
+                return Err(PrivateStoreError::IncompatibleSubscriptionProfile);
+            }
+            if store.version == 5 && profile.missing && store.active_id != profile_id {
                 return Err(PrivateStoreError::ProfileNotFound);
             }
             store.active_id = profile_id.clone();
@@ -2144,7 +2221,9 @@ pub fn apply_compatibility_pointer_update(
         }
         CompatibilityPointerTarget::Disconnected { prune_missing } => {
             store.active_id.clear();
-            if prune_missing {
+            // V5 may retain unmatched rows from a partial response. An
+            // authoritative refresh or explicit subscription deletion removes them.
+            if prune_missing && store.version < 5 {
                 let values = store
                     .document
                     .get_mut("profiles")
@@ -2188,6 +2267,7 @@ pub fn apply_compatibility_pointer_update(
         }
     }
 
+    store.disable_unavailable_startup();
     let pruned = original_profile_count.saturating_sub(store.profiles.len());
     let changed = original_active != store.active_id
         || original_last != store.last_id
@@ -2200,7 +2280,7 @@ pub fn apply_compatibility_pointer_update(
         std::str::from_utf8(&candidate).map_err(|_| PrivateStoreError::InvalidJson)?;
     let validated = parse_private_store(candidate_text)?;
     Ok(PrivatePointerMutation {
-        payload: if !changed && validated.version == 4 {
+        payload: if !changed && validated.version >= 4 {
             input.as_bytes().to_vec()
         } else {
             validated.private_payload()?
@@ -2211,11 +2291,18 @@ pub fn apply_compatibility_pointer_update(
 }
 
 struct PreparedSubscriptionProfile {
-    uri: String,
     desired_name: String,
     new_id: String,
     key: String,
-    canonical: CanonicalProfile,
+    canonical_key: String,
+    credential: PrivateProfileCredential,
+}
+
+fn exact_subscription_key(uri: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"omavless subscription URI v5\0");
+    hash.update(uri.as_bytes());
+    format!("{:x}", hash.finalize())
 }
 
 fn mutation_subscription_url(value: &str) -> Result<String, PrivateStoreError> {
@@ -2240,6 +2327,7 @@ fn sync_private_subscription(
     store: &mut PrivateStore,
     subscription_id: &str,
     entries: Vec<IncomingSubscriptionProfile>,
+    retain_unmatched: bool,
 ) -> Result<SyncCounts, PrivateStoreError> {
     if entries.len() > MAX_SUBSCRIPTION_ENTRIES {
         return Err(PrivateStoreError::SubscriptionSync(
@@ -2247,30 +2335,109 @@ fn sync_private_subscription(
         ));
     }
     let mut prepared = Vec::with_capacity(entries.len());
+    let mut exact_keys = BTreeSet::new();
+    let mut key_counts = BTreeMap::<String, usize>::new();
+    let mut needs_v5 = retain_unmatched;
     for entry in entries {
-        let canonical = parse_canonical(&entry.uri).map_err(PrivateStoreError::Profile)?;
-        let key = canonical.subscription_identity();
-        let desired_name = canonical.subscription_name_candidate();
+        let key = exact_subscription_key(&entry.uri);
+        if !exact_keys.insert(key.clone()) {
+            return Err(PrivateStoreError::SubscriptionSync(
+                SyncError::DuplicateEntry,
+            ));
+        }
+        let credential = PrivateProfileCredential::subscription_uri(entry.uri)?;
+        let canonical_key = credential.subscription_identity();
+        *key_counts.entry(canonical_key.clone()).or_default() += 1;
+        if credential.compatibility_issue().is_some() {
+            needs_v5 = true;
+        }
         prepared.push(PreparedSubscriptionProfile {
-            uri: entry.uri,
-            desired_name,
+            desired_name: credential.subscription_name_candidate(),
             new_id: entry.new_id,
             key,
-            canonical,
+            canonical_key,
+            credential,
         });
     }
+    if store.version < 5 && (needs_v5 || key_counts.values().any(|&count| count > 1)) {
+        // A legacy extension cannot silently become a typed v5 field.
+        if store.document["profiles"]
+            .as_array()
+            .is_some_and(|profiles| {
+                profiles
+                    .iter()
+                    .any(|profile| profile.get("blockedReason").is_some())
+            })
+        {
+            return Err(PrivateStoreError::InvalidShape);
+        }
+        store.version = 5;
+    }
+
+    // Match exact bytes first. A canonical match is only a legacy ID hint
+    // when neither side has another candidate and no exact match exists.
+    let existing = store
+        .profiles
+        .iter()
+        .filter(|profile| profile.subscription_id == subscription_id)
+        .collect::<Vec<_>>();
+    let existing_keys = existing
+        .iter()
+        .filter_map(|profile| profile.credential.original_uri())
+        .map(exact_subscription_key)
+        .collect::<BTreeSet<_>>();
+    let mut aliases = BTreeMap::<String, usize>::new();
+    for profile in &existing {
+        let canonical = profile.credential.subscription_identity();
+        if profile.subscription_key != canonical
+            && key_counts.contains_key(&canonical)
+            && key_counts.contains_key(&profile.subscription_key)
+        {
+            return Err(PrivateStoreError::SubscriptionSync(
+                SyncError::AmbiguousExistingIdentity,
+            ));
+        }
+        *aliases.entry(canonical).or_default() += 1;
+    }
+    let candidates_by_canonical = prepared
+        .iter()
+        .map(|entry| (entry.canonical_key.as_str(), entry))
+        .collect::<BTreeMap<_, _>>();
+    let connection_uri = |uri: &str| uri.find('#').unwrap_or(uri.len());
 
     let managed = store
         .profiles
         .iter()
-        .map(|profile| ManagedProfile {
-            id: profile.id.clone(),
-            name: profile.name.clone(),
-            subscription_id: profile.subscription_id.clone(),
-            subscription_key: profile.subscription_key.clone(),
-            derived_key: profile.credential.subscription_identity(),
-            missing: profile.missing,
-            favorite: profile.favorite,
+        .map(|profile| {
+            let mut subscription_key = profile.subscription_key.clone();
+            let mut derived_key = String::new();
+            if profile.subscription_id == subscription_id
+                && let Some(uri) = profile.credential.original_uri()
+            {
+                subscription_key = exact_subscription_key(uri);
+                let canonical = profile.credential.subscription_identity();
+                if !retain_unmatched
+                    && aliases.get(&canonical) == Some(&1)
+                    && key_counts.get(&canonical) == Some(&1)
+                    && let Some(entry) = candidates_by_canonical.get(canonical.as_str())
+                    && !existing_keys.contains(&entry.key)
+                    && !exact_keys.contains(&subscription_key)
+                    && let Some(next_uri) = entry.credential.original_uri()
+                    && (profile.id != store.active_id
+                        || uri[..connection_uri(uri)] == next_uri[..connection_uri(next_uri)])
+                {
+                    derived_key = entry.key.clone();
+                }
+            }
+            ManagedProfile {
+                id: profile.id.clone(),
+                name: profile.name.clone(),
+                subscription_id: profile.subscription_id.clone(),
+                subscription_key,
+                derived_key,
+                missing: profile.missing,
+                favorite: profile.favorite,
+            }
         })
         .collect::<Vec<_>>();
     let incoming = prepared
@@ -2288,13 +2455,14 @@ fn sync_private_subscription(
         .ok_or(PrivateStoreError::SubscriptionNotFound)?
         .name
         .clone();
-    let plan = plan_subscription_sync(
+    let plan = plan_subscription_sync_with_retention(
         &managed,
         subscription_id,
         &subscription_name,
         &incoming,
         &store.active_id,
         &store.last_id,
+        retain_unmatched,
     )
     .map_err(PrivateStoreError::SubscriptionSync)?;
 
@@ -2325,35 +2493,34 @@ fn sync_private_subscription(
     let mut next_profiles = Vec::with_capacity(plan.profiles.len());
     let mut next_values = Vec::with_capacity(plan.profiles.len());
     for profile in plan.profiles {
-        let (credential, mut value) = if profile.subscription_id == subscription_id
-            && !profile.missing
-        {
-            let incoming = incoming_by_key
-                .remove(&profile.subscription_key)
-                .ok_or(PrivateStoreError::InvalidShape)?;
-            let value = values_by_id
-                .remove(&profile.id)
-                .unwrap_or_else(|| serde_json::json!({"id": profile.id}));
-            if !profiles_by_id.contains_key(&profile.id) && !valid_generated_record_id(&profile.id)
-            {
-                return Err(PrivateStoreError::Store(StoreError::InvalidProfileId));
-            }
-            (
-                PrivateProfileCredential::Uri {
-                    original_uri: incoming.uri,
-                    canonical: incoming.canonical,
-                },
-                value,
-            )
-        } else {
-            let current = profiles_by_id
-                .remove(&profile.id)
-                .ok_or(PrivateStoreError::InvalidShape)?;
-            let value = values_by_id
-                .remove(&profile.id)
-                .ok_or(PrivateStoreError::InvalidShape)?;
-            (current.credential, value)
-        };
+        let (credential, subscription_key, mut value) =
+            if profile.subscription_id == subscription_id && !profile.missing {
+                let incoming = incoming_by_key
+                    .remove(&profile.subscription_key)
+                    .ok_or(PrivateStoreError::InvalidShape)?;
+                let value = values_by_id
+                    .remove(&profile.id)
+                    .unwrap_or_else(|| serde_json::json!({"id": profile.id}));
+                if !profiles_by_id.contains_key(&profile.id)
+                    && !valid_generated_record_id(&profile.id)
+                {
+                    return Err(PrivateStoreError::Store(StoreError::InvalidProfileId));
+                }
+                let key = if store.version == 5 {
+                    incoming.key
+                } else {
+                    incoming.canonical_key
+                };
+                (incoming.credential, key, value)
+            } else {
+                let current = profiles_by_id
+                    .remove(&profile.id)
+                    .ok_or(PrivateStoreError::InvalidShape)?;
+                let value = values_by_id
+                    .remove(&profile.id)
+                    .ok_or(PrivateStoreError::InvalidShape)?;
+                (current.credential, current.subscription_key, value)
+            };
         let record = value
             .as_object_mut()
             .ok_or(PrivateStoreError::InvalidShape)?;
@@ -2365,14 +2532,22 @@ fn sync_private_subscription(
             name: profile.name,
             credential,
             subscription_id: profile.subscription_id,
-            subscription_key: profile.subscription_key,
+            subscription_key,
             missing: profile.missing,
             favorite: profile.favorite,
         });
     }
     *profile_values = next_values;
     store.profiles = next_profiles;
-    store.last_id = plan.last_id;
+    if store.version < 5 {
+        store.last_id = plan.last_id;
+    } else if !store
+        .profiles
+        .iter()
+        .any(|profile| profile.id == store.last_id)
+    {
+        store.last_id.clear();
+    }
     if !store.startup.profile_id.is_empty()
         && !store
             .profiles
@@ -2385,6 +2560,7 @@ fn sync_private_subscription(
     if store.startup.target == "last" && store.profiles.is_empty() {
         store.startup.enabled = false;
     }
+    store.disable_unavailable_startup();
     Ok(plan.counts)
 }
 
@@ -2406,152 +2582,156 @@ pub fn apply_subscription_mutation(
     context: SubscriptionMutationContext,
 ) -> Result<PrivateSubscriptionMutation, PrivateStoreError> {
     let mut store = parse_private_store(input)?;
-    let (changed, counts) =
-        match mutation {
-            SubscriptionMutation::Add {
-                subscription_id,
-                name,
-                url,
-                entries,
+    let (changed, counts) = match mutation {
+        SubscriptionMutation::Add {
+            subscription_id,
+            name,
+            url,
+            entries,
+            updated_at,
+        } => {
+            if !valid_generated_record_id(&subscription_id) {
+                return Err(PrivateStoreError::Store(StoreError::InvalidSubscriptionId));
+            }
+            if store
+                .subscriptions
+                .iter()
+                .any(|subscription| subscription.id == subscription_id)
+            {
+                return Err(PrivateStoreError::Store(
+                    StoreError::DuplicateSubscriptionId,
+                ));
+            }
+            if store.subscriptions.len() >= MAX_SUBSCRIPTIONS {
+                return Err(PrivateStoreError::Store(StoreError::TooManySubscriptions));
+            }
+            let name = clean_mutation_name(&name)?;
+            let url = mutation_subscription_url(&url)?;
+            if store
+                .subscriptions
+                .iter()
+                .any(|subscription| subscription.url == url)
+            {
+                return Err(PrivateStoreError::DuplicateSubscriptionUrl);
+            }
+            store.subscriptions.push(PrivateSubscription {
+                id: subscription_id.clone(),
+                name: name.clone(),
+                url: url.clone(),
                 updated_at,
-            } => {
-                if !valid_generated_record_id(&subscription_id) {
-                    return Err(PrivateStoreError::Store(StoreError::InvalidSubscriptionId));
-                }
-                if store
-                    .subscriptions
-                    .iter()
-                    .any(|subscription| subscription.id == subscription_id)
-                {
-                    return Err(PrivateStoreError::Store(
-                        StoreError::DuplicateSubscriptionId,
-                    ));
-                }
-                if store.subscriptions.len() >= MAX_SUBSCRIPTIONS {
-                    return Err(PrivateStoreError::Store(StoreError::TooManySubscriptions));
-                }
-                let name = clean_mutation_name(&name)?;
-                let url = mutation_subscription_url(&url)?;
-                if store
-                    .subscriptions
-                    .iter()
-                    .any(|subscription| subscription.url == url)
-                {
-                    return Err(PrivateStoreError::DuplicateSubscriptionUrl);
-                }
-                store.subscriptions.push(PrivateSubscription {
-                    id: subscription_id.clone(),
-                    name: name.clone(),
-                    url: url.clone(),
-                    updated_at,
-                });
-                store
-                    .document
-                    .get_mut("subscriptions")
-                    .and_then(Value::as_array_mut)
-                    .ok_or(PrivateStoreError::InvalidShape)?
-                    .push(serde_json::json!({
-                        "id": subscription_id,
-                        "name": name,
-                        "url": url,
-                        "updatedAt": updated_at,
-                    }));
-                let counts = sync_private_subscription(&mut store, &subscription_id, entries)?;
-                (true, public_counts(counts))
+            });
+            store
+                .document
+                .get_mut("subscriptions")
+                .and_then(Value::as_array_mut)
+                .ok_or(PrivateStoreError::InvalidShape)?
+                .push(serde_json::json!({
+                    "id": subscription_id,
+                    "name": name,
+                    "url": url,
+                    "updatedAt": updated_at,
+                }));
+            let counts = sync_private_subscription(&mut store, &subscription_id, entries, false)?;
+            (true, public_counts(counts))
+        }
+        SubscriptionMutation::Update {
+            subscription_id,
+            name,
+            url,
+            entries,
+            updated_at,
+        } => {
+            let name = clean_mutation_name(&name)?;
+            let url = mutation_subscription_url(&url)?;
+            if store
+                .subscriptions
+                .iter()
+                .any(|subscription| subscription.id != subscription_id && subscription.url == url)
+            {
+                return Err(PrivateStoreError::DuplicateSubscriptionUrl);
             }
-            SubscriptionMutation::Update {
-                subscription_id,
-                name,
-                url,
+            let subscription = store
+                .subscriptions
+                .iter_mut()
+                .find(|subscription| subscription.id == subscription_id)
+                .ok_or(PrivateStoreError::SubscriptionNotFound)?;
+            subscription.name = name;
+            subscription.url = url;
+            subscription.updated_at = updated_at;
+            let counts = sync_private_subscription(
+                &mut store,
+                &subscription_id,
                 entries,
-                updated_at,
-            } => {
-                let name = clean_mutation_name(&name)?;
-                let url = mutation_subscription_url(&url)?;
-                if store.subscriptions.iter().any(|subscription| {
-                    subscription.id != subscription_id && subscription.url == url
-                }) {
-                    return Err(PrivateStoreError::DuplicateSubscriptionUrl);
-                }
-                let subscription = store
-                    .subscriptions
-                    .iter_mut()
-                    .find(|subscription| subscription.id == subscription_id)
-                    .ok_or(PrivateStoreError::SubscriptionNotFound)?;
-                subscription.name = name;
-                subscription.url = url;
-                subscription.updated_at = updated_at;
-                let counts = sync_private_subscription(&mut store, &subscription_id, entries)?;
-                (true, public_counts(counts))
+                context.incomplete_feed,
+            )?;
+            (true, public_counts(counts))
+        }
+        SubscriptionMutation::Delete { subscription_id } => {
+            let subscription_index = store
+                .subscriptions
+                .iter()
+                .position(|subscription| subscription.id == subscription_id)
+                .ok_or(PrivateStoreError::SubscriptionNotFound)?;
+            let managed_ids = store
+                .profiles
+                .iter()
+                .filter(|profile| profile.subscription_id == subscription_id)
+                .map(|profile| profile.id.clone())
+                .collect::<BTreeSet<_>>();
+            if context.active_service && managed_ids.contains(store.active_id.as_str()) {
+                return Err(PrivateStoreError::ActiveSubscription);
             }
-            SubscriptionMutation::Delete { subscription_id } => {
-                let subscription_index = store
-                    .subscriptions
-                    .iter()
-                    .position(|subscription| subscription.id == subscription_id)
-                    .ok_or(PrivateStoreError::SubscriptionNotFound)?;
-                let managed_ids = store
-                    .profiles
-                    .iter()
-                    .filter(|profile| profile.subscription_id == subscription_id)
-                    .map(|profile| profile.id.clone())
-                    .collect::<BTreeSet<_>>();
-                if context.active_service && managed_ids.contains(store.active_id.as_str()) {
-                    return Err(PrivateStoreError::ActiveSubscription);
+            let removed = managed_ids.len();
+            let profile_values = store
+                .document
+                .get_mut("profiles")
+                .and_then(Value::as_array_mut)
+                .ok_or(PrivateStoreError::InvalidShape)?;
+            let mut retained_values = Vec::with_capacity(profile_values.len() - removed);
+            let mut retained_profiles = Vec::with_capacity(store.profiles.len() - removed);
+            for (profile, value) in std::mem::take(&mut store.profiles)
+                .into_iter()
+                .zip(std::mem::take(profile_values))
+            {
+                if profile.subscription_id != subscription_id {
+                    retained_profiles.push(profile);
+                    retained_values.push(value);
                 }
-                let removed = managed_ids.len();
-                let profile_values = store
-                    .document
-                    .get_mut("profiles")
-                    .and_then(Value::as_array_mut)
-                    .ok_or(PrivateStoreError::InvalidShape)?;
-                let mut retained_values = Vec::with_capacity(profile_values.len() - removed);
-                let mut retained_profiles = Vec::with_capacity(store.profiles.len() - removed);
-                for (profile, value) in std::mem::take(&mut store.profiles)
-                    .into_iter()
-                    .zip(std::mem::take(profile_values))
-                {
-                    if profile.subscription_id != subscription_id {
-                        retained_profiles.push(profile);
-                        retained_values.push(value);
-                    }
-                }
-                *profile_values = retained_values;
-                store.profiles = retained_profiles;
-                store.subscriptions.remove(subscription_index);
-                store
-                    .document
-                    .get_mut("subscriptions")
-                    .and_then(Value::as_array_mut)
-                    .ok_or(PrivateStoreError::InvalidShape)?
-                    .remove(subscription_index);
-                if managed_ids.contains(store.active_id.as_str()) {
-                    store.active_id.clear();
-                }
-                if managed_ids.contains(store.last_id.as_str()) {
-                    store.last_id = store
-                        .profiles
-                        .first()
-                        .map_or_else(String::new, |profile| profile.id.clone());
-                }
-                if managed_ids.contains(store.startup.profile_id.as_str()) {
-                    store.startup.enabled = false;
-                    store.startup.profile_id.clear();
-                }
-                if store.startup.target == "last" && store.profiles.is_empty() {
-                    store.startup.enabled = false;
-                }
-                (
-                    true,
-                    SubscriptionMutationCounts {
-                        added: 0,
-                        removed,
-                        stale: 0,
-                        total: 0,
-                    },
-                )
             }
-        };
+            *profile_values = retained_values;
+            store.profiles = retained_profiles;
+            store.subscriptions.remove(subscription_index);
+            store
+                .document
+                .get_mut("subscriptions")
+                .and_then(Value::as_array_mut)
+                .ok_or(PrivateStoreError::InvalidShape)?
+                .remove(subscription_index);
+            if managed_ids.contains(store.active_id.as_str()) {
+                store.active_id.clear();
+            }
+            if managed_ids.contains(store.last_id.as_str()) {
+                store.replace_removed_last();
+            }
+            if managed_ids.contains(store.startup.profile_id.as_str()) {
+                store.startup.enabled = false;
+                store.startup.profile_id.clear();
+            }
+            if store.startup.target == "last" && store.profiles.is_empty() {
+                store.startup.enabled = false;
+            }
+            (
+                true,
+                SubscriptionMutationCounts {
+                    added: 0,
+                    removed,
+                    stale: 0,
+                    total: 0,
+                },
+            )
+        }
+    };
+    store.disable_unavailable_startup();
     store.normalize_document()?;
     let candidate = store.private_payload()?;
     let candidate = std::str::from_utf8(&candidate).map_err(|_| PrivateStoreError::InvalidJson)?;
@@ -2694,6 +2874,255 @@ mod tests {
             profile.remove(key);
         }
         value
+    }
+
+    fn subscription_records(uris: &[&str]) -> Vec<IncomingSubscriptionProfile> {
+        uris.iter()
+            .enumerate()
+            .map(|(index, uri)| IncomingSubscriptionProfile {
+                uri: (*uri).to_owned(),
+                new_id: format!("70000000-0000-4000-8000-{:012x}", index + 1),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn c2_blocked_subscription_names_are_bounded_and_keep_their_ids_on_refresh() {
+        const NAMED_SUB: &str = "10000000-0000-4000-8000-000000000001";
+        let legacy = json!({"version":3,"profiles":[],"subscriptions":[]}).to_string();
+        let base = PRIVATE_URI.split_once('#').unwrap().0;
+        let names = [
+            format!("{base}&mux=1#North%20Edge"),
+            format!("{base}&mux=2#%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0"),
+            format!("{base}&mux=3#%00%1B%3Cb%3EPlain%3C%2Fb%3E"),
+            format!("{base}&mux=4#{}", "L".repeat(90)),
+            format!("{base}&mux=5#%00%FF"),
+            format!("{base}&mux=6"),
+        ];
+        let stored = apply_subscription_mutation(
+            &legacy,
+            SubscriptionMutation::Add {
+                subscription_id: NAMED_SUB.into(),
+                name: "Synthetic feed".into(),
+                url: "https://provider.invalid/synthetic-token".into(),
+                entries: subscription_records(
+                    &names.iter().map(String::as_str).collect::<Vec<_>>(),
+                ),
+                updated_at: 1,
+            },
+            SubscriptionMutationContext::default(),
+        )
+        .unwrap();
+        let input = std::str::from_utf8(stored.payload()).unwrap();
+        let parsed = parse_private_store(input).unwrap();
+        let list = parsed.list_projection();
+        let profiles = list.profiles();
+        let long = "L".repeat(80);
+        assert_eq!(profiles.len(), 6);
+        for (index, expected) in [
+            "North Edge",
+            "Москва",
+            "<b>Plain</b>",
+            long.as_str(),
+            "vless",
+            "vless · Synthetic feed",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(profiles[index].name(), expected);
+            assert!(profiles[index].compatibility_issue().is_some());
+            assert!(
+                parsed
+                    .profile_export(profiles[index].id())
+                    .unwrap()
+                    .private_uri()
+                    == names[index]
+            );
+        }
+        assert!(
+            parse_private_store(input)
+                .unwrap()
+                .into_subscription_probe_profiles(NAMED_SUB)
+                .unwrap()
+                .is_empty()
+        );
+
+        let reordered = [1, 0, 3, 2, 4, 5].map(|index| names[index].as_str());
+        let snapshot = prepare_subscription_refresh(input, NAMED_SUB).unwrap();
+        let (updated, counts) =
+            apply_subscription_refresh(input, snapshot, subscription_records(&reordered), 2, 0)
+                .unwrap();
+        assert_eq!((counts.added, counts.stale, counts.removed), (0, 0, 0));
+        let refreshed =
+            parse_private_store(std::str::from_utf8(updated.payload()).unwrap()).unwrap();
+        let refreshed_list = refreshed.list_projection();
+        for original in profiles {
+            let current = refreshed_list
+                .profiles()
+                .iter()
+                .find(|row| row.id() == original.id())
+                .unwrap();
+            assert_eq!(current.name(), original.name());
+            assert_eq!(
+                current.compatibility_issue(),
+                original.compatibility_issue()
+            );
+        }
+    }
+
+    #[test]
+    fn c2_mixed_rows_are_private_validated_and_selectively_executable_after_reopen() {
+        let legacy = store(PRIVATE_URI, "vless");
+        let bad = SECOND_PRIVATE_URI.replace("#Second", "&mux=true#Second");
+        let variant = SECOND_PRIVATE_URI.replace("type=tcp", "type=raw");
+        let foreign = "ss://aes-128-gcm:synthetic@192.0.2.5:443/?plugin=synthetic";
+        let snapshot = prepare_subscription_refresh(&legacy, SUBSCRIPTION_ID).unwrap();
+        let (mixed, counts) = apply_subscription_refresh(
+            &legacy,
+            snapshot,
+            subscription_records(&[PRIVATE_URI, SECOND_PRIVATE_URI, &variant, &bad, foreign]),
+            9,
+            0,
+        )
+        .unwrap();
+        assert_eq!(counts.total, 5);
+        let input = std::str::from_utf8(mixed.payload()).unwrap();
+        let parsed = parse_private_store(input).unwrap();
+        assert_eq!(parsed.projection().version, 5);
+        assert!(parsed.private_payload().unwrap() == mixed.payload());
+        assert_eq!(parsed.active_profile_id(), Some(PROFILE_ID));
+        assert!(parsed.profile_export(PROFILE_ID).unwrap().private_uri() == PRIVATE_URI);
+        let blocked = parsed
+            .list_projection()
+            .profiles()
+            .iter()
+            .filter(|item| item.compatibility_issue().is_some())
+            .map(|item| item.id().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(blocked.len(), 2);
+        for (id, uri) in blocked.iter().zip([bad.as_str(), foreign]) {
+            assert!(parsed.profile_export(id).unwrap().private_uri() == uri);
+            assert!(matches!(
+                parsed.managed_connection_compatibility(id),
+                Err(PrivateStoreError::IncompatibleSubscriptionProfile)
+            ));
+            let preferences = StartupPreferences {
+                enabled: true,
+                target: "profile".into(),
+                profile_id: id.clone(),
+                mode: "global".into(),
+            };
+            assert!(matches!(
+                apply_startup_preferences(input, &preferences),
+                Err(PrivateStoreError::IncompatibleSubscriptionProfile)
+            ));
+            assert!(matches!(
+                parse_private_store(input)
+                    .unwrap()
+                    .into_profile_probe_profiles(Some(id)),
+                Err(PrivateStoreError::IncompatibleSubscriptionProfile)
+            ));
+        }
+        assert_eq!(
+            parsed
+                .into_subscription_probe_profiles(SUBSCRIPTION_ID)
+                .unwrap()
+                .len(),
+            3
+        );
+
+        assert!(backup_candidate::validate(mixed.payload()).is_ok());
+        let original: Value = serde_json::from_slice(mixed.payload()).unwrap();
+        let mut saved_unavailable = original.clone();
+        saved_unavailable["startup"]["profileId"] = json!(blocked[0]);
+        let saved_unavailable = saved_unavailable.to_string();
+        let read = parse_private_store(&saved_unavailable).unwrap();
+        assert!(read.startup_preferences().enabled);
+        assert!(
+            read.resolve_startup_selection(&read.startup_preferences())
+                .is_err()
+        );
+        assert!(backup_candidate::validate(saved_unavailable.as_bytes()).is_err());
+        for (key, value) in [
+            ("blockedReason", json!("unsupported_field")),
+            ("protocol", json!("trojan")),
+            ("uri", json!(SECOND_PRIVATE_URI)),
+            ("subscriptionKey", json!("b".repeat(64))),
+        ] {
+            let mut tampered = original.clone();
+            tampered["profiles"][3][key] = value;
+            assert!(parse_private_store(&tampered.to_string()).is_err());
+            assert!(backup_candidate::validate(tampered.to_string().as_bytes()).is_err());
+        }
+        let mut downgrade = original;
+        downgrade["version"] = json!(4);
+        assert!(parse_private_store(&downgrade.to_string()).is_err());
+    }
+
+    #[test]
+    fn c2_partial_refresh_keeps_originals_and_active_identity_until_complete_refresh() {
+        let legacy = store(PRIVATE_URI, "vless");
+        let blocked = PRIVATE_URI.replace("#Private", "&x-durev-fixed=0#Private");
+        let snapshot = prepare_subscription_refresh(&legacy, SUBSCRIPTION_ID).unwrap();
+        let (partial, counts) = apply_subscription_refresh(
+            &legacy,
+            snapshot,
+            subscription_records(&[&blocked, SECOND_PRIVATE_URI]),
+            9,
+            1,
+        )
+        .unwrap();
+        assert_eq!((counts.skipped, counts.stale, counts.removed), (1, 1, 0));
+        let partial = std::str::from_utf8(partial.payload()).unwrap();
+        let parsed = parse_private_store(partial).unwrap();
+        assert!(parsed.profile_export(PROFILE_ID).unwrap().private_uri() == PRIVATE_URI);
+        assert_eq!(parsed.active_profile_id(), Some(PROFILE_ID));
+        assert!(!parsed.startup_preferences().enabled);
+        assert!(
+            apply_compatibility_pointer_update(
+                partial,
+                CompatibilityPointerTarget::RequestedConnection {
+                    profile_id: PROFILE_ID.into()
+                }
+            )
+            .is_err()
+        );
+        let disconnected = apply_compatibility_pointer_update(
+            partial,
+            CompatibilityPointerTarget::Disconnected {
+                prune_missing: true,
+            },
+        )
+        .unwrap();
+        let disconnected = std::str::from_utf8(disconnected.payload()).unwrap();
+        let parsed = parse_private_store(disconnected).unwrap();
+        assert_eq!(parsed.active_profile_id(), None);
+        assert!(parsed.profile_export(PROFILE_ID).unwrap().private_uri() == PRIVATE_URI);
+        let snapshot = prepare_subscription_refresh(disconnected, SUBSCRIPTION_ID).unwrap();
+        let (complete, counts) = apply_subscription_refresh(
+            disconnected,
+            snapshot,
+            subscription_records(&[SECOND_PRIVATE_URI]),
+            10,
+            0,
+        )
+        .unwrap();
+        assert_eq!((counts.stale, counts.removed), (0, 2));
+        let complete = std::str::from_utf8(complete.payload()).unwrap();
+        let parsed = parse_private_store(complete).unwrap();
+        assert_eq!(parsed.projection().version, 5);
+        assert_eq!(parsed.list_projection().last_profile_id(), "");
+        assert!(
+            parsed
+                .resolve_startup_selection(&StartupPreferences {
+                    enabled: true,
+                    target: "last".into(),
+                    profile_id: String::new(),
+                    mode: "global".into(),
+                })
+                .is_err()
+        );
     }
 
     fn batch_store() -> String {

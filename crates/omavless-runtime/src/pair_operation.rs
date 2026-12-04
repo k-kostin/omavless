@@ -103,6 +103,7 @@ impl PairOperations {
         }
         let result = CachedOutcome {
             import_summary: None,
+            stop_outcome: None,
             revision,
             error: match outcome {
                 Outcome::Completed => None,

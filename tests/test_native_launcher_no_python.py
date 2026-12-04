@@ -191,6 +191,13 @@ exit "$TEST_NATIVE_EXIT"
                 self.assertEqual(result.stdout, b'{"synthetic":true}\n')
                 self.assert_no_legacy(result)
 
+    def test_addressed_stop_uses_the_existing_launcher_alias(self):
+        original = "original-connect-operation"
+        result = self.run_launcher(("native-disconnect", *FENCE, original))
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(self.recorded_calls(), ["selector", "native"])
+        self.assertEqual(self.recorded_arguments(), ("plugin", "disconnect", *FENCE, original))
+
     def test_every_native_failure_is_terminal_without_python_fallback(self):
         for case in CASES:
             for code in (1, 73):

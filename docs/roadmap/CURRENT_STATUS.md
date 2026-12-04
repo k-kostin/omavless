@@ -1,5 +1,10 @@
 # Current delivery status
 
+Use the [0.9.9 readiness matrix](../development/RELEASE_099_READINESS.md) for
+release scope and required evidence. Follow the owning GitHub issues and PRs
+for current work and exact outcomes. The dated checkpoints below apply to the
+source, packages and environments recorded with them.
+
 ## November 25: 0.9.9 review corrections and release remainder
 
 The selected development composition is integrated through

@@ -69,7 +69,11 @@ mod tests {
     const MODES: [&str; 3] = ["rule", "global", "direct"];
 
     fn store(preset: &str) -> String {
-        json!({"version":3,"profiles":[],"subscriptions":[],"activeId":"","lastId":"",
+        store_with_version(preset, 3)
+    }
+
+    fn store_with_version(preset: &str, version: u8) -> String {
+        json!({"version":version,"profiles":[],"subscriptions":[],"activeId":"","lastId":"",
             "routingPreset":preset,"customRules":[],"rulesUpdatedAt":0,
             "startup":{"enabled":false,"target":"last","profileId":"","mode":"rule"},
             "startupConfigured":true,"onboardingComplete":false})
@@ -119,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn twelve_trusted_templates_preserve_original_borrowed_pair() {
+    fn trusted_templates_preserve_original_borrowed_pairs_in_v3_and_v5() {
         let mut accepted = 0;
         for preset in PRESETS {
             for mode in MODES {
@@ -128,21 +132,24 @@ mod tests {
                     variants.push(managed_template(mode));
                 }
                 for original_template in variants {
-                    let original_store = format!("\n  {}\n", store(preset));
-                    let wire =
-                        encode(original_store.as_bytes(), original_template.as_bytes()).unwrap();
-                    let framed = decode(&wire).unwrap();
-                    let pointers = (framed.store.as_ptr(), framed.template.as_ptr());
-                    let pair = framed.validate_bundled_pair().unwrap();
-                    assert_eq!(pair.store.bytes, original_store.as_bytes());
-                    assert_eq!(pair.template, original_template.as_bytes());
-                    assert_eq!(pair.store.bytes.as_ptr(), pointers.0);
-                    assert_eq!(pair.template.as_ptr(), pointers.1);
-                    accepted += 1;
+                    for version in [3, 5] {
+                        let original_store =
+                            format!("\n  {}\n", store_with_version(preset, version));
+                        let wire = encode(original_store.as_bytes(), original_template.as_bytes())
+                            .unwrap();
+                        let framed = decode(&wire).unwrap();
+                        let pointers = (framed.store.as_ptr(), framed.template.as_ptr());
+                        let pair = framed.validate_bundled_pair().unwrap();
+                        assert_eq!(pair.store.bytes, original_store.as_bytes());
+                        assert_eq!(pair.template, original_template.as_bytes());
+                        assert_eq!(pair.store.bytes.as_ptr(), pointers.0);
+                        assert_eq!(pair.template.as_ptr(), pointers.1);
+                        accepted += 1;
+                    }
                 }
             }
         }
-        assert_eq!(accepted, 12);
+        assert_eq!(accepted, 24);
     }
 
     #[test]
@@ -265,7 +272,8 @@ mod tests {
             store(""),
             store("unknown"),
             "{}".into(),
-            store(PRESETS[0]).replace("\"version\":3", "\"version\":5"),
+            "{".into(),
+            store_with_version(PRESETS[0], 6),
         ] {
             let wire = encode(input.as_bytes(), template).unwrap();
             assert!(decode(&wire).unwrap().validate_bundled_pair().is_err());

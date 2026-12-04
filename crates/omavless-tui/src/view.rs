@@ -4,6 +4,7 @@ use crate::{
     browsing,
     model::{Actual, Mode, ReadError, Status, display},
 };
+use omavless_domain::subscription_feed::{ImportReason, ImportReasons};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
@@ -15,22 +16,23 @@ use std::time::Instant;
 
 fn import_reason_lines(
     locale: crate::i18n::Locale,
-    reasons: omavless_domain::subscription_feed::ImportReasons,
+    reasons: ImportReasons,
+    show_rejected_total: bool,
 ) -> Vec<Line<'static>> {
-    reasons
-        .entries()
-        .map(|(reason, count)| {
-            let key = match reason.code() {
-                "unsupported_field" => "import.reason.unsupported_field",
-                "unsupported_transport" => "import.reason.unsupported_transport",
-                "unsupported_option" => "import.reason.unsupported_option",
-                "unsupported_protocol" => "import.reason.unsupported_protocol",
-                "duplicate" => "import.reason.duplicate",
-                _ => "import.reason.invalid_profile",
-            };
-            Line::from(format!("{}: {count}", locale.text(key)))
-        })
-        .collect()
+    let mut lines = Vec::new();
+    let mut rejected = 0;
+    for (reason, count) in reasons.entries() {
+        if reason != ImportReason::Duplicate {
+            rejected += count;
+        }
+        let label = locale.text(&format!("import.reason.{}", reason.code()));
+        lines.push(Line::from(format!("{label} — {count}")));
+    }
+    if show_rejected_total && rejected > 0 {
+        let label = locale.text("import.rejected_count");
+        lines.insert(0, Line::from(format!("{label} — {rejected}")));
+    }
+    lines
 }
 
 fn import_summary_lines(
@@ -46,7 +48,7 @@ fn import_summary_lines(
         locale.text("tui.import_skipped"),
         summary.skipped
     ))];
-    lines.extend(import_reason_lines(locale, summary.reasons));
+    lines.extend(import_reason_lines(locale, summary.reasons, false));
     lines
 }
 
@@ -66,7 +68,7 @@ fn profile_import_outcome(app: &App) -> Option<Vec<Line<'static>>> {
         lines.extend(import_summary_lines(app.locale, summary));
     }
     if let Some(reasons) = app.import_reasons {
-        lines.extend(import_reason_lines(app.locale, reasons));
+        lines.extend(import_reason_lines(app.locale, reasons, true));
     }
     lines.push(Line::from(app.locale.text("tui.action_keys")));
     lines.push(Line::from(app.locale.text(page_keys_key(app))));
@@ -410,6 +412,8 @@ pub fn draw(frame: &mut Frame, app: &App, now: Instant) {
                     let badge =
                         if status == Status::Connected && p.id == s.metadata.desired.profile_id {
                             tr("status.connected")
+                        } else if p.compatibility_issue.is_some() {
+                            tr("tui.subscription_compatibility_unavailable")
                         } else if p.missing {
                             tr("tui.missing")
                         } else {
@@ -780,7 +784,7 @@ fn draw_import(frame: &mut Frame, app: &App, import: &crate::private_import::Wor
                     preview.skipped
                 )));
                 if let Some(reasons) = preview.skip_reasons {
-                    lines.extend(import_reason_lines(app.locale, reasons));
+                    lines.extend(import_reason_lines(app.locale, reasons, false));
                 }
                 lines.push(Line::from(tr(if preview.accepted == 0 {
                     "tui.import_no_new"
@@ -799,7 +803,7 @@ fn draw_import(frame: &mut Frame, app: &App, import: &crate::private_import::Wor
         State::Rejected => {
             lines.push(Line::from(tr("tui.import_rejected")));
             if let Some(reasons) = import.rejection_reasons {
-                lines.extend(import_reason_lines(app.locale, reasons));
+                lines.extend(import_reason_lines(app.locale, reasons, true));
             }
         }
         State::Changed => lines.push(Line::from(tr("tui.import_changed"))),
@@ -849,9 +853,12 @@ fn inspection_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
             ));
             if let Some(summary) = p.import_summary {
                 lines.extend(import_summary_lines(app.locale, summary));
+                if summary.skipped > 0 {
+                    lines.push(Line::from(tr("subscription.refresh.partial")));
+                }
             }
             if let Some(reasons) = p.import_reasons {
-                lines.extend(import_reason_lines(app.locale, reasons));
+                lines.extend(import_reason_lines(app.locale, reasons, true));
             }
         }
         lines.push(Line::from(tr("tui.job_close")));
@@ -1424,6 +1431,13 @@ fn inspection_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
                 field("tui.favorite", boolean(p.favorite)),
                 field("tui.feed_available", boolean(!p.missing)),
                 field(
+                    "tui.subscription_compatibility_label",
+                    p.compatibility_issue.map_or_else(
+                        || boolean(true),
+                        |issue| tr(issue.translation_key()).to_owned(),
+                    ),
+                ),
+                field(
                     "tui.is_connected",
                     if matches!(s.status(), Status::Unverified | Status::Recovery) {
                         unknown()
@@ -1820,9 +1834,12 @@ fn inspection_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
             // key footer: all six reasons must remain reachable at 70x24.
             if let Some(summary) = app.import_summary {
                 lines.extend(import_summary_lines(app.locale, summary));
+                if summary.skipped > 0 {
+                    lines.push(Line::from(tr("subscription.refresh.partial")));
+                }
             }
             if let Some(reasons) = app.import_reasons {
-                lines.extend(import_reason_lines(app.locale, reasons));
+                lines.extend(import_reason_lines(app.locale, reasons, true));
             }
             if s.metadata.subscriptions.is_empty() {
                 lines.push(Line::from(tr("tui.no_subscriptions")));
@@ -1839,6 +1856,10 @@ fn inspection_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
                     .filter(|p| p.subscription_id.as_ref() == Some(&sub.id))
                     .collect();
                 let missing = profiles.iter().filter(|p| p.missing).count();
+                let blocked = profiles
+                    .iter()
+                    .filter(|p| p.compatibility_issue.is_some())
+                    .count();
                 let (key, count) =
                     crate::inspection::saved_age(sub.updated_at, now_ms.unwrap_or(0));
                 let age = count.map_or_else(
@@ -1868,6 +1889,13 @@ fn inspection_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
                     tr("tui.feed_missing_count")
                 )));
                 lines.push(Line::from(format!("  {}: {age}", tr("tui.saved_update"))));
+                if blocked != 0 {
+                    lines.push(Line::from(format!(
+                        "  {}",
+                        tr("subscription.compatibility.count")
+                            .replace("{count}", &blocked.to_string())
+                    )));
+                }
                 if let Some(attempt) = app.subscription_attempts.get(&sub.id) {
                     lines.push(Line::from(format!(
                         "  {}: {}",

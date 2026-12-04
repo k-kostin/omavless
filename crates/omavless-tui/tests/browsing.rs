@@ -6,7 +6,7 @@ use omavless_tui::{
     browsing::{self, Row},
     client::load,
     i18n::Locale,
-    model::{Profile, Subscription},
+    model::{Profile, ProfileCompatibilityIssue, Subscription},
     view,
 };
 use ratatui::{
@@ -36,6 +36,28 @@ fn render(app: &App, now: Instant) -> String {
         .join("\n")
 }
 #[test]
+fn c2_retained_subscription_profile_has_a_badge_and_never_opens_connect_confirmation() {
+    for locale in [Locale::En, Locale::Ru] {
+        let (mut app, now) = app();
+        app.locale = locale;
+        app.actions_enabled = true;
+        let snapshot = app.snapshot.as_mut().unwrap();
+        snapshot.actions_available = true;
+        snapshot.metadata.profiles[1].compatibility_issue =
+            Some(ProfileCompatibilityIssue::UnsupportedOption);
+        assert!(
+            render(&app, now).contains(locale.text("tui.subscription_compatibility_unavailable"))
+        );
+        app.selected = Some("fixture-b".into());
+        app.prepare(Kind::Connect, None, now);
+        assert!(app.confirmation.is_none());
+        assert!(app.pending.is_none());
+        app.selected = Some("fixture-a".into());
+        app.prepare(Kind::Connect, None, now);
+        assert!(app.confirmation.is_some());
+    }
+}
+#[test]
 fn grouped_navigation_preserves_feed_order_and_record_identity() {
     let (mut a, now) = app();
     let s = a.snapshot.as_mut().unwrap();
@@ -52,6 +74,7 @@ fn grouped_navigation_preserves_feed_order_and_record_identity() {
             subscription_id: Some("second-sub".into()),
             missing: false,
             favorite: false,
+            compatibility_issue: None,
         },
     );
     s.metadata.profiles.push(Profile {
@@ -60,6 +83,7 @@ fn grouped_navigation_preserves_feed_order_and_record_identity() {
         subscription_id: None,
         missing: false,
         favorite: false,
+        compatibility_issue: None,
     });
     assert_eq!(a.visible(), vec![1, 3, 2, 0]);
     let rows = browsing::rows(a.snapshot.as_ref().unwrap(), &a.visible());

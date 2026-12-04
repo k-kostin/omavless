@@ -305,6 +305,8 @@ pub enum VlessQueryError {
     InvalidQuery,
     DuplicateFields,
     UnsupportedFields,
+    UnsupportedProviderExtension,
+    UnsupportedMultiplexing,
     InvalidProviderMetadata,
     ConflictingAliases,
     UnsupportedTransport,
@@ -333,6 +335,8 @@ impl VlessQueryError {
             Self::InvalidQuery => "invalid_query",
             Self::DuplicateFields => "duplicate_fields",
             Self::UnsupportedFields => "unsupported_fields",
+            Self::UnsupportedProviderExtension => "unsupported_provider_extension",
+            Self::UnsupportedMultiplexing => "unsupported_multiplexing",
             Self::InvalidProviderMetadata => "invalid_provider_metadata",
             Self::ConflictingAliases => "conflicting_aliases",
             Self::UnsupportedTransport => "unsupported_transport",
@@ -362,6 +366,10 @@ impl fmt::Display for VlessQueryError {
             Self::InvalidQuery => "VLESS query is invalid",
             Self::DuplicateFields => "VLESS link contains duplicate fields",
             Self::UnsupportedFields => "VLESS link contains unsupported fields",
+            Self::UnsupportedProviderExtension => {
+                "VLESS link uses an unsupported provider extension"
+            }
+            Self::UnsupportedMultiplexing => "VLESS link uses unsupported multiplexing options",
             Self::InvalidProviderMetadata => "VLESS provider metadata has an invalid format",
             Self::ConflictingAliases => "VLESS link contains conflicting field aliases",
             Self::UnsupportedTransport => "VLESS transport is unsupported",
@@ -439,13 +447,43 @@ fn parse_fields(query: &str) -> Result<BTreeMap<String, String>, VlessQueryError
         return Err(VlessQueryError::InvalidQuery);
     }
     let mut fields = BTreeMap::new();
+    let mut invalid = None;
+    let mut extension = None;
     for item in query.split('&').filter(|item| !item.is_empty()) {
         let (key, value) = item.split_once('=').unwrap_or((item, ""));
-        let key = form_decode(key)?.to_lowercase();
-        let value = form_decode(value)?;
-        if fields.insert(key, value).is_some() {
-            return Err(VlessQueryError::DuplicateFields);
+        let key = match form_decode(key) {
+            Ok(key) => key.to_lowercase(),
+            Err(error) => {
+                invalid.get_or_insert(error);
+                continue;
+            }
+        };
+        // Check the decoded keys even after an ordinary syntax error so a
+        // mixed import cannot silently drop a connection-affecting profile.
+        match key.as_str() {
+            "mux" | "muxconcurrency" => {
+                extension = Some(VlessQueryError::UnsupportedMultiplexing);
+                continue;
+            }
+            "x-durev-type" | "x-durev-sni-change" | "x-durev-fixed" => {
+                extension.get_or_insert(VlessQueryError::UnsupportedProviderExtension);
+                continue;
+            }
+            _ => {}
         }
+        if invalid.is_none() {
+            match form_decode(value) {
+                Ok(value) => {
+                    if fields.insert(key, value).is_some() {
+                        invalid = Some(VlessQueryError::DuplicateFields);
+                    }
+                }
+                Err(error) => invalid = Some(error),
+            }
+        }
+    }
+    if let Some(error) = extension.or(invalid) {
+        return Err(error);
     }
     if fields
         .keys()

@@ -1,12 +1,18 @@
 # 0.9.9 development readiness and release remainder
 
-Reconciled December 1, 2026 against accepted development source
-`e8b6893aa5019373f1746f874a2e370fb8b2f96b` ([#848](https://github.com/k-kostin/omavless/pull/848),
-[#849](https://github.com/k-kostin/omavless/pull/849)) and the local #851 correction below.
-This is the release preparation index, not a public RC freeze or a release.
+This matrix defines the 0.9.9 release scope and required evidence. For live
+work, follow [#850](https://github.com/k-kostin/omavless/issues/850) and
+[#851](https://github.com/k-kostin/omavless/issues/851) and their successor PRs.
+The December 1 checkpoints below preserve the original outcomes and limits.
 Stable main remains `bcd744ecb3c1c61bbfe4a8ab090358b225ce1e76`, publishing
 0.9.8 fix.8 from full source `5edf4eb203926d8bd39a3ff80f611a19435c3787`.
 The proposed 0.9.9 guide and local packages are not public download acceptance.
+
+[#852](https://github.com/k-kostin/omavless/pull/852) integrated the login
+startup, DNS and warm frontend corrections at
+`e37c5153c88be864e1cdd972faf735e27d63d8a9`. Its owning PR records exact
+merged-push CI, source-CI/FIRST and the affected installed evidence. The final
+0.9.9 composition still needs proof for the inputs selected for that delivery.
 
 ## What is already earned
 
@@ -89,7 +95,8 @@ matching native producer `58f3c1c006c8cae8239ed92ab72e101189de7a1d` and affected
 installed evidence. Do not reopen the
 completed #847 Restore journey or treat a proposed architecture rewrite as a
 0.9.9 blocker. The separate process PR [#848](https://github.com/k-kostin/omavless/pull/848)
-is integrated in the baseline above. Its PR-only Rust allocation does not waive
+is integrated in the November 25 baseline `e8b6893aa5019373f1746f874a2e370fb8b2f96b`.
+Its PR-only Rust allocation does not waive
 the full merged-development push or distribution source-CI gates.
 
 The affected installed check in [#849](https://github.com/k-kostin/omavless/pull/849)
@@ -140,7 +147,7 @@ next authorized installed composition; source tests do not close #851. The guide
 updates describe this new choice in both languages; the previously approved
 November 12 pair remains historical approval, not approval of these added lines.
 
-## Completion matrix
+## Issue #850: December 1 DNS and refresh checkpoint
 
 New reporter compatibility issue [#850](https://github.com/k-kostin/omavless/issues/850)
 remains open. On December 1 the owner selected its concrete compatibility fix
@@ -170,6 +177,8 @@ binding during subscription refresh. A profile row has no subscription object;
 the read and tests profile, transient missing-subscription, selected group and
 other-group states. No refresh handler, target, wording or layout changes.
 Behavior is source-tested; loaded QML/rendering remains an installed check.
+
+## Completion matrix
 
 Row numbers preserve the owner's full 0.9.9 scope inventory. **Accepted** means
 the stated development scope earned its owning gates. **Retained** identifies
@@ -208,7 +217,7 @@ research and historical results do not activate those tracks.
 | 23 | Complete CI with useful early failures and timings | Required PR/push recipes retained; accepted workflow corrections remain integrated | No measured full-CI speedup or Blaze adoption. Performance experiments cannot waive exact-head checks. |
 | 24 | Bounded storage and justified retention | Operational admission gate before allocation and at closure; [retention policy](README.md#proactive-retention-gate) | Fresh whole accounting and retirement remain necessary. The finite whole allowance is not ordinary 20+5 GiB compliance or authority to delete unknown/private state. |
 | 25 | Useful source carriers and qualified branch/worktree retirement | Operational classification under the [cleanup lifecycle](../roadmap/DEVELOPMENT_WORKFLOW.md#branch-cleanup-lifecycle) | Preserve actual open-PR/base, unique/evidence and active-writer dependencies. A remote ref, local ref and working folder are different cleanup outcomes. |
-| 26 | One truthful final 0.9.9 delivery | Selected development composition through #848/#849 earned its November 25 gates; the local #851 startup correction has its own focused source checks | **Open:** review/integrate #851 and earn its installed update/reboot controls, rows 5/16/17 and final release/platform scope; then applicable public package/download/install, main and tag/assets gates. Owner excludes Marketplace verification submission. Prepared offline pairs are not public delivery. |
+| 26 | One truthful final 0.9.9 delivery | #852 owns the earned gates for its development composition and matching delivery draft | **Open:** verify the final selected candidate, rows 5/16/17 and final release/platform scope, then applicable public package/download/install, main and tag/assets gates. Owner excludes Marketplace verification submission. |
 | 27 | Extra TUIC 0-RTT / Hysteria2 Realm and local handshake timeout | Deferred entirely to 1.0.0 by owner choice | Existing experimental families remain; no unsafe implicit 0-RTT or new provider-controlled tuning. |
 | 28 | Manual core chooser | Deferred entirely to 1.0.0 by owner choice | Ordinary setup/update/version inventory remains. No arbitrary binary path, second unverified pair or decorative selector substituted for the feature. |
 

@@ -329,7 +329,7 @@ class PackageTests(unittest.TestCase):
         arguments, options = self.core_build_invocation("release")
         self.assertEqual(arguments[:5], ["/reviewed/go", "build", "-mod=vendor",
                                         "-tags=with_gvisor", "-trimpath"])
-        self.assertIn("-ldflags=-s -w -X github.com/metacubex/mihomo/constant.Version=v1.19.31",
+        self.assertIn("-ldflags=-s -w -X github.com/metacubex/mihomo/constant.Version=v1.19.34",
                       arguments)
         self.assertNotIn("-buildvcs=false", arguments)
         self.assertEqual(arguments[-1], ".")
@@ -488,6 +488,153 @@ class PackageTests(unittest.TestCase):
         for bad in ([], events+events, events[:-1], events[1:], list(reversed(events))):
             with self.assertRaises(stage.Refused): build_pair.conditional_tests_completed(wire(bad))
 
+    def release_go_refusal(self, fault, *, router=False):
+        output = self.root / "release-output"
+        diagnostics = io.StringIO()
+
+        def export(_repository, _revision, destination, _diagnostics=False):
+            destination.mkdir()
+            if destination.name == "mihomo":
+                (destination / "vendor").mkdir()
+                (destination / "vendor/modules.txt").write_text("synthetic vendor")
+
+        def child(arguments, **options):
+            result = subprocess.CompletedProcess(arguments, 0, stdout=b"", stderr=b"")
+            if arguments[1] == "build":
+                self.fail("a failed release test must prevent core and broker builds")
+            if arguments[1] != "test":
+                return result
+            is_router = "./hub/route" in arguments
+            stream = options["stdout"]
+            if is_router == router:
+                return fault(result, stream)
+            for package, cases in build_pair.RELEASE_DNS_TESTS.items():
+                events = [{"Action": "start", "Package": package}]
+                for name in sorted(cases):
+                    events.extend({"Action": action, "Package": package, "Test": name}
+                                  for action in ("run", "pass"))
+                events.append({"Action": "pass", "Package": package})
+                for event in events:
+                    stream.write((json.dumps(event) + "\n").encode())
+            return result
+
+        with contextlib.ExitStack() as stack:
+            for name, value in (
+                    ("export_git", export),
+                    ("git_value", lambda _repo, *args: "a" * 40 if args == ("rev-parse", "HEAD") else ""),
+                    ("reviewed_go", lambda *_args: "go version go1.26.8 linux/amd64"),
+                    ("reviewed_rust", lambda *_args: {})):
+                stack.enter_context(mock.patch.object(build_pair, name, side_effect=value))
+            stack.enter_context(mock.patch.object(stage, "outside_git_destination", return_value=output))
+            stack.enter_context(mock.patch.object(build_pair.os, "uname",
+                return_value=types.SimpleNamespace(sysname="Linux", machine="x86_64")))
+            stack.enter_context(mock.patch.object(build_pair.subprocess, "run", side_effect=child))
+            stack.enter_context(contextlib.redirect_stderr(diagnostics))
+            stack.enter_context(contextlib.redirect_stdout(diagnostics))
+            with self.assertRaises((stage.Refused, subprocess.TimeoutExpired)):
+                build_pair.build(self.root, self.root, "/reviewed/go", "x86_64", output, "release")
+        self.assertFalse(output.exists())
+        self.assertFalse(list(self.root.glob(".omavless-dns-build-*")))
+        return diagnostics.getvalue()
+
+    def test_release_go_failure_reports_exit_and_only_known_test_identity(self):
+        run = subprocess.run
+
+        def fail(_result, stream):
+            record = {"Action": "fail", "Package": "github.com/metacubex/mihomo/listener/sing_tun",
+                      "Test": "TestSystemDNSBrokerAcquireRelease/private-fragment",
+                      "Output": "private-output"}
+            program = "import sys; print(sys.argv[1]); print('private-stderr', file=sys.stderr); sys.exit(23)"
+            return run([sys.executable, "-B", "-c", program, json.dumps(record)],
+                       stdout=stream, stderr=subprocess.PIPE, timeout=2, check=False)
+
+        diagnostics = self.release_go_refusal(fail)
+        self.assertIn("phase=dns-tests-command", diagnostics)
+        self.assertIn("exit=23", diagnostics)
+        self.assertIn("TestSystemDNSBrokerAcquireRelease", diagnostics)
+        self.assertNotIn("private-", diagnostics)
+        self.assertNotIn("/reviewed/go", diagnostics)
+        self.assertNotIn("release Go tests passed", diagnostics)
+
+    def test_release_compile_failure_only_reports_reviewed_source_location(self):
+        def fail(result, stream):
+            events = (
+                {"Action": "build-output", "Output": "private/file.go:1:2: private-contents\n"},
+                {"Action": "build-output", "Output": "./config/config.go:1692:4: private-contents\n"},
+                {"Action": "build-fail", "ImportPath": "private-module"},
+            )
+            for event in events:
+                stream.write((json.dumps(event) + "\n").encode())
+            result.returncode = 1
+            return result
+        diagnostics = self.release_go_refusal(fail)
+        self.assertIn("phase=dns-tests-command exit=1 reason=child-nonzero", diagnostics)
+        self.assertIn("go=compile-failed source=config/config.go:1692:4", diagnostics)
+        self.assertNotIn("private", diagnostics)
+        self.assertLess(len(diagnostics), 256)
+
+    def test_release_router_timeout_reports_unknown_exit_without_raw_output(self):
+        run = subprocess.run
+
+        def timeout(_result, stream):
+            program = "import sys,time; sys.stderr.write('private-timeout'); sys.stderr.flush(); time.sleep(5)"
+            return run([sys.executable, "-B", "-c", program],
+                       stdout=stream, stderr=subprocess.PIPE, timeout=0.15, check=False)
+        diagnostics = self.release_go_refusal(timeout, router=True)
+        self.assertIn("phase=router-tests-command", diagnostics)
+        self.assertIn("exit=unknown", diagnostics)
+        self.assertIn("reason=timeout", diagnostics)
+        self.assertNotIn("private-", diagnostics)
+        self.assertNotIn("/reviewed/go", diagnostics)
+
+    def test_release_go_empty_receipt_reports_completion_failure_despite_exit_zero(self):
+        diagnostics = self.release_go_refusal(lambda result, _stream: result)
+        self.assertIn("phase=dns-tests-completion", diagnostics)
+        self.assertIn("exit=0", diagnostics)
+        self.assertIn("reason=no-events", diagnostics)
+        self.assertNotIn("release Go tests passed", diagnostics)
+
+    def test_release_completion_refusals_do_not_claim_success_or_echo_receipt_data(self):
+        package = "github.com/metacubex/mihomo/hub/route"
+        name = "TestSystemDNSControllerRejectsConflictingMode"
+        start = {"Action": "start", "Package": package}
+        run = {"Action": "run", "Package": package, "Test": name}
+        passed = {**run, "Action": "pass"}
+        def json_lines(*events):
+            return b"".join((json.dumps(event) + "\n").encode() for event in events)
+        cases = {
+            "test-failed": json_lines(start, run, {**run, "Action": "fail", "Output": "private-canary"}),
+            "test-skipped": json_lines(start, run, {**run, "Action": "skip", "Output": "private-canary"}),
+            "missing-package-cases": json_lines(start, run, passed, {"Action": "pass", "Package": package}),
+            "duplicate-field": b'{"Action":"start","Action":"private-canary"}\n',
+            "unfinished-subtests": json_lines(start, run, {**run, "Test": name + "/private-canary"}, passed),
+            "unexpected-package": json_lines({**start, "Package": "private-canary"}),
+        }
+        for reason, raw in cases.items():
+            with self.subTest(reason=reason):
+                def refused(result, stream):
+                    stream.write(raw)
+                    return result
+
+                diagnostics = self.release_go_refusal(refused, router=True)
+                self.assertIn(f"phase=router-tests-completion exit=0 reason={reason}", diagnostics)
+                self.assertNotIn("private-canary", diagnostics)
+                self.assertNotIn("release Go tests passed", diagnostics)
+
+    def test_release_package_step_preserves_original_status_and_fixed_label(self):
+        script = (ROOT / "build-ci.sh").read_text()
+        start = script.index("run_package_step() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        program = script[start:end] + 'flavor=$1\nrun_package_step package-stage "$2" -c "exit 29"\n'
+        for flavor in ("release", "experimental"):
+            result = subprocess.run(["bash", "-eu", "-c", program, "fixture", flavor, "/usr/bin/bash"],
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=3, check=False)
+            self.assertEqual(result.returncode, 29)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, (
+                b"qualified_build_failed phase=package-stage exit=29 reason=child-nonzero\n"
+                if flavor == "release" else b""))
+
     def test_native_ci_emits_the_reviewed_package_extension_on_both_arches(self):
         script_path = ROOT / "build-ci.sh"
         script = script_path.read_text()
@@ -556,9 +703,14 @@ class PackageTests(unittest.TestCase):
             "mihomo/hub/route/configs.go": b"synthetic configuration router",
             "mihomo/hub/route/traffic_ready.go": b"synthetic traffic projection",
             "mihomo/hub/route/traffic_ready_test.go": b"synthetic traffic tests",
-            "omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch":
-                b"wrong patch" if bad_patch else (build_pair.PATCHES / "mihomo-traffic-ready.patch").read_bytes(),
+            "mihomo/hub/route/system_dns_test.go": b"synthetic system DNS controls",
+            "mihomo/listener/config/tun.go": b"synthetic TUN config",
+            "mihomo/listener/sing_tun/server.go": b"synthetic TUN server",
         }
+        for name in stage.TRAFFIC_PATCHES:
+            extra[f"omavless/tests/core_dns_adapter/{name}"] = (
+                b"wrong patch" if bad_patch and name == stage.RELEASE_DNS_PATCH
+                else (build_pair.PATCHES / name).read_bytes())
         entries = [(name, value) for name, value in entries if name not in extra]
         entries += [(name, value) for name, value in extra.items() if name != missing]
         source = io.BytesIO()
@@ -570,6 +722,8 @@ class PackageTests(unittest.TestCase):
         receipt.update(schema=stage.TRAFFIC_SCHEMA, traffic_ready_abi=1,
                        package_flavor="release", broker_feature="release-package",
                        patch_sha256=stage.TRAFFIC_PATCHES)
+        receipt.update(zip(("mihomo_commit", "mihomo_tag", "sing_tun_commit", "sing_tun_tag"),
+                           stage.pair_upstream("release")))
         receipt["sha256"]["corresponding-source.tar.xz"] = hashlib.sha256(source.getvalue()).hexdigest()
         path.write_text(json.dumps(receipt))
         return receipt
@@ -581,8 +735,15 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(stage.Refused):
                 stage.reviewed_pair(self.pair, "aarch64", "a"*40, flavor)
         path = self.pair / "source-receipt.json"
+        superseded_patches = {
+            **receipt["patch_sha256"],
+            stage.RELEASE_DNS_PATCH: "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e",
+        }
         for key, value in (("schema",1),("traffic_ready_abi",True),("traffic_ready_abi",2),
+                           ("patch_sha256",superseded_patches),
                            ("conditional_close_abi",1),("go_build_tags","with_gvisor,omavless_k1_device"),
+                           ("mihomo_commit",stage.PINNED_MIHOMO),
+                           ("sing_tun_commit",stage.PINNED_SING_TUN),
                            ("patch_sha256",stage.PINNED_PATCHES)):
             bad = dict(receipt); bad[key] = value; path.write_text(json.dumps(bad))
             with self.assertRaises(stage.Refused):
@@ -597,7 +758,9 @@ class PackageTests(unittest.TestCase):
 
     def test_traffic_source_members_and_exact_patch_required(self):
         for missing in ("mihomo/hub/route/traffic_ready.go", "mihomo/hub/route/traffic_ready_test.go",
-                        "omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch"):
+                        "mihomo/hub/route/system_dns_test.go",
+                        "omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch",
+                        f"omavless/tests/core_dns_adapter/{stage.RELEASE_DNS_PATCH}"):
             self.traffic_pair(missing=missing)
             with self.assertRaises(stage.Refused):
                 stage.reviewed_pair(self.pair, "aarch64", "a"*40, "release")
@@ -607,7 +770,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(build_pair.digest(build_pair.PATCHES / "mihomo-traffic-ready.patch"),
                          stage.TRAFFIC_PATCH)
 
-    def test_traffic_build_requires_all_three_actual_test_completions(self):
+    def test_traffic_build_requires_all_four_actual_test_completions(self):
         package = next(iter(build_pair.TRAFFIC_TESTS))
         events = [{"Action":"start","Package":package}]
         for name in sorted(build_pair.TRAFFIC_TESTS[package]):
@@ -619,6 +782,33 @@ class PackageTests(unittest.TestCase):
         for index in range(len(events)):
             with self.assertRaises(stage.Refused):
                 build_pair.tests_completed(wire(events[:index]+events[index+1:]),build_pair.TRAFFIC_TESTS)
+
+    def test_release_dns_build_requires_actual_cases_and_completed_subtests(self):
+        required = build_pair.RELEASE_DNS_TESTS
+        events = []
+        partial_case = "TestSystemDNSModeKeepsPacketPolicySeparate"
+        parent_case = "TestSystemDNSBrokerAcquireRelease"
+        subtest = parent_case + "/direct"
+        for package, names in required.items():
+            events.append({"Action": "start", "Package": package})
+            for name in sorted(names):
+                events.append({"Action": "run", "Package": package, "Test": name})
+                if name == parent_case:
+                    events.extend({"Action": action, "Package": package, "Test": subtest}
+                                  for action in ("run", "pass"))
+                events.append({"Action": "pass", "Package": package, "Test": name})
+            events.append({"Action": "pass", "Package": package})
+        def wire(rows):
+            return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+        build_pair.tests_completed(wire(events), required)
+        for omit in (partial_case, subtest):
+            incomplete = [row for row in events
+                          if (row.get("Test"), row["Action"]) != (omit, "pass")]
+            with self.assertRaises(stage.Refused):
+                build_pair.tests_completed(wire(incomplete), required)
+        missing = [row for row in events if row.get("Test") != partial_case]
+        with self.assertRaises(stage.Refused):
+            build_pair.tests_completed(wire(missing), required)
 
     def render(self, output=None, **changes):
         args = {"pair": self.pair, "architecture": "aarch64", "revision": "a" * 40,
