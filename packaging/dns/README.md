@@ -19,18 +19,28 @@ broker receipt, mismatched ELF architecture, source, patch, Go/toolchain,
 license, symlink, checksum or occupied/unsafe destination. The staged
 `PKGBUILD` has only fixed local inputs and exact SHA-256 pins; `makepkg` is a
 separate ordinary-user action after review.
-The ordinary `release` producer embeds Mihomo's pinned upstream version
-`v1.19.31` in `github.com/metacubex/mihomo/constant.Version`, following the
-[upstream linker variable](https://github.com/MetaCubeX/mihomo/blob/ab405bad5beeeac8b003bb01f60f134f6df54471/Makefile).
-That exact commit is the upstream `v1.19.31` tag; without the linker value,
-[the source default](https://github.com/MetaCubeX/mihomo/blob/ab405bad5beeeac8b003bb01f60f134f6df54471/constant/version.go)
-reports `1.10.0`. This is core version metadata, not a claim of runtime health,
-an OmaVLESS product version, or upstream endorsement of the local patches.
-No wall-clock build time is injected. Existing `experimental`, `release-close`
-and `release-close-k1` recipes, patches, tags and ABI receipts stay unchanged;
-their previously recorded qualification is not transferred to newly built bytes.
-The corrected ordinary release must be rebuilt and inspected, and its installed
-`mihomo -v`/desktop setup facts checked before new package hashes are selected.
+The ordinary `release` producer pins [Mihomo v1.19.34][mihomo-release]
+(`0455d0d28c4526937380505153e65a843d8612e8`) and
+[sing-tun v0.4.29][sing-tun-release] (`e454d9c11e5a41ee348dd22fda93e9bb441ea2d8`).
+It embeds the exact upstream Mihomo tag and records the reviewed DNSMode,
+descriptor and traffic-readiness patches in the source receipt. The managed
+DNS patch gives system DNS ownership to the fixed broker and preserves
+Mihomo's packet-level DNS interception. An explicit competing DNS mode
+fails validation before the TUN or controller applies it. On Linux, confirmed
+Off requires a complete route-policy readback bound to the initial snapshot
+of the reviewed bundled Meta configuration. A custom policy or older pair
+without that snapshot can connect and still require same-boot recovery after
+an orderly Stop.
+
+Existing `experimental`, `release-close` and `release-close-k1` recipes
+retain Mihomo v1.19.31 and sing-tun v0.4.24. Historical release receipts
+retain their original files and digests. The upgraded ordinary pair needs
+its own native producer, archive inspection and installed acceptance before
+new package hashes can be selected.
+
+[mihomo-release]: https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34
+[sing-tun-release]: https://github.com/MetaCubeX/sing-tun/tree/e454d9c11e5a41ee348dd22fda93e9bb441ea2d8
+
 The native CI builder explicitly sets `PKGEXT=.pkg.tar.zst` on both
 architectures and rejects a different output suffix. Arch Linux ARM's
 default `.pkg.tar.xz` must not be silently renamed or published as the

@@ -8,7 +8,7 @@
 //! [`LifecycleHost`](crate::lifecycle::LifecycleHost).
 
 use crate::core::OwnedCore;
-use crate::core_readiness::{ConfigReadiness, TrafficReadiness};
+use crate::core_readiness::ConfigReadiness;
 use crate::desired::{DesiredState, OwnedObservation};
 use crate::lifecycle::{
     ConnectionPreflightError, HostStepError, LifecycleHost, NativeLocalObservation,
@@ -2027,7 +2027,7 @@ impl LifecycleHost for NativeLifecycleHost {
                 .paths
                 .managed_pair
                 .as_ref()
-                .is_some_and(|pair| pair.running_report() == TrafficReadiness::TrafficV1)
+                .is_some_and(ManagedPair::supports_bundled_route_policy)
             && crate::managed_template::bundled_dns_source(&template).is_some();
         let profile_name = store
             .list_projection()
@@ -2557,7 +2557,19 @@ mod tests {
         host.paths.require_managed_pair = true;
         let pair = root.join("pair");
         fs::create_dir(&pair).unwrap();
-        host.paths.managed_pair = Some(ManagedPair::test_pair(&pair, true));
+        host.paths.managed_pair = Some(ManagedPair::test_pair_with_receipt(
+            &pair,
+            Some(crate::managed_traffic_receipt::release_fixture(
+                std::env::consts::ARCH,
+            )),
+        ));
+        assert!(
+            host.paths
+                .managed_pair
+                .as_ref()
+                .unwrap()
+                .supports_bundled_route_policy()
+        );
         host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
         const ID: &str = "00000000-0000-4000-8000-000000000001";
         let store = serde_json::json!({"version":3,"profiles":[{
@@ -2684,6 +2696,17 @@ with socket.socket(socket.AF_UNIX) as server:
             host.last_owned_stop(),
             Some(crate::core::StopOutcome { graceful: true })
         );
+        assert_eq!(host.verify_explicit_stop(&off), Ok(true));
+
+        // A settled Stop must release the same-boot fence for a fresh Connect.
+        host.prepare(&target).unwrap();
+        host.start_prepared().unwrap();
+        host.commit_prepared().unwrap();
+        assert_eq!(
+            crate::desired::reconcile(&target, host.observe(&target).unwrap()),
+            crate::desired::ReconcileAction::AdoptConnected
+        );
+        assert_eq!(host.stop_owned(), Ok(()));
         assert_eq!(host.verify_explicit_stop(&off), Ok(true));
         let uid = host.uid;
         drop(host);

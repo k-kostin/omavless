@@ -25,6 +25,12 @@ const MESSAGE_HEADER: usize = 16;
 const RECORD_HEADER: usize = 12;
 const MAX_DATAGRAM_BYTES: usize = 64 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
+const DUMPS: [(u8, u16, u16); 4] = [
+    (libc::AF_INET as u8, libc::RTM_GETRULE, libc::RTM_NEWRULE),
+    (libc::AF_INET6 as u8, libc::RTM_GETRULE, libc::RTM_NEWRULE),
+    (libc::AF_INET as u8, libc::RTM_GETROUTE, libc::RTM_NEWROUTE),
+    (libc::AF_INET6 as u8, libc::RTM_GETROUTE, libc::RTM_NEWROUTE),
+];
 
 pub(crate) struct Snapshot {
     namespace: (u64, u64),
@@ -53,15 +59,7 @@ impl Snapshot {
         let mut remaining = MAX_SNAPSHOT_BYTES;
         let mut routes = Sha256::new();
         let mut collides = false;
-        for (index, (family, request, response)) in [
-            (libc::AF_INET as u8, libc::RTM_GETRULE, libc::RTM_NEWRULE),
-            (libc::AF_INET6 as u8, libc::RTM_GETRULE, libc::RTM_NEWRULE),
-            (libc::AF_INET as u8, libc::RTM_GETROUTE, libc::RTM_NEWROUTE),
-            (libc::AF_INET6 as u8, libc::RTM_GETROUTE, libc::RTM_NEWROUTE),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (index, (family, request, response)) in DUMPS.into_iter().enumerate() {
             let sequence = index as u32 + 1;
             let mut query = [0; MESSAGE_HEADER + RECORD_HEADER];
             let len = query.len() as u32;
@@ -288,6 +286,32 @@ mod tests {
             assert_eq!(dump.ingest(&data), None);
         }
         assert!(time_left(Instant::now()).is_none());
+    }
+
+    #[test]
+    fn upgraded_strict_route_still_requires_all_four_complete_dumps() {
+        // The upgraded core can omit the IPv6 unreachable rule on a kernel
+        // without IPv6 support. A complete empty dump is valid evidence;
+        // EAFNOSUPPORT from any dump is still an unavailable observation.
+        for (family, _, kind) in DUMPS {
+            let complete = message(libc::NLMSG_DONE as u16, 2, &[0; 4]);
+            let unsupported = message(
+                libc::NLMSG_DONE as u16,
+                2,
+                &(-libc::EAFNOSUPPORT).to_ne_bytes(),
+            );
+            let mut dump = Dump::new(PORT, 1, family, kind);
+            assert_eq!(dump.ingest(&complete), Some(true));
+            assert!(!dump.collides);
+            let mut dump = Dump::new(PORT, 1, family, kind);
+            assert_eq!(dump.ingest(&unsupported), None);
+        }
+        let mut ipv6 = Dump::new(PORT, 1, libc::AF_INET6 as u8, libc::RTM_NEWRULE);
+        assert_eq!(
+            ipv6.ingest(&rule(9000, 0, 7 /* FR_ACT_UNREACHABLE */)),
+            Some(false)
+        );
+        assert!(ipv6.collides);
     }
 
     #[test]

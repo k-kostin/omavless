@@ -25,12 +25,9 @@ import stage
 
 REPO = Path(__file__).resolve().parents[3]
 PATCHES = REPO / "tests/core_dns_adapter"
-MIHOMO = "ab405bad5beeeac8b003bb01f60f134f6df54471"
-SING_TUN = "b50ae28a1409c7bce8e96e6c6966cf57d8ace754"  # v0.4.24
-PATCH_SHA = {
-    "mihomo-dns-broker.patch": "d5ebe9d6b37f6b76599fc3c2dd25adbfb774ca0121beeb79c5768a9a08d7ff37",
-    "sing-tun-descriptor.patch": "2556c82aafbeb598a817d43042cf2069c6f209433c7a506395df581b4e31e2ab",
-}
+MIHOMO = stage.PINNED_MIHOMO
+SING_TUN = stage.PINNED_SING_TUN
+PATCH_SHA = stage.PINNED_PATCHES
 MAX_ARCHIVE = 128 * 1024 * 1024
 GO_ARCH = {"x86_64": "amd64", "aarch64": "arm64"}
 
@@ -62,7 +59,7 @@ CONDITIONAL_TESTS = {
 TRAFFIC_TESTS = {
     "github.com/metacubex/mihomo/hub/route": {
         "TestOmaVLESSTrafficReadyStates", "TestOmaVLESSTrafficReadyStrictRequest",
-        "TestOmaVLESSTrafficReadyRouterCORS"},
+        "TestOmaVLESSTrafficReadyRouterCORS", "TestSystemDNSControllerRejectsConflictingMode"},
 }
 DEVICE_TESTS = {
     "github.com/metacubex/mihomo/listener/sing_tun": {
@@ -271,9 +268,16 @@ def recheck_rust(selected, env):
             raise stage.Refused("Selected Rust toolchain changed during the build.")
 
 
+def pair_patch_plan(flavor):
+    _, _, patches = stage.pair_policy(flavor)
+    return [(name, "sing-tun" if name == "sing-tun-descriptor.patch" else "mihomo")
+            for name in patches]
+
+
 def build(mihomo_git, sing_tun_git, go, architecture, output, flavor="experimental",
           *, cargo=None, rustc=None):
     _, schema, patches = stage.pair_policy(flavor)
+    mihomo, mihomo_tag, sing_tun, sing_tun_tag = stage.pair_upstream(flavor)
     close = flavor in ("release-close", "release-close-k1")
     k1 = flavor == "release-close-k1"
     tags = "with_gvisor,omavless_k1_device" if k1 else "with_gvisor"
@@ -304,18 +308,10 @@ def build(mihomo_git, sing_tun_git, go, architecture, output, flavor="experiment
         if close:print("qualified_build_scratch="+str(work),file=sys.stderr)
         sources = work / "sources"
         sources.mkdir()
-        export_git(mihomo_git, MIHOMO, sources / "mihomo",close)
-        export_git(sing_tun_git, SING_TUN, sources / "sing-tun",close)
+        export_git(mihomo_git, mihomo, sources / "mihomo",close)
+        export_git(sing_tun_git, sing_tun, sources / "sing-tun",close)
         export_git(REPO, revision, sources / "omavless",close)
-        plan = [("mihomo-dns-broker.patch", "mihomo"),
-                ("sing-tun-descriptor.patch", "sing-tun")]
-        if flavor == "release":
-            plan.append(("mihomo-traffic-ready.patch", "mihomo"))
-        if close:
-            plan.append(("mihomo-conditional-close.patch", "mihomo"))
-        if k1:
-            plan.append(("mihomo-k1-device.patch", "mihomo"))
-        for name, directory in plan:
+        for name, directory in pair_patch_plan(flavor):
             patch = PATCHES / name
             git_env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C",
                        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
@@ -344,7 +340,7 @@ def build(mihomo_git, sing_tun_git, go, architecture, output, flavor="experiment
         if flavor == "release":
             traffic_receipt = work / "traffic-ready-tests.json"
             run([go, "test", "-json", "-mod=vendor", "-tags="+tags, "./hub/route",
-                 "-run", "^TestOmaVLESSTrafficReady", "-count=1"],
+                 "-run", "^Test(OmaVLESSTrafficReady|SystemDNSControllerRejectsConflictingMode$)", "-count=1"],
                 cwd=sources / "mihomo", env=go_env, output=traffic_receipt)
             with traffic_receipt.open("rb") as result:
                 tests_completed(result.read(1024 * 1024 + 1), TRAFFIC_TESTS)
@@ -377,7 +373,7 @@ def build(mihomo_git, sing_tun_git, go, architecture, output, flavor="experiment
         # Preserve previously qualified experimental/closed build recipes.
         core_ldflags = "-s -w"
         if flavor == "release":
-            core_ldflags += " -X github.com/metacubex/mihomo/constant.Version=v1.19.31"
+            core_ldflags += f" -X github.com/metacubex/mihomo/constant.Version={mihomo_tag}"
         run(core_command + ["-ldflags=" + core_ldflags, "-o", str(core), "."],
                 cwd=sources / "mihomo", env=go_env)
         info = subprocess.run([go, "version", "-m", str(core)],
@@ -415,8 +411,8 @@ def build(mihomo_git, sing_tun_git, go, architecture, output, flavor="experiment
         shutil.copy2(sources / "omavless/LICENSE", package / "omavless.LICENSE")
         receipt = {
             "schema": schema, "architecture": architecture, "omavless_commit": revision,
-            "mihomo_commit": MIHOMO, "mihomo_tag": "v1.19.31",
-            "sing_tun_commit": SING_TUN, "sing_tun_tag": "v0.4.24",
+            "mihomo_commit": mihomo, "mihomo_tag": mihomo_tag,
+            "sing_tun_commit": sing_tun, "sing_tun_tag": sing_tun_tag,
             "patch_sha256": patches, "go_version": go_version,
             "go_build_tags": tags, "go_dependency_mode": "vendor",
             "go_binary_sha256": digest(Path(go)),

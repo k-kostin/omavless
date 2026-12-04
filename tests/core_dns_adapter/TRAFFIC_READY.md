@@ -1,10 +1,10 @@
 # Read-only managed-core traffic readiness
 
-The normal release producer adds `mihomo-traffic-ready.patch` after the
-unchanged DNS broker/descriptor patches on Mihomo
-`ab405bad5beeeac8b003bb01f60f134f6df54471` and sing-tun
-`b50ae28a1409c7bce8e96e6c6966cf57d8ace754`. This GPL-3.0 upstream patch
-adds only authenticated-controller GET `/configs/traffic-ready`.
+The normal release producer applies the read-only traffic readiness patch
+after the broker DNSMode and descriptor patches on Mihomo v1.19.34
+(`0455d0d28c4526937380505153e65a843d8612e8`) and sing-tun v0.4.29
+(`e454d9c11e5a41ee348dd22fda93e9bb441ea2d8`). The traffic readiness
+patch adds authenticated-controller GET `/configs/traffic-ready`.
 It projects `{"abi":1,"ready":false|true}` from the existing atomic
 `tunnel.Status()==Running`; it is not configurable in YAML and grants
 no mutation or conditional-close authority.
@@ -22,13 +22,13 @@ The new normal receipt schema is
 `traffic_ready_abi:1`, `package_flavor:release`,
 `broker_feature:release-package` and the exact three-patch map.
 Normal build tags remain `with_gvisor`, dependency mode `vendor`,
-CGO disabled, trimpath enabled and upstream version linker value v1.19.31.
+CGO disabled, trimpath enabled and upstream version linker value v1.19.34.
 Do not infer conditional-close ABI or import close-family build flags.
-The producer requires all three named Go router tests to actually run/pass,
-not a successful zero-test command.
+The producer requires all three named readiness router tests and the
+conflicting-DNS-mode router test to execute and pass.
 
 New normal staging/inspection requires that family and corresponding-source
-regular endpoint/router/test files plus the exact embedded patch digest.
+regular endpoint/router/test files plus all three reviewed patch digests.
 Historical schema1 two-patch receipts and immutable payloads remain history;
 they are not retrospectively readiness-qualified. Experimental and close/K1
 producer maps/recipes are unchanged. Runtime compatibility for those families

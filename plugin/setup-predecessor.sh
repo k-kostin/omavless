@@ -174,12 +174,21 @@ _omavless_pair_delivery_inspect() (
       and ($arch == "x86_64" or $arch == "aarch64")
       and (.traffic_ready_abi | type) == "number" and .traffic_ready_abi == 1
       and (.traffic_ready_abi | tojson) == "1"
-      and .mihomo_commit == "ab405bad5beeeac8b003bb01f60f134f6df54471" and .mihomo_tag == "v1.19.31"
-      and .sing_tun_commit == "b50ae28a1409c7bce8e96e6c6966cf57d8ace754" and .sing_tun_tag == "v0.4.24"
-      and .patch_sha256 == {
-        "mihomo-dns-broker.patch": "d5ebe9d6b37f6b76599fc3c2dd25adbfb774ca0121beeb79c5768a9a08d7ff37",
-        "sing-tun-descriptor.patch": "2556c82aafbeb598a817d43042cf2069c6f209433c7a506395df581b4e31e2ab",
-        "mihomo-traffic-ready.patch": "e9a2f1ea78046b6f2cfafe574bc2d989a8381d57d3464a0aff2d71507424beb1"}
+      and (
+        (.mihomo_commit == "ab405bad5beeeac8b003bb01f60f134f6df54471" and .mihomo_tag == "v1.19.31"
+        and .sing_tun_commit == "b50ae28a1409c7bce8e96e6c6966cf57d8ace754" and .sing_tun_tag == "v0.4.24"
+        and .patch_sha256 == {
+          "mihomo-dns-broker.patch": "d5ebe9d6b37f6b76599fc3c2dd25adbfb774ca0121beeb79c5768a9a08d7ff37",
+          "sing-tun-descriptor.patch": "2556c82aafbeb598a817d43042cf2069c6f209433c7a506395df581b4e31e2ab",
+          "mihomo-traffic-ready.patch": "e9a2f1ea78046b6f2cfafe574bc2d989a8381d57d3464a0aff2d71507424beb1"})
+        or
+        (.mihomo_commit == "0455d0d28c4526937380505153e65a843d8612e8" and .mihomo_tag == "v1.19.34"
+        and .sing_tun_commit == "e454d9c11e5a41ee348dd22fda93e9bb441ea2d8" and .sing_tun_tag == "v0.4.29"
+        and .patch_sha256 == {
+          "mihomo-dns-broker-v1.19.34.patch": "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e",
+          "sing-tun-descriptor.patch": "2556c82aafbeb598a817d43042cf2069c6f209433c7a506395df581b4e31e2ab",
+          "mihomo-traffic-ready.patch": "e9a2f1ea78046b6f2cfafe574bc2d989a8381d57d3464a0aff2d71507424beb1"})
+      )
       and .go_build_tags == "with_gvisor" and .go_dependency_mode == "vendor"
       and (.omavless_commit | type == "string" and test("^[0-9a-f]{40}\\z") and test("[1-9a-f]"))
       and all(.go_binary_sha256, .cargo_lock_sha256;

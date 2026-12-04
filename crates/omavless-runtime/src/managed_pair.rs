@@ -49,6 +49,7 @@ pub(crate) struct ManagedPair {
     core_sha: [u8; 32],
     broker_sha: [u8; 32],
     running_report: TrafficReadiness,
+    bundled_route_policy_supported: bool,
     native_profiles_supported: bool,
 }
 
@@ -57,6 +58,7 @@ struct PackageHashes {
     core: [u8; 32],
     broker: [u8; 32],
     running_report: TrafficReadiness,
+    bundled_route_policy_supported: bool,
     native_profiles_supported: bool,
 }
 
@@ -203,6 +205,7 @@ impl ManagedPair {
             core_sha: hashes.core,
             broker_sha: hashes.broker,
             running_report: hashes.running_report,
+            bundled_route_policy_supported: hashes.bundled_route_policy_supported,
             native_profiles_supported: hashes.native_profiles_supported,
         };
         selection.verify()?;
@@ -227,6 +230,9 @@ impl ManagedPair {
                 core: hashes.core,
                 broker: hashes.broker,
                 running_report: TrafficReadiness::TrafficV1,
+                // Both pinned release tuples have the reviewed bundled
+                // IPv4/IPv6 rule scope; controllers advertise readiness only.
+                bundled_route_policy_supported: true,
                 native_profiles_supported: true,
             });
         }
@@ -244,6 +250,7 @@ impl ManagedPair {
                 core: hashes.core,
                 broker: hashes.broker,
                 running_report: TrafficReadiness::ConditionalV1,
+                bundled_route_policy_supported: false,
                 native_profiles_supported: !hashes.k1_device,
             });
         }
@@ -287,6 +294,7 @@ impl ManagedPair {
             core: core_sha,
             broker: broker_sha,
             running_report: TrafficReadiness::ConfiguredOnly,
+            bundled_route_policy_supported: false,
             native_profiles_supported: false,
         })
     }
@@ -305,6 +313,10 @@ impl ManagedPair {
     /// Old two-patch DNS pairs and unmanaged cores retain their legacy contract.
     pub(crate) fn running_report(&self) -> TrafficReadiness {
         self.running_report
+    }
+
+    pub(crate) fn supports_bundled_route_policy(&self) -> bool {
+        self.bundled_route_policy_supported
     }
 
     /// Derived only from the verified receipt family, never a close permit.

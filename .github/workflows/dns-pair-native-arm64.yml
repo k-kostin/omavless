@@ -73,8 +73,10 @@ jobs:
             mkdir -m 700 "$HOME/dns-sources"
             git init -q "$HOME/dns-sources/mihomo"
             git -C "$HOME/dns-sources/mihomo" fetch --depth=1 https://github.com/MetaCubeX/mihomo.git ab405bad5beeeac8b003bb01f60f134f6df54471
+            git -C "$HOME/dns-sources/mihomo" fetch --depth=1 https://github.com/MetaCubeX/mihomo.git 0455d0d28c4526937380505153e65a843d8612e8
             git init -q "$HOME/dns-sources/sing-tun"
             git -C "$HOME/dns-sources/sing-tun" fetch --depth=1 https://github.com/MetaCubeX/sing-tun.git b50ae28a1409c7bce8e96e6c6966cf57d8ace754
+            git -C "$HOME/dns-sources/sing-tun" fetch --depth=1 https://github.com/MetaCubeX/sing-tun.git e454d9c11e5a41ee348dd22fda93e9bb441ea2d8
             bash tests/dns_broker_host/package/build-ci.sh \
               "$HOME/dns-sources/mihomo" "$HOME/dns-sources/sing-tun" "$HOME/dns-pair-output"
             bash tests/dns_broker_host/package/build-ci.sh \
@@ -138,8 +140,10 @@ jobs:
                 mkdir -m 700 "$HOME/dns-sources"
                 git init -q "$HOME/dns-sources/mihomo"
                 git -C "$HOME/dns-sources/mihomo" fetch --depth=1 https://github.com/MetaCubeX/mihomo.git ab405bad5beeeac8b003bb01f60f134f6df54471
+                git -C "$HOME/dns-sources/mihomo" fetch --depth=1 https://github.com/MetaCubeX/mihomo.git 0455d0d28c4526937380505153e65a843d8612e8
                 git init -q "$HOME/dns-sources/sing-tun"
                 git -C "$HOME/dns-sources/sing-tun" fetch --depth=1 https://github.com/MetaCubeX/sing-tun.git b50ae28a1409c7bce8e96e6c6966cf57d8ace754
+                git -C "$HOME/dns-sources/sing-tun" fetch --depth=1 https://github.com/MetaCubeX/sing-tun.git e454d9c11e5a41ee348dd22fda93e9bb441ea2d8
                 bash tests/dns_broker_host/package/build-ci.sh \
                   "$HOME/dns-sources/mihomo" "$HOME/dns-sources/sing-tun" "$HOME/dns-pair-output"
                 bash tests/dns_broker_host/package/build-ci.sh \

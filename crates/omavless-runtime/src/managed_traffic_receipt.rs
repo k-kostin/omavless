@@ -11,6 +11,9 @@ const DNS_PATCH: &str = "d5ebe9d6b37f6b76599fc3c2dd25adbfb774ca0121beeb79c5768a9
 const TUN_PATCH: &str = "2556c82aafbeb598a817d43042cf2069c6f209433c7a506395df581b4e31e2ab";
 const MIHOMO: &str = "ab405bad5beeeac8b003bb01f60f134f6df54471";
 const TUN: &str = "b50ae28a1409c7bce8e96e6c6966cf57d8ace754";
+const RELEASE_MIHOMO: &str = "0455d0d28c4526937380505153e65a843d8612e8";
+const RELEASE_TUN: &str = "e454d9c11e5a41ee348dd22fda93e9bb441ea2d8";
+const RELEASE_DNS_PATCH: &str = "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e";
 
 pub(crate) struct Hashes {
     pub core: [u8; 32],
@@ -46,8 +49,18 @@ struct Receipt {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Patches {
-    #[serde(rename = "mihomo-dns-broker.patch")]
-    dns: String,
+    #[serde(
+        rename = "mihomo-dns-broker.patch",
+        default,
+        deserialize_with = "present_string"
+    )]
+    dns: Option<String>,
+    #[serde(
+        rename = "mihomo-dns-broker-v1.19.34.patch",
+        default,
+        deserialize_with = "present_string"
+    )]
+    release_dns: Option<String>,
     #[serde(rename = "sing-tun-descriptor.patch")]
     tun: String,
     #[serde(rename = "mihomo-traffic-ready.patch")]
@@ -68,6 +81,12 @@ struct Members {
     tun_license: String,
     #[serde(rename = "omavless.LICENSE")]
     runtime_license: String,
+}
+
+fn present_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 
 fn object<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -152,14 +171,31 @@ pub(crate) fn decode(raw: &[u8], architecture: &str) -> Result<Hashes, ()> {
     let mut deserializer = serde_json::Deserializer::from_slice(raw);
     let r: Receipt = object(&mut deserializer).map_err(|_| ())?;
     deserializer.end().map_err(|_| ())?;
+    // Check an entire pinned source tuple. An ABI1 report or a matching
+    // individual component cannot authorize a different route policy.
+    let pinned_pair = matches!(
+        (
+            r.mihomo_commit.as_str(),
+            r.mihomo_tag.as_str(),
+            r.sing_tun_commit.as_str(),
+            r.sing_tun_tag.as_str(),
+            r.patch_sha256.dns.as_deref(),
+            r.patch_sha256.release_dns.as_deref(),
+        ),
+        (MIHOMO, "v1.19.31", TUN, "v0.4.24", Some(DNS_PATCH), None)
+            | (
+                RELEASE_MIHOMO,
+                "v1.19.34",
+                RELEASE_TUN,
+                "v0.4.29",
+                None,
+                Some(RELEASE_DNS_PATCH)
+            )
+    );
     if r.schema != SCHEMA
         || r.architecture != architecture
         || !hex(&r.omavless_commit, 20)
-        || r.mihomo_commit != MIHOMO
-        || r.mihomo_tag != "v1.19.31"
-        || r.sing_tun_commit != TUN
-        || r.sing_tun_tag != "v0.4.24"
-        || r.patch_sha256.dns != DNS_PATCH
+        || !pinned_pair
         || r.patch_sha256.tun != TUN_PATCH
         || r.patch_sha256.traffic != TRAFFIC_PATCH
         || r.package_flavor != "release"
@@ -211,6 +247,22 @@ pub(crate) fn fixture(architecture: &str) -> serde_json::Value {
 }
 
 #[cfg(test)]
+pub(crate) fn release_fixture(architecture: &str) -> serde_json::Value {
+    let mut value = fixture(architecture);
+    value["mihomo_commit"] = RELEASE_MIHOMO.into();
+    value["mihomo_tag"] = "v1.19.34".into();
+    value["sing_tun_commit"] = RELEASE_TUN.into();
+    value["sing_tun_tag"] = "v0.4.29".into();
+    let patches = value["patch_sha256"].as_object_mut().unwrap();
+    patches.remove("mihomo-dns-broker.patch");
+    patches.insert(
+        "mihomo-dns-broker-v1.19.34.patch".into(),
+        RELEASE_DNS_PATCH.into(),
+    );
+    value
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
@@ -225,6 +277,33 @@ mod tests {
             let hashes = decode(&serde_json::to_vec(&fixture(arch)).unwrap(), arch).unwrap();
             assert_eq!(hashes.core, [0x11; 32]);
             assert_eq!(hashes.broker, [0x22; 32]);
+        }
+    }
+
+    #[test]
+    fn upgraded_release_accepts_complete_tuple_and_rejects_mixed_identity() {
+        for arch in ["x86_64", "aarch64"] {
+            let upgraded = release_fixture(arch);
+            let legacy = fixture(arch);
+            let decoded = decode(&serde_json::to_vec(&upgraded).unwrap(), arch).unwrap();
+            assert_eq!(decoded.core, [0x11; 32]);
+            assert_eq!(decoded.broker, [0x22; 32]);
+            for key in [
+                "mihomo_commit",
+                "mihomo_tag",
+                "sing_tun_commit",
+                "sing_tun_tag",
+                "patch_sha256",
+            ] {
+                let mut mixed = upgraded.clone();
+                mixed[key] = legacy[key].clone();
+                rejected(&mixed, arch);
+            }
+            for extra in [Value::Null, json!(DNS_PATCH)] {
+                let mut mixed = upgraded.clone();
+                mixed["patch_sha256"]["mihomo-dns-broker.patch"] = extra;
+                rejected(&mixed, arch);
+            }
         }
     }
 

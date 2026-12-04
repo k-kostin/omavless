@@ -329,7 +329,7 @@ class PackageTests(unittest.TestCase):
         arguments, options = self.core_build_invocation("release")
         self.assertEqual(arguments[:5], ["/reviewed/go", "build", "-mod=vendor",
                                         "-tags=with_gvisor", "-trimpath"])
-        self.assertIn("-ldflags=-s -w -X github.com/metacubex/mihomo/constant.Version=v1.19.31",
+        self.assertIn("-ldflags=-s -w -X github.com/metacubex/mihomo/constant.Version=v1.19.34",
                       arguments)
         self.assertNotIn("-buildvcs=false", arguments)
         self.assertEqual(arguments[-1], ".")
@@ -556,9 +556,14 @@ class PackageTests(unittest.TestCase):
             "mihomo/hub/route/configs.go": b"synthetic configuration router",
             "mihomo/hub/route/traffic_ready.go": b"synthetic traffic projection",
             "mihomo/hub/route/traffic_ready_test.go": b"synthetic traffic tests",
-            "omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch":
-                b"wrong patch" if bad_patch else (build_pair.PATCHES / "mihomo-traffic-ready.patch").read_bytes(),
+            "mihomo/hub/route/system_dns_test.go": b"synthetic system DNS controls",
+            "mihomo/listener/config/tun.go": b"synthetic TUN config",
+            "mihomo/listener/sing_tun/server.go": b"synthetic TUN server",
         }
+        for name in stage.TRAFFIC_PATCHES:
+            extra[f"omavless/tests/core_dns_adapter/{name}"] = (
+                b"wrong patch" if bad_patch and name == stage.RELEASE_DNS_PATCH
+                else (build_pair.PATCHES / name).read_bytes())
         entries = [(name, value) for name, value in entries if name not in extra]
         entries += [(name, value) for name, value in extra.items() if name != missing]
         source = io.BytesIO()
@@ -570,6 +575,8 @@ class PackageTests(unittest.TestCase):
         receipt.update(schema=stage.TRAFFIC_SCHEMA, traffic_ready_abi=1,
                        package_flavor="release", broker_feature="release-package",
                        patch_sha256=stage.TRAFFIC_PATCHES)
+        receipt.update(zip(("mihomo_commit", "mihomo_tag", "sing_tun_commit", "sing_tun_tag"),
+                           stage.pair_upstream("release")))
         receipt["sha256"]["corresponding-source.tar.xz"] = hashlib.sha256(source.getvalue()).hexdigest()
         path.write_text(json.dumps(receipt))
         return receipt
@@ -583,6 +590,8 @@ class PackageTests(unittest.TestCase):
         path = self.pair / "source-receipt.json"
         for key, value in (("schema",1),("traffic_ready_abi",True),("traffic_ready_abi",2),
                            ("conditional_close_abi",1),("go_build_tags","with_gvisor,omavless_k1_device"),
+                           ("mihomo_commit",stage.PINNED_MIHOMO),
+                           ("sing_tun_commit",stage.PINNED_SING_TUN),
                            ("patch_sha256",stage.PINNED_PATCHES)):
             bad = dict(receipt); bad[key] = value; path.write_text(json.dumps(bad))
             with self.assertRaises(stage.Refused):
@@ -597,7 +606,9 @@ class PackageTests(unittest.TestCase):
 
     def test_traffic_source_members_and_exact_patch_required(self):
         for missing in ("mihomo/hub/route/traffic_ready.go", "mihomo/hub/route/traffic_ready_test.go",
-                        "omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch"):
+                        "mihomo/hub/route/system_dns_test.go",
+                        "omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch",
+                        f"omavless/tests/core_dns_adapter/{stage.RELEASE_DNS_PATCH}"):
             self.traffic_pair(missing=missing)
             with self.assertRaises(stage.Refused):
                 stage.reviewed_pair(self.pair, "aarch64", "a"*40, "release")
@@ -607,7 +618,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(build_pair.digest(build_pair.PATCHES / "mihomo-traffic-ready.patch"),
                          stage.TRAFFIC_PATCH)
 
-    def test_traffic_build_requires_all_three_actual_test_completions(self):
+    def test_traffic_build_requires_all_four_actual_test_completions(self):
         package = next(iter(build_pair.TRAFFIC_TESTS))
         events = [{"Action":"start","Package":package}]
         for name in sorted(build_pair.TRAFFIC_TESTS[package]):

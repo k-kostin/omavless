@@ -82,6 +82,25 @@ class SetupDNSReceiptFamilyTests(unittest.TestCase):
             with self.subTest(arch=arch):
                 self.accepts(fixture(arch), arch)
 
+    def test_upgraded_family_and_mixed_pins(self):
+        for arch in ["x86_64", "aarch64"]:
+            previous = fixture(arch)
+            upgraded = copy.deepcopy(previous)
+            upgraded.update(
+                mihomo_commit="0455d0d28c4526937380505153e65a843d8612e8", mihomo_tag="v1.19.34",
+                sing_tun_commit="e454d9c11e5a41ee348dd22fda93e9bb441ea2d8", sing_tun_tag="v0.4.29",
+            )
+            patches = upgraded["patch_sha256"]
+            patches.pop("mihomo-dns-broker.patch")
+            patches["mihomo-dns-broker-v1.19.34.patch"] = "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e"
+            self.accepts(upgraded, arch)
+            for key in ["mihomo_commit", "mihomo_tag", "sing_tun_commit", "sing_tun_tag", "patch_sha256"]:
+                mixed = copy.deepcopy(upgraded)
+                mixed[key] = previous[key]
+                self.rejects(mixed, arch)
+            patches["mihomo-dns-broker.patch"] = None
+            self.rejects(upgraded, arch)
+
     def test_old_normal_public_predecessor_admission_is_not_replaced(self):
         # Existing advisory fixtures intentionally use the historical minimal
         # receipt; new closed-family requirements must not be applied to them.

@@ -18,13 +18,24 @@ MAX_BINARY = 256 * 1024 * 1024
 MAX_SOURCE = 256 * 1024 * 1024
 PINNED_MIHOMO = "ab405bad5beeeac8b003bb01f60f134f6df54471"
 PINNED_SING_TUN = "b50ae28a1409c7bce8e96e6c6966cf57d8ace754"
+RELEASE_MIHOMO = "0455d0d28c4526937380505153e65a843d8612e8"
+RELEASE_MIHOMO_TAG = "v1.19.34"
+RELEASE_SING_TUN = "e454d9c11e5a41ee348dd22fda93e9bb441ea2d8"
+RELEASE_SING_TUN_TAG = "v0.4.29"
+RELEASE_DNS_PATCH = "mihomo-dns-broker-v1.19.34.patch"
+RELEASE_DNS_PATCH_SHA = "e323111f4f5df23416daeb9892dd4764ba0283c66d58fd2daa75bbefc8c3a57e"
 PINNED_PATCHES = {
     "mihomo-dns-broker.patch": "d5ebe9d6b37f6b76599fc3c2dd25adbfb774ca0121beeb79c5768a9a08d7ff37",
     "sing-tun-descriptor.patch": "2556c82aafbeb598a817d43042cf2069c6f209433c7a506395df581b4e31e2ab",
 }
 TRAFFIC_SCHEMA = "omavless-managed-dns-traffic-ready-pair-v1"
 TRAFFIC_PATCH = "e9a2f1ea78046b6f2cfafe574bc2d989a8381d57d3464a0aff2d71507424beb1"
-TRAFFIC_PATCHES = PINNED_PATCHES | {"mihomo-traffic-ready.patch": TRAFFIC_PATCH}
+LEGACY_TRAFFIC_PATCHES = PINNED_PATCHES | {"mihomo-traffic-ready.patch": TRAFFIC_PATCH}
+TRAFFIC_PATCHES = {
+    RELEASE_DNS_PATCH: RELEASE_DNS_PATCH_SHA,
+    "sing-tun-descriptor.patch": PINNED_PATCHES["sing-tun-descriptor.patch"],
+    "mihomo-traffic-ready.patch": TRAFFIC_PATCH,
+}
 CLOSE_SCHEMA = "omavless-managed-dns-close-pair-v1"
 CLOSE_PATCH = "0858827e1af00c3ed3196f021b0dbc76ce34a8de7aa7130d7085614d149acc8f"
 CLOSE_PATCHES = PINNED_PATCHES | {"mihomo-conditional-close.patch": CLOSE_PATCH}
@@ -55,6 +66,13 @@ def pair_policy(flavor):
     if flavor == "experimental":
         return RECEIPT_KEYS, 1, PINNED_PATCHES
     raise Refused("A supported package flavor is required.")
+
+
+def pair_upstream(flavor):
+    if flavor == "release":
+        return RELEASE_MIHOMO, RELEASE_MIHOMO_TAG, RELEASE_SING_TUN, RELEASE_SING_TUN_TAG
+    pair_policy(flavor)
+    return PINNED_MIHOMO, "v1.19.31", PINNED_SING_TUN, "v0.4.24"
 
 
 class Refused(ValueError):
@@ -133,6 +151,7 @@ def no_duplicate_keys(pairs):
 
 def reviewed_pair(directory, architecture, revision, flavor="experimental"):
     expected_keys, expected_schema, expected_patches = pair_policy(flavor)
+    mihomo, mihomo_tag, sing_tun, sing_tun_tag = pair_upstream(flavor)
     directory = Path(directory)
     metadata = directory.lstat()
     if (not directory.is_absolute() or not stat.S_ISDIR(metadata.st_mode)
@@ -172,10 +191,10 @@ def reviewed_pair(directory, architecture, revision, flavor="experimental"):
                 receipt.get("managed_device") != "omavless0"
                 or receipt.get("enrollment_policy") != "omavless0-ipv4-development-v1"
                 or receipt.get("managed_device_source") != K1_SOURCE))
-            or receipt.get("mihomo_commit") != PINNED_MIHOMO
-            or receipt.get("mihomo_tag") != "v1.19.31"
-            or receipt.get("sing_tun_commit") != PINNED_SING_TUN
-            or receipt.get("sing_tun_tag") != "v0.4.24"
+            or receipt.get("mihomo_commit") != mihomo
+            or receipt.get("mihomo_tag") != mihomo_tag
+            or receipt.get("sing_tun_commit") != sing_tun
+            or receipt.get("sing_tun_tag") != sing_tun_tag
             or receipt.get("patch_sha256") != expected_patches
             or receipt.get("go_build_tags") != ("with_gvisor,omavless_k1_device" if flavor == "release-close-k1" else "with_gvisor")
             or receipt.get("go_dependency_mode") != "vendor"
@@ -219,7 +238,9 @@ def reviewed_pair(directory, architecture, revision, flavor="experimental"):
     if flavor == "release":
         required |= {"mihomo/hub/route/configs.go", "mihomo/hub/route/traffic_ready.go",
                      "mihomo/hub/route/traffic_ready_test.go",
-                     "omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch"}
+                     "mihomo/hub/route/system_dns_test.go",
+                     "mihomo/listener/config/tun.go", "mihomo/listener/sing_tun/server.go"}
+        required.update(f"omavless/tests/core_dns_adapter/{name}" for name in expected_patches)
     seen = set()
     try:
         with tarfile.open(fileobj=io.BytesIO(payload["corresponding-source.tar.xz"]),
@@ -242,10 +263,11 @@ def reviewed_pair(directory, architecture, revision, flavor="experimental"):
                     not archive.getmember(name).isfile() for name in required):
                 raise Refused("Required reviewed sources must be regular files.")
             if flavor == "release":
-                with archive.extractfile("omavless/tests/core_dns_adapter/mihomo-traffic-ready.patch") as stream:
-                    patch = stream.read(65537)
-                if len(patch) > 65536 or hashlib.sha256(patch).hexdigest() != TRAFFIC_PATCH:
-                    raise Refused("Traffic readiness source patch is not the reviewed input.")
+                for name, expected in expected_patches.items():
+                    with archive.extractfile(f"omavless/tests/core_dns_adapter/{name}") as stream:
+                        patch = stream.read(65537)
+                    if len(patch) > 65536 or hashlib.sha256(patch).hexdigest() != expected:
+                        raise Refused("A release source patch is not the reviewed input.")
             for source, separate in (("mihomo/LICENSE", "mihomo.LICENSE"),
                                      ("sing-tun/LICENSE", "sing-tun.LICENSE"),
                                      ("omavless/LICENSE", "omavless.LICENSE")):
