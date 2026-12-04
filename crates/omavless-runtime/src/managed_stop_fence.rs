@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! One private fence for an unfinished managed Stop, written by its existing
-//! owner. A successor in the same Linux boot cannot borrow the old witness.
+//! One private fence from managed spawn through verified Stop, written by the
+//! child owner. A successor in the same Linux boot cannot borrow that witness.
 
 use omavless_store::{PrivateCreateOutcome, atomic_create_private, read_private_utf8};
 use std::fs::{self, File};

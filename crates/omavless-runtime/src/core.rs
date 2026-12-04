@@ -58,6 +58,8 @@ impl std::error::Error for CoreError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StopOutcome {
+    /// Managed core: a verified normal shutdown of the running child.
+    /// A known abnormal exit also yields false, even without our SIGKILL.
     pub graceful: bool,
 }
 
@@ -108,6 +110,13 @@ pub struct OwnedCore {
     conditional_lifetime: Option<Arc<crate::conditional_close_candidate::Lifetime>>,
     read_lifetime: Arc<ReadLifetime>,
     stop_forced: bool,
+    managed_stop: Option<ManagedStop>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManagedStop {
+    Pending,
+    Attempted,
 }
 
 impl OwnedCore {
@@ -148,7 +157,12 @@ impl OwnedCore {
             conditional_lifetime: None,
             read_lifetime: Arc::new(ReadLifetime::default()),
             stop_forced: false,
+            managed_stop: None,
         })
+    }
+
+    pub(crate) fn require_managed_stop(&mut self) {
+        self.managed_stop = Some(ManagedStop::Pending);
     }
 
     pub(crate) fn diagnostic_reader(&self) -> crate::core_diagnostics::DiagnosticReader {
@@ -330,13 +344,20 @@ impl OwnedCore {
         if timeout.is_zero() || timeout > Duration::from_secs(60) {
             return Err(CoreError::InvalidArgument);
         }
+        let managed = self.managed_stop.is_some();
+        if self.managed_stop == Some(ManagedStop::Attempted) {
+            return Err(CoreError::StopFailed);
+        }
+        if managed {
+            self.managed_stop = Some(ManagedStop::Attempted);
+        }
         self.read_lifetime.revoke();
         if let Some(lifetime) = &self.conditional_lifetime {
             lifetime.revoke();
         }
         // Establish that this is still our unreaped child before signalling.
         // No path in OwnedCore reaps before group cleanup succeeds.
-        let _ = self.running()?;
+        let was_running = self.running()?;
         let Some(pid) = self.pid() else {
             return Err(stop_failure!(ChildIdentity, None));
         };
@@ -348,8 +369,14 @@ impl OwnedCore {
         {
             return Err(stop_failure!(ProcessGroup, None));
         }
-        kill(Pid::from_raw(-pid), Signal::SIGTERM)
-            .map_err(|_error| stop_failure!(TermSignal, Some(_error as i32)))?;
+        if !managed
+            || was_running
+            || crate::core_group::group_has_live_members(Path::new("/proc"), pid)
+                .map_err(|_| stop_failure!(InventoryRoot, None))?
+        {
+            kill(Pid::from_raw(-pid), Signal::SIGTERM)
+                .map_err(|_error| stop_failure!(TermSignal, Some(_error as i32)))?;
+        }
         let grace_deadline = start + timeout.mul_f32(0.8);
         let mut empty_observations = 0;
         while Instant::now() < deadline {
@@ -362,12 +389,16 @@ impl OwnedCore {
                     let Some(child) = self.child.as_mut() else {
                         return Err(stop_failure!(Reap, None));
                     };
-                    child
+                    let status = child
                         .wait()
                         .map_err(|_error| stop_failure!(Reap, _error.raw_os_error()))?;
                     self.child.take();
+                    // The pinned managed core handles TERM in Go and exits
+                    // successfully after shutdown. An earlier exit, a signal
+                    // or nonzero status cannot stand in for that path.
                     return Ok(StopOutcome {
-                        graceful: !self.stop_forced,
+                        graceful: !self.stop_forced
+                            && (!managed || (was_running && status.success())),
                     });
                 }
             } else {
@@ -390,7 +421,9 @@ impl OwnedCore {
 
 impl Drop for OwnedCore {
     fn drop(&mut self) {
-        if self.child.is_some() {
+        // Managed children are stopped by the host that owns the durable
+        // fence and can verify cleanup. Drop here cannot repeat that attempt.
+        if self.child.is_some() && self.managed_stop.is_none() {
             let _ = self.stop(Duration::from_secs(2));
         }
     }
