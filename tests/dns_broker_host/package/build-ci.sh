@@ -22,6 +22,16 @@ go_bin=$(readlink -f "$(command -v go)")
 [[ -f $go_bin && ! -L $go_bin ]]
 command -v zstd >/dev/null
 
+run_package_step() {
+  local phase="$1" status=0
+  shift
+  "$@" || status=$?
+  if [[ $flavor == release && $status != 0 ]]; then
+    printf 'qualified_build_failed phase=%s exit=%s reason=child-nonzero\n' "$phase" "$status" >&2
+  fi
+  return "$status"
+}
+
 mkdir -m 700 "$output"
 scratch=$(mktemp -d "$output/.hydrate.XXXXXXXX")
 python3 - "$source_root" "$mihomo_git" "$sing_tun_git" "$scratch" "$flavor" <<'PY'
@@ -63,14 +73,14 @@ else
   stage_tool="$source_root/tests/dns_broker_host/package/stage.py"
   package_name=omavless-dns-experimental
 fi
-python3 "$stage_tool" \
+run_package_step package-stage python3 "$stage_tool" \
   --pair "$output/pair" --revision "$(git -C "$source_root" rev-parse HEAD)" \
   --arch "$architecture" --output "$output/staged"
 (
   cd "$output/staged"
   # Arch Linux ARM currently defaults to .pkg.tar.xz, while the reviewed
   # release download/assembler contract names .pkg.tar.zst on both arches.
-  PKGEXT=.pkg.tar.zst PKGDEST="$output/staged" makepkg --noconfirm
+  run_package_step package-build env PKGEXT=.pkg.tar.zst PKGDEST="$output/staged" makepkg --noconfirm
 )
 packages=("$output"/staged/"$package_name"-*.pkg.tar.zst)
 [[ ${#packages[@]} == 1 && -f ${packages[0]} ]]
