@@ -1465,7 +1465,8 @@ impl NativeLifecycleHost {
         // The original baseline is held by this same child-owning host.
         let meta = self.paths.sys_class_net.join("Meta");
         self.route_baseline.as_ref().is_some_and(|before| {
-            missing_path(&meta)
+            Instant::now() < deadline
+                && missing_path(&meta)
                 && self
                     .route_observation(deadline)
                     .is_some_and(|after| before.confirms_cleanup(&after))
@@ -2247,14 +2248,15 @@ impl LifecycleHost for NativeLifecycleHost {
             self.wait_for_managed_tun_release(deadline)?;
         }
         self.remove_controller().map_err(|_| HostStepError::Stop)?;
-        if self
-            .last_stop_outcome
-            .is_some_and(|outcome| !outcome.graceful)
-            && !self.route_cleanup_verified(deadline)
-        {
-            // The core can install policy rules that survive link removal.
-            // The broker only verifies its own per-link DNS transaction.
-            // Missing, collided or inconsistent readback leaves recovery.
+        // Mihomo's shutdown discards TUN Close errors, including failures
+        // to remove routes and rules. Exit 0 still leaves an independent
+        // cleanup obligation for every managed child. Custom or older
+        // managed configurations lack a bound witness and stay in recovery.
+        let requires_route_witness = self.managed_stop_fence.is_some()
+            || self
+                .last_stop_outcome
+                .is_some_and(|outcome| !outcome.graceful);
+        if requires_route_witness && !self.route_cleanup_verified(deadline) {
             return Err(HostStepError::Stop);
         }
         if self.managed_stop_fence.is_some()
@@ -2672,10 +2674,12 @@ with socket.socket(socket.AF_UNIX) as server:
             crate::desired::ReconcileAction::AdoptConnected
         );
         assert!(host.fresh_observation(&target).unwrap().owned_core_running);
-        // A returning TERM handler with exit 0 follows the existing ordinary
-        // stop path. This control would refuse if it needed a forced witness.
-        host.route_observation_fixture = Some(|_| None);
+        assert!(host.route_baseline.is_some());
+        // The original clean baseline and a clean post-Stop readback permit
+        // the normal TERM handler's exit 0 to settle Off.
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
         assert_eq!(host.stop_owned(), Ok(()));
+        assert!(host.route_baseline.is_none());
         assert_eq!(
             host.last_owned_stop(),
             Some(crate::core::StopOutcome { graceful: true })
@@ -2687,6 +2691,74 @@ with socket.socket(socket.AF_UNIX) as server:
         assert_eq!(next.verify_explicit_stop(&off), Ok(true));
         drop(next);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn managed_orderly_stop_preserves_recovery_without_a_bound_clean_route_witness() {
+        for scenario in [
+            "residual",
+            "readback-unavailable",
+            "baseline-collision",
+            "custom-policy",
+            "older-pair",
+        ] {
+            let (root, mut host, target) = managed_child_fixture("normal");
+            if scenario == "custom-policy" {
+                let template = include_str!("../../../templates/default.yaml").replacen(
+                    "  device: Meta\n",
+                    "  device: Meta\n  disable-system-dns: true\n  omavless-dns-broker: true\n  iproute2-table-index: 2200\n  iproute2-rule-index: 12000\n",
+                    1,
+                );
+                fs::write(&host.paths.template, template).unwrap();
+            }
+            if scenario == "older-pair" {
+                let old_pair = root.join("old-pair");
+                fs::create_dir(&old_pair).unwrap();
+                host.paths.managed_pair = Some(ManagedPair::test_pair(&old_pair, false));
+            }
+            if scenario == "baseline-collision" {
+                host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(true)));
+            }
+            host.prepare(&target).unwrap();
+            host.start_prepared().unwrap();
+            host.commit_prepared().unwrap();
+            assert_eq!(
+                host.route_baseline.is_some(),
+                matches!(scenario, "residual" | "readback-unavailable"),
+                "{scenario}",
+            );
+            host.route_observation_fixture = match scenario {
+                "residual" => Some(|_| Some(RoutePolicySnapshot::fixture(true))),
+                "readback-unavailable" => Some(|_| None),
+                _ => Some(|_| panic!("no stop readback without an original baseline")),
+            };
+
+            assert_eq!(host.stop_owned(), Err(HostStepError::Stop), "{scenario}");
+            assert!(missing_path(&host.paths.sys_class_net.join("Meta")));
+            assert!(missing_path(&host.paths.controller_socket));
+            assert!(host.core_pid().is_none());
+            assert_eq!(
+                host.last_owned_stop(),
+                Some(crate::core::StopOutcome { graceful: true }),
+            );
+            let off = DesiredState::default();
+            assert_eq!(host.verify_explicit_stop(&off), Ok(false));
+            assert!(root.join("config/managed-stop.pending").is_file());
+            if scenario == "readback-unavailable" {
+                host.route_observation_fixture =
+                    Some(|_| panic!("an expired deadline must refuse before reading"));
+                assert!(!host.route_cleanup_verified(Instant::now()));
+            }
+
+            let uid = host.uid;
+            drop(host);
+            let mut successor =
+                NativeLifecycleHost::new(managed_restart_paths(&root), uid).unwrap();
+            assert_eq!(successor.observe(&off), Err(HostStepError::Observation));
+            assert!(successor.last_owned_stop().is_none());
+            drop(successor);
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

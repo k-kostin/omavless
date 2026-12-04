@@ -6922,19 +6922,24 @@ mod tests {
 
     #[test]
     fn verified_forced_stop_replays_over_the_socket_without_repeating_cleanup() {
-        check_forced_stop_socket(false);
+        check_stop_socket(false, false);
     }
 
     #[test]
     fn unverified_forced_stop_replays_as_recovery_required_at_committed_off_revision() {
-        check_forced_stop_socket(true);
+        check_stop_socket(false, true);
     }
 
-    fn check_forced_stop_socket(unverified: bool) {
-        let base = temporary_base("forced-stop");
+    #[test]
+    fn unverified_orderly_stop_preserves_graceful_exit_and_replays_recovery() {
+        check_stop_socket(true, true);
+    }
+
+    fn check_stop_socket(graceful: bool, unverified: bool) {
+        let base = temporary_base("stop-replay");
         let (mut owner, _, calls) = native_owner_fixture(&base);
         let host = owner.batch_coordinator().host_mut();
-        host.stop_outcome = Some(core::StopOutcome { graceful: false });
+        host.stop_outcome = Some(core::StopOutcome { graceful });
         host.stop_cleanup_unverified = unverified;
         let paths = RuntimePaths::below(&base.join("runtime"));
         let server =
@@ -6946,18 +6951,18 @@ mod tests {
         let started = call_plugin_action(
             &paths,
             json!({"instanceId":instance,
-            "expectedRevision":hello["revision"],"operationId":"start-forced-stop",
+            "expectedRevision":hello["revision"],"operationId":"start-stop-replay",
             "action":"connect","profileId":PROFILE_ID,"mode":"rule"}),
         )
         .unwrap();
         assert_eq!(started["ok"], true);
         let stop = json!({"instanceId":instance,"expectedRevision":started["revision"],
-            "operationId":"original-forced-stop","action":"disconnect"});
+            "operationId":"original-stop","action":"disconnect"});
         let applied = call_plugin_action(&paths, stop.clone()).unwrap();
         let after = calls.load(Ordering::Relaxed);
         let replay = call_plugin_action(&paths, stop.clone()).unwrap();
         let mut stale = stop;
-        stale["operationId"] = json!("different-forced-stop");
+        stale["operationId"] = json!("different-stop");
         let rejected = call_plugin_action(&paths, stale).unwrap();
         worker.join().unwrap();
         let desired = crate::desired::read_desired(
@@ -6975,10 +6980,13 @@ mod tests {
         assert_eq!(applied["ok"], !unverified);
         if unverified {
             assert_eq!(applied["error"]["code"], "manual_recovery_required");
-            assert_eq!(applied["error"]["details"], json!({"stopGraceful":false}));
+            assert_eq!(
+                applied["error"]["details"],
+                json!({"stopGraceful":graceful})
+            );
             assert_eq!(replay["error"], applied["error"]);
         } else {
-            assert_eq!(applied["result"]["stopGraceful"], false);
+            assert_eq!(applied["result"]["stopGraceful"], graceful);
             assert_eq!(replay["result"], applied["result"]);
         }
         assert_eq!(replay["revision"], applied["revision"]);

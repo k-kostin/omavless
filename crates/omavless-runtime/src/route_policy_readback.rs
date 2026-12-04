@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Read-only Linux route-policy witness for the pinned bundled Meta policy.
-//! Other TUN configurations do not get a positive forced-stop proof.
+//! Only a bound snapshot of this policy can confirm managed route cleanup.
 
 use nix::libc;
 use nix::sys::socket::{
