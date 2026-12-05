@@ -171,7 +171,7 @@ class PairInventoryTests(unittest.TestCase):
         app = json.loads((ROOT / 'plugin/runtime-release.json').read_text())
         dns = json.loads((ROOT / 'plugin/dns-release.json').read_text())
         self.assertEqual(metadata['schemaVersion'], 2)
-        self.assertEqual(metadata['sourceCommit'], '81b6de529ee30954232c18bff5c2379292775300')
+        self.assertEqual(metadata['sourceCommit'], 'a43798f78f9a3c3fad04b42fe6b8f4038c1474b5')
         self.assertIs(metadata['updatePair'], True)
         self.assertEqual(set(metadata['identities']), {'x86_64', 'aarch64'})
         for arch in ('x86_64', 'aarch64'):
@@ -185,14 +185,16 @@ class PairInventoryTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, expected)
-            # A previous nonpublic native producer remains removable, but it is
-            # not an updater predecessor or this frontend's selected identity.
-            previous = subprocess.run(['/bin/bash', '-c',
-                'source "$1"; _omavless_pair_pins "$2" "$3"',
-                'fixture', str(INSPECTOR), '5281e02fb89b61e39859b0d4085d34599b848c1c', arch],
-                capture_output=True, text=True, timeout=5)
-            self.assertNotEqual(previous.returncode, 0)
-            self.assertEqual(previous.stdout, '')
+            # Prior nonpublic deliveries remain removable. Published
+            # predecessors and the exact selected target own updater admission.
+            for source in ('5281e02fb89b61e39859b0d4085d34599b848c1c',
+                           '81b6de529ee30954232c18bff5c2379292775300'):
+                previous = subprocess.run(['/bin/bash', '-c',
+                    'source "$1"; _omavless_pair_pins "$2" "$3"',
+                    'fixture', str(INSPECTOR), source, arch],
+                    capture_output=True, text=True, timeout=5)
+                self.assertNotEqual(previous.returncode, 0)
+                self.assertEqual(previous.stdout, '')
 
     def test_same_package_version_does_not_hide_a_previous_delivery(self):
         self.assertEqual(self.inspect(), "stale")

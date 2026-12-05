@@ -48,13 +48,13 @@ class SelectedDeliveryTests(unittest.TestCase):
 
     def test_selected_frontend_tuple_is_closed_and_not_a_compiled_self_hash(self):
         app, dns, update = self.selected()
-        self.assertEqual(update['sourceCommit'], '81b6de529ee30954232c18bff5c2379292775300')
+        self.assertEqual(update['sourceCommit'], 'a43798f78f9a3c3fad04b42fe6b8f4038c1474b5')
         self.assertEqual(app['version'], '0.9.9')
         for arch, app_sha, dns_sha in (
-            ('x86_64', '5ab459fd587b6829b4c817cb462f360c24bc58c551da346ccb6af65129fc15a8',
-             '15747c9f004e92932c9e1a6bbdcfd3729e6094404dae2e585cacbbe3528835d4'),
-            ('aarch64', '7a74ad4f93f9d05afdbc569eb7d0a76ab8e3651043cdd8a76665a675b19ae8fc',
-             'd6533333b979972998a2c8f98587ab07e954f13f14d4ee9cc343fb3d0dd4047a'),
+            ('x86_64', 'dd51033a420ef34c86584562c76084c85bf21d6ccfc0ea28e9fdd566ca877c6f',
+             'e9d92a028e7fa408011e3ec545466699045fe33c75fa9453d8d68bf8f239e28e'),
+            ('aarch64', '4f4d853bff51563998b453f93a31755578741d73457335d1a6fd951b30df5c43',
+             '0882a09c04a32c68db04ec28665b9423b9a1c1bb288eeee625475b3d98a64a67'),
         ):
             self.assertEqual(app['packages'][arch]['sha256'], app_sha)
             self.assertEqual(dns['packages'][arch]['sha256'], dns_sha)
@@ -136,7 +136,7 @@ class SelectedDeliveryTests(unittest.TestCase):
             self.assertEqual(int.from_bytes(header[18:20], 'little'), 62 if arch == 'x86_64' else 183)
             self.assertEqual(actual_app, app_info['binary'])
             dns_info = PAIR.inspect_dns_archive(dns_path, PAIR.release.arch_version(dns['version']),
-                                                 arch, update['sourceCommit'], historical=True)
+                                                 arch, update['sourceCommit'])
             self.assertEqual(update['identities'][arch], {
                 'appSha': actual_app, 'coreSha': dns_info['coreSha256'],
                 'brokerSha': dns_info['brokerSha256'], 'dnsReceiptSha': dns_info['receiptSha256']})

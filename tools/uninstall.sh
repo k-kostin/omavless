@@ -569,6 +569,7 @@ check_supported_installation() {
       # never a generic version
       # allowance or a public predecessor ELF relabelled as the new package.
       case "${digest%% *}" in
+        c85f1c49a15d0a5cfb706433f1fbeccabbff4ae20e9c5f4d45c19921767859a7|a0cae778e46e8638b1f4888374b57bb288f29862865d0e8dcb5e6f2638b0e515) ;;
         70cf15ae577e688f3ef9ac4ea585d32fe44a3771c9ee34852b67c637829770e5|a970aecae0a0ec67b3b36e305b04c8b22a6407fae30c235fdca4ae979b1160ed) ;;
         4edc71132dc5d44ee81ad1b4a17343ba7b4d27e05a1b1b59d6e6ef57137abba2|6165211a41a65d5e55de210bc44ab01a765821de31059559dbcd53a7df1ed9b5) ;;
         bd6d82e5a9fefaff47e62e44ce65b6768aa1ef752bf6e8702d295c11112e1913|f23826c3bb603afdeac28b322c06c5050a72ac1d8b7f3cc83f05d38062c76463) ;;
@@ -702,6 +703,7 @@ check_dns_programs() {
     # The inspected a128524e, 5281e02f and 6dac9b82 pairs retain these exact ee209338 broker bytes.
     # Its changed source receipt does not broaden executable admission.
     case "${hash%% *}" in
+      fe5922b7d89beb298a2853fd3690e00c0038ff5b18bcbc6167f8f1e14c870007|d1bc7e9e15e7b6eb97dad8d84970366edffc5934098148eaf4e89b4f351367b0) ;;
       7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a|4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8) ;;
       50f4a046677ca8fe2cb7af58af2b536caba7dfc04ddebc1dbc23a3ac30f7d0c5|62a5f8ab13c8fcdce56a8290147dce4ebfe911cf3572e656c45d10785d5778b9) ;;
       *) refuse ;;

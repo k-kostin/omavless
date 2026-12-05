@@ -3,12 +3,12 @@
   "version": "0.9.9",
   "packages": {
     "x86_64": {
-      "sha256": "5ab459fd587b6829b4c817cb462f360c24bc58c551da346ccb6af65129fc15a8",
-      "sourceCommit": "81b6de529ee30954232c18bff5c2379292775300"
+      "sha256": "dd51033a420ef34c86584562c76084c85bf21d6ccfc0ea28e9fdd566ca877c6f",
+      "sourceCommit": "a43798f78f9a3c3fad04b42fe6b8f4038c1474b5"
     },
     "aarch64": {
-      "sha256": "7a74ad4f93f9d05afdbc569eb7d0a76ab8e3651043cdd8a76665a675b19ae8fc",
-      "sourceCommit": "81b6de529ee30954232c18bff5c2379292775300"
+      "sha256": "4f4d853bff51563998b453f93a31755578741d73457335d1a6fd951b30df5c43",
+      "sourceCommit": "a43798f78f9a3c3fad04b42fe6b8f4038c1474b5"
     }
   }
 }

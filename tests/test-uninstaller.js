@@ -59,6 +59,8 @@ for(const [label,digest] of removalIdentities){
 // Keep the exact previous installed development pair removable for rollback;
 // this is not generic admission for another 0.9.9 rebuild.
 if(selectedVersion==='0.9.9-1')for(const [arch,digest] of [
+ ['x86_64','70cf15ae577e688f3ef9ac4ea585d32fe44a3771c9ee34852b67c637829770e5'],
+ ['aarch64','a970aecae0a0ec67b3b36e305b04c8b22a6407fae30c235fdca4ae979b1160ed'],
  ['x86_64','bd6d82e5a9fefaff47e62e44ce65b6768aa1ef752bf6e8702d295c11112e1913'],
  ['aarch64','f23826c3bb603afdeac28b322c06c5050a72ac1d8b7f3cc83f05d38062c76463'],
  ['x86_64','ac0cfeac3fde5ae118dd1171354ec176d9cd8ee6d42506eddc383ec86ccb27be'],
@@ -452,6 +454,13 @@ for(const [arch,identity] of Object.entries(selected.identities)){
   for(const predecessor of published.pairs)
    dnsAdmission('public DNS under099 label '+arch+' '+predecessor.sourceCommit,predecessor.brokerSha,false,{version:selectedVersion});
  }
+}
+if(selectedVersion==='0.9.9-1')for(const [arch,digest] of [
+ ['x86_64','7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a'],
+ ['aarch64','4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8'],
+]){
+ dnsAdmission('retained nonpublic DNS '+arch,digest,true,{version:selectedVersion});
+ dnsAdmission('retained nonpublic DNS cannot acquire public label '+arch,digest,false);
 }
 for(const record of published.pairs)
  dnsAdmission('public DNS '+record.sourceCommit+' '+record.architecture,record.brokerSha,true);
