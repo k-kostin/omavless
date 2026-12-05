@@ -110,7 +110,10 @@ fn recovery_error(error: ConnectionTransactionError) -> ProductionOwnerError {
         | ConnectionTransactionError::StopCleanupUnverified(_) => {
             ProductionOwnerError::ManualRecoveryRequired
         }
-        ConnectionTransactionError::RecoveryFailed => ProductionOwnerError::RecoveryFailed,
+        ConnectionTransactionError::RecoveryFailed
+        | ConnectionTransactionError::RouteBaselineUnavailable => {
+            ProductionOwnerError::RecoveryFailed
+        }
         ConnectionTransactionError::NotFound
         | ConnectionTransactionError::InvalidArgument
         | ConnectionTransactionError::DnsPairRequired

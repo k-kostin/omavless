@@ -15,6 +15,7 @@ use crate::mutation::{
     BeginOutcome, CachedOutcome, CoordinatorError, MutationCoordinator, MutationRequest,
     MutationResult, SubmitOutcome,
 };
+use crate::native_coordinator::connection_admission::ConnectionAdmission;
 use crate::owner::{OwnerAction, OwnerRequest};
 use crate::private_store_transaction::{
     PreparedPointerMutation, PreparedWrite, PrivateStoreWriteError, prepare_pointer_mutation,
@@ -34,6 +35,7 @@ pub enum ConnectionTransactionError {
     Conflict,
     Store,
     TransitionFailedRestored,
+    RouteBaselineUnavailable,
     RecoveryFailed,
     ManualRecoveryRequired,
     StopCleanupUnverified(crate::core::StopOutcome),
@@ -52,6 +54,7 @@ impl ConnectionTransactionError {
             Self::Conflict => StableErrorCode::Conflict,
             Self::Store => StableErrorCode::InternalError,
             Self::TransitionFailedRestored => StableErrorCode::TransitionFailedRestored,
+            Self::RouteBaselineUnavailable => StableErrorCode::CapabilityUnavailable,
             Self::ConnectCancelled(_) => StableErrorCode::Cancelled,
             Self::RecoveryFailed => StableErrorCode::CoreRejected,
             Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
@@ -72,6 +75,7 @@ impl fmt::Display for ConnectionTransactionError {
             Self::Conflict => "Connection state changed concurrently",
             Self::Store => "Connection metadata update failed",
             Self::TransitionFailedRestored => "Connection transition failed and was restored",
+            Self::RouteBaselineUnavailable => "The managed routing baseline is unavailable",
             Self::ConnectCancelled(_) => "Connection was cancelled and stopped",
             Self::RecoveryFailed => "Connection recovery failed",
             Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
@@ -114,6 +118,9 @@ fn lifecycle_error(error: LifecycleError) -> ConnectionTransactionError {
         LifecycleError::State => ConnectionTransactionError::Store,
         LifecycleError::TransitionFailedRestored => {
             ConnectionTransactionError::TransitionFailedRestored
+        }
+        LifecycleError::RouteBaselineUnavailable(_) => {
+            ConnectionTransactionError::RouteBaselineUnavailable
         }
         LifecycleError::RecoveryFailed => ConnectionTransactionError::RecoveryFailed,
         LifecycleError::ManualRecoveryRequired => {
@@ -540,6 +547,9 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             cancellation,
         ) {
             Ok(outcome) => outcome,
+            Err(LifecycleError::RouteBaselineUnavailable(off)) if previous.connected => {
+                return self.finish_refused_reconnect(lock, admission, off);
+            }
             Err(error @ LifecycleError::StopCleanupUnverified(_)) => {
                 return Completion::CommittedFailure(lifecycle_error(error));
             }
@@ -654,6 +664,27 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
         self.finish_disconnect(lock, admission, plan, lifecycle)
     }
 
+    fn finish_refused_reconnect(
+        &mut self,
+        lock: &MigrationLock,
+        admission: &mut ConnectionAdmission<'_, '_>,
+        off: LifecycleOutcome,
+    ) -> Completion {
+        let plan = prepare_pointer_mutation(
+            &self.store_path,
+            self.uid,
+            CompatibilityPointerTarget::Disconnected {
+                prune_missing: true,
+            },
+        );
+        match self.finish_disconnect(lock, admission, plan, off) {
+            Completion::Ordinary(Ok(_)) => {
+                Completion::CommittedFailure(ConnectionTransactionError::RouteBaselineUnavailable)
+            }
+            completion => completion,
+        }
+    }
+
     fn finish_disconnect(
         &mut self,
         lock: &MigrationLock,
@@ -732,6 +763,9 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
                 pruned: 0,
                 stop_outcome: None,
             })),
+            Err(LifecycleError::RouteBaselineUnavailable(off)) => {
+                self.finish_refused_reconnect(lock, &mut ConnectionAdmission::ordinary(), off)
+            }
             Err(error @ LifecycleError::StopCleanupUnverified(_)) => {
                 Completion::CommittedFailure(lifecycle_error(error))
             }

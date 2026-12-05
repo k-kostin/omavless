@@ -199,7 +199,9 @@ fn lifecycle_error(error: LifecycleError) -> ProfileTransactionError {
         LifecycleError::InvalidRequest => ProfileTransactionError::InvalidArgument,
         LifecycleError::DnsPairRequired => ProfileTransactionError::DnsPairRequired,
         LifecycleError::UnsupportedProfile => ProfileTransactionError::UnsupportedProfile,
-        LifecycleError::State => ProfileTransactionError::Store,
+        LifecycleError::State | LifecycleError::RouteBaselineUnavailable(_) => {
+            ProfileTransactionError::Store
+        }
         LifecycleError::ManualRecoveryRequired | LifecycleError::StopCleanupUnverified(_) => {
             ProfileTransactionError::ManualRecoveryRequired
         }

@@ -237,7 +237,8 @@ fn subscription_lifecycle_error(error: LifecycleError) -> SubscriptionTransactio
         | LifecycleError::DnsPairRequired
         | LifecycleError::UnsupportedProfile
         | LifecycleError::State
-        | LifecycleError::TransitionFailedRestored => SubscriptionTransactionError::Store,
+        | LifecycleError::TransitionFailedRestored
+        | LifecycleError::RouteBaselineUnavailable(_) => SubscriptionTransactionError::Store,
     }
 }
 

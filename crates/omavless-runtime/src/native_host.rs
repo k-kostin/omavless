@@ -2117,6 +2117,14 @@ impl LifecycleHost for NativeLifecycleHost {
             return Err(HostStepError::Start);
         }
         self.last_stop_outcome = None;
+        let route_baseline = if self.paths.require_managed_pair {
+            Some(
+                self.route_baseline_before_spawn()
+                    .ok_or(HostStepError::RouteBaselineUnavailable)?,
+            )
+        } else {
+            None
+        };
         if self.paths.require_managed_pair {
             // Publish before the child can install policy. Only this live
             // owner can prove cleanup using the original child and baseline.
@@ -2129,7 +2137,6 @@ impl LifecycleHost for NativeLifecycleHost {
                 .map_err(|_| HostStepError::Start)?,
             );
         }
-        let route_baseline = self.route_baseline_before_spawn();
         if let Err(error) = self.verify_spawn_boundary(stop_requested) {
             // No child was spawned. A failed removal leaves recovery in place.
             let _ = self.clear_managed_stop_fence();
@@ -2250,8 +2257,8 @@ impl LifecycleHost for NativeLifecycleHost {
         self.remove_controller().map_err(|_| HostStepError::Stop)?;
         // Mihomo's shutdown discards TUN Close errors, including failures
         // to remove routes and rules. Exit 0 still leaves an independent
-        // cleanup obligation for every managed child. Custom or older
-        // managed configurations lack a bound witness and stay in recovery.
+        // cleanup obligation for every managed child. An inconclusive
+        // readback leaves the same-boot fence in place.
         let requires_route_witness = self.managed_stop_fence.is_some()
             || self
                 .last_stop_outcome
@@ -2699,6 +2706,15 @@ with socket.socket(socket.AF_UNIX) as server:
         assert_eq!(host.verify_explicit_stop(&off), Ok(true));
 
         // A settled Stop must release the same-boot fence for a fresh Connect.
+        // The previously qualified TrafficV1 tuple uses the same witness.
+        let prior_pair = root.join("prior-traffic-pair");
+        fs::create_dir(&prior_pair).unwrap();
+        host.paths.managed_pair = Some(ManagedPair::test_pair_with_receipt(
+            &prior_pair,
+            Some(crate::managed_traffic_receipt::fixture(
+                std::env::consts::ARCH,
+            )),
+        ));
         host.prepare(&target).unwrap();
         host.start_prepared().unwrap();
         host.commit_prepared().unwrap();
@@ -2717,13 +2733,13 @@ with socket.socket(socket.AF_UNIX) as server:
     }
 
     #[test]
-    fn managed_orderly_stop_preserves_recovery_without_a_bound_clean_route_witness() {
+    fn managed_start_refuses_before_fencing_without_a_bound_route_baseline() {
         for scenario in [
-            "residual",
             "readback-unavailable",
             "baseline-collision",
             "custom-policy",
-            "older-pair",
+            "configured-only-pair",
+            "staged-config-changed",
         ] {
             let (root, mut host, target) = managed_child_fixture("normal");
             if scenario == "custom-policy" {
@@ -2734,26 +2750,177 @@ with socket.socket(socket.AF_UNIX) as server:
                 );
                 fs::write(&host.paths.template, template).unwrap();
             }
-            if scenario == "older-pair" {
+            if scenario == "configured-only-pair" {
                 let old_pair = root.join("old-pair");
                 fs::create_dir(&old_pair).unwrap();
                 host.paths.managed_pair = Some(ManagedPair::test_pair(&old_pair, false));
             }
-            if scenario == "baseline-collision" {
-                host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(true)));
+            host.route_observation_fixture = match scenario {
+                "readback-unavailable" => Some(|_| None),
+                "baseline-collision" => Some(|_| Some(RoutePolicySnapshot::fixture(true))),
+                _ => Some(|_| panic!("readback requires a qualified staged config")),
+            };
+            host.prepare(&target).unwrap();
+            if scenario == "staged-config-changed" {
+                fs::write(&host.paths.staged_config, b"changed staged config").unwrap();
             }
+            assert_eq!(
+                host.start_prepared(),
+                Err(HostStepError::RouteBaselineUnavailable),
+                "{scenario}",
+            );
+            assert!(missing_path(&root.join("spawn-fence")));
+            assert!(missing_path(&root.join("config/managed-stop.pending")));
+            assert!(missing_path(&host.paths.sys_class_net.join("Meta")));
+            assert!(missing_path(&host.paths.controller_socket));
+            assert!(missing_path(&host.paths.active_config));
+            assert!(host.core_pid().is_none());
+            assert!(!host.stop_unverified());
+            host.discard_prepared().unwrap();
+            assert_eq!(
+                host.verify_explicit_stop(&DesiredState::default()),
+                Ok(true)
+            );
+            drop(host);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn managed_baseline_refusal_settles_off_replays_and_allows_explicit_retry() {
+        use crate::connection_transaction::{
+            ConnectionOwnerExecution, ConnectionTransactionError, OfflineConnectionOwner,
+        };
+        use crate::desired::{DesiredPaths, RoutingMode, read_desired, write_desired};
+        use crate::lifecycle::ActualState;
+        use crate::mutation::MutationDigest;
+        use crate::owner::{OwnerAction, OwnerRequest};
+        use omavless_control_protocol::StableErrorCode;
+
+        std::thread_local! {
+            static ALLOW_NEXT_ROUTE_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+
+        let (root, mut host, target) = managed_child_fixture("normal");
+        let uid = host.uid;
+        let store = host.paths.store.clone();
+        let original = fs::read(&store).unwrap();
+        let desired = DesiredPaths::below(&root.join("config"));
+        write_desired(&desired, uid, &DesiredState::default()).unwrap();
+        let cutover =
+            crate::cutover::CutoverPaths::below(&root.join("runtime"), &root.join("config"), uid);
+        host.route_observation_fixture = Some(|_| None);
+        let mut owner = OfflineConnectionOwner::new(host, desired.clone(), &store, cutover, uid);
+        let request = |operation, revision, mode| {
+            OwnerRequest::new(
+                OwnerAction::Connect {
+                    profile_id: target.profile_id.clone(),
+                    mode: Some(mode),
+                },
+                Some(operation),
+                Some(revision),
+                MutationDigest::new([revision as u8; 32]),
+            )
+        };
+        let refusal = owner
+            .execute(request("route-refused", 0, RoutingMode::Rule))
+            .unwrap();
+        let ConnectionOwnerExecution::Applied { cached, outcome } = refusal else {
+            panic!("route baseline refusal was not processed");
+        };
+        assert_eq!(
+            outcome,
+            Err(ConnectionTransactionError::RouteBaselineUnavailable)
+        );
+        assert_eq!(cached.error, Some(StableErrorCode::CapabilityUnavailable));
+        assert_eq!(cached.revision, 0);
+        assert_eq!(fs::read(&store).unwrap(), original);
+        assert_eq!(owner.actual(), ActualState::Disconnected);
+        assert!(!read_desired(&desired, uid).unwrap().connected);
+        assert!(missing_path(&root.join("config/managed-stop.pending")));
+
+        owner.host_mut().route_observation_fixture =
+            Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        assert!(matches!(
+            owner.execute(request("route-refused", 0, RoutingMode::Rule)).unwrap(),
+            ConnectionOwnerExecution::Replay(replay) if replay == cached
+        ));
+        assert!(missing_path(&root.join("spawn-fence")));
+        let retry = owner
+            .execute(request("route-retry", 0, RoutingMode::Rule))
+            .unwrap();
+        assert!(matches!(
+            retry,
+            ConnectionOwnerExecution::Applied { outcome: Ok(_), .. }
+        ));
+        assert_eq!(owner.revision(), 1);
+        assert_eq!(owner.actual(), ActualState::Connected);
+
+        // Exactly the first read proves cleanup of the previous child.
+        // The replacement cannot acquire its own baseline.
+        ALLOW_NEXT_ROUTE_READ.set(true);
+        owner.host_mut().route_observation_fixture = Some(|_| {
+            ALLOW_NEXT_ROUTE_READ
+                .replace(false)
+                .then(|| RoutePolicySnapshot::fixture(false))
+        });
+        fs::remove_file(root.join("spawn-fence")).unwrap();
+        let refusal = owner
+            .execute(request("route-reconnect", 1, RoutingMode::Global))
+            .unwrap();
+        let ConnectionOwnerExecution::Applied { cached, outcome } = refusal else {
+            panic!("reconnect baseline refusal was not processed");
+        };
+        assert_eq!(
+            outcome,
+            Err(ConnectionTransactionError::RouteBaselineUnavailable)
+        );
+        assert_eq!(cached.error, Some(StableErrorCode::CapabilityUnavailable));
+        assert_eq!(cached.revision, 2);
+        assert_eq!(owner.actual(), ActualState::Disconnected);
+        assert!(!read_desired(&desired, uid).unwrap().connected);
+        let stored: serde_json::Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+        assert!(stored["activeId"].as_str().is_none_or(str::is_empty));
+        assert_eq!(stored["lastId"], target.profile_id);
+        assert!(missing_path(&root.join("config/managed-stop.pending")));
+        assert!(missing_path(&owner.host().paths.staged_config));
+        assert!(owner.host().core_pid().is_none());
+
+        owner.host_mut().route_observation_fixture =
+            Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        assert!(matches!(
+            owner.execute(request("route-reconnect", 1, RoutingMode::Global)).unwrap(),
+            ConnectionOwnerExecution::Replay(replay) if replay == cached
+        ));
+        assert!(missing_path(&root.join("spawn-fence")));
+        let retry = owner
+            .execute(request("route-retry-again", 2, RoutingMode::Rule))
+            .unwrap();
+        assert!(matches!(
+            retry,
+            ConnectionOwnerExecution::Applied { outcome: Ok(_), .. }
+        ));
+        assert_eq!(owner.revision(), 3);
+        assert_eq!(owner.actual(), ActualState::Connected);
+        drop(owner);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn managed_orderly_stop_preserves_recovery_without_a_bound_clean_route_witness() {
+        for scenario in ["residual", "readback-unavailable", "baseline-lost"] {
+            let (root, mut host, target) = managed_child_fixture("normal");
             host.prepare(&target).unwrap();
             host.start_prepared().unwrap();
             host.commit_prepared().unwrap();
-            assert_eq!(
-                host.route_baseline.is_some(),
-                matches!(scenario, "residual" | "readback-unavailable"),
-                "{scenario}",
-            );
+            assert!(host.route_baseline.is_some());
             host.route_observation_fixture = match scenario {
                 "residual" => Some(|_| Some(RoutePolicySnapshot::fixture(true))),
                 "readback-unavailable" => Some(|_| None),
-                _ => Some(|_| panic!("no stop readback without an original baseline")),
+                _ => {
+                    host.route_baseline = None;
+                    Some(|_| panic!("no stop readback without an original baseline"))
+                }
             };
 
             assert_eq!(host.stop_owned(), Err(HostStepError::Stop), "{scenario}");
