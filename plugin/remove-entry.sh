@@ -4,7 +4,7 @@
 # the existing reviewed standalone helper; no download or caller arguments.
 set -euo pipefail
 export PATH=/usr/bin:/bin LC_ALL=C
-readonly OV_REMOVAL_HELPER_SHA=e4bdf6bfd3311beb97334183744b4592372461ec2ab7ec2174ee20f74f9f3a2e
+readonly OV_REMOVAL_HELPER_SHA=cef0564ed3a0a9c19e55ed9c86538578146573758082d3d22d7119adcabc4ee0
 
 checked_removal_helper() {
   [[ $# == 0 ]] || return 2

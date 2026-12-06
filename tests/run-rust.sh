@@ -177,6 +177,8 @@ run_check test-product-scope cargo test "${crypto_test_profile[@]}" --locked -p 
 run_check test-product-restore-scope cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib product_scope
 run_check test-product-restore-socket cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib product_restore_socket_refuses
 run_check test-product-restore-pair cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib normal_pair_promoted_candidate
+run_check test-product-restore-preview-reentry cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib \
+  native_coordinator::restore_candidate::first_execution::tests::normal_preview_reentry_after_settled_restore_in_two_synthetic_processes -- --exact --test-threads=1
 run_check test-product-restore-setup cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib setup_upgrade082
 run_check test-product-restore-cli cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --test cli product_restore_cli_
 run_check test-production-owner cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-backup --lib production_owner::tests::

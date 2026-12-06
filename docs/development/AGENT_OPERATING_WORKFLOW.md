@@ -352,6 +352,10 @@ inputs. This does not waive final exact-source CI, affected installed checks or
 independent merged distribution admission. Prepared proposals are not delivered
 features and extra agents cannot parallelize a serial acceptance dependency.
 
+Plan automatic producer cost from the current PR base and three-dot diff. A
+metadata-only update can trigger every native job in a code PR. Budget those
+jobs even when their artifacts are unused.
+
 Discover each exact-head CI dependency once; retain run/event/attempt/job IDs.
 Follow only that running dependency to all required terminal jobs/steps. Stop
 polling a completed gate. Reopen only gates affected by new inputs or a declared
@@ -379,7 +383,10 @@ command, elapsed seconds and original exit status without echoing arguments.
 Use these command wall times with Cargo's build/test output; a command duration
 alone does not distinguish compilation, fixture setup and test execution.
 Preserve the complete recipe and serial deadline-sensitive fixtures when changing
-scheduling. Inert recipe tests prove command preservation and fail-fast behavior,
+scheduling. When changing a `#[cfg]` predicate or a gated test helper, compare
+its predicate with each caller's predicate. Run focused lint on the selected
+product tuple and the smallest applicable CI feature combination that omits
+the caller. Inert recipe tests prove command preservation and fail-fast behavior,
 not a hosted speedup. Measure total CI time on the next ordinary candidate;
 start a separate profiling experiment only for a remaining specific question.
 

@@ -565,10 +565,9 @@ check_supported_installation() {
       || fail 'The registered application file is missing or changed. Restore its official package before continuing.'
     digest=$(sha256sum /usr/bin/omavless) || fail 'Cannot identify the application.'
     if [[ "$app" == 'omavless 0.9.9-1' ]]; then
-      # Exact inspected NONPUBLIC producers, including retained installed pairs;
-      # never a generic version
-      # allowance or a public predecessor ELF relabelled as the new package.
+      # Only inspected nonpublic producer ELFs qualify, including retained pairs.
       case "${digest%% *}" in
+        5f30258f9c7e9195000ef820649a37407408c1ddff90d4389c3bca9052f225bd|250a7ef8c3d7e3c920dcef67547440651ec05037d2b984e35bfb110b2fe5f27c) ;;
         024b898c958e4cc0e4f102723c1316a611d424b671ea04c89733dfba067c32cd|1dca7d937a9a13e3dc8d9b34ddb1b07bc02345e4ff7f98b041204129b053fad5) ;;
         c85f1c49a15d0a5cfb706433f1fbeccabbff4ae20e9c5f4d45c19921767859a7|a0cae778e46e8638b1f4888374b57bb288f29862865d0e8dcb5e6f2638b0e515) ;;
         70cf15ae577e688f3ef9ac4ea585d32fe44a3771c9ee34852b67c637829770e5|a970aecae0a0ec67b3b36e305b04c8b22a6407fae30c235fdca4ae979b1160ed) ;;
