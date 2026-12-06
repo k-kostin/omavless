@@ -458,7 +458,10 @@ trait NativeRuntimeOwner: Send {
     fn normal_private_preview(
         &mut self,
         request: &private_pair_api::PreviewRequest,
-    ) -> std::result::Result<(usize, usize, [u8; 32]), StableErrorCode>;
+    ) -> std::result::Result<
+        (usize, usize, [u8; 32]),
+        omavless_control_protocol::PrivatePreviewRefusal,
+    >;
     #[cfg(feature = "t4-manager-actor-service")]
     fn normal_previewed_restore(
         &mut self,
@@ -922,7 +925,10 @@ where
     fn normal_private_preview(
         &mut self,
         request: &private_pair_api::PreviewRequest,
-    ) -> std::result::Result<(usize, usize, [u8; 32]), StableErrorCode> {
+    ) -> std::result::Result<
+        (usize, usize, [u8; 32]),
+        omavless_control_protocol::PrivatePreviewRefusal,
+    > {
         self.owner.normal_private_preview(request)
     }
     #[cfg(feature = "t4-manager-actor-service")]
@@ -2102,7 +2108,13 @@ impl RuntimeServer {
                     owner.revision(),
                     json!({"profiles":profiles,"subscriptions":subscriptions,"ciphertextDigest":private_pair_api::ciphertext_hex(&digest),"scope":"privatePair"}),
                 ),
-                Err(error) => error_response(id, owner.revision(), error, false, None),
+                Err(error) => error_response(
+                    id,
+                    owner.revision(),
+                    error.code(),
+                    false,
+                    if p.detailed() { error.details() } else { None },
+                ),
             },
             Input::Restore(p) => match owner.normal_previewed_restore(&p) {
                 Ok((result, replayed)) => match result.error {

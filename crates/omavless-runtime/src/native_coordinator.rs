@@ -58,8 +58,8 @@ pub(crate) fn qualify_then_recheck_cut(
 }
 #[cfg(feature = "t4-manager-actor-service")]
 pub(crate) use restore_candidate::{
-    NativeLeaseError, NativeMigrationBorrow, NativeMutationLease, NativeOrdinaryLease,
-    NativeSteadyCompletion,
+    HeldExecution, NativeLeaseError, NativeMigrationBorrow, NativeMutationLease,
+    NativeOrdinaryLease, NativeSteadyCompletion,
 };
 
 use crate::connection_transaction::{
@@ -92,6 +92,8 @@ use crate::subscription_mutation_protocol::{
 use crate::subscription_read_protocol::parse_subscription_edit_input_request;
 use crate::subscription_refresh_protocol::parse_subscription_refresh_request;
 use crate::subscription_transport::{SubscriptionTransport, SubscriptionTransportError};
+#[cfg(feature = "t4-manager-actor-service")]
+use omavless_control_protocol::PrivatePreviewRefusal;
 use omavless_control_protocol::StableErrorCode;
 use omavless_domain::private_store::{
     PrivateStoreError, SubscriptionEditInput, SubscriptionMutation, SubscriptionMutationContext,
@@ -894,8 +896,9 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         source: &Path,
         passphrase: &[u8],
         revision: u64,
-    ) -> Result<(usize, usize, [u8; 32]), NativeOwnerError> {
-        self.preview_current_pair_checked(source, passphrase, revision, |_| {})
+        detailed: bool,
+    ) -> Result<(usize, usize, [u8; 32]), PrivatePreviewRefusal> {
+        self.preview_current_pair_checked(source, passphrase, revision, detailed, |_| {})
     }
     #[cfg(feature = "t4-manager-actor-service")]
     fn preview_current_pair_checked(
@@ -903,21 +906,28 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         source: &Path,
         passphrase: &[u8],
         revision: u64,
+        detailed: bool,
         after_auth: impl FnOnce(&mut Self),
-    ) -> Result<(usize, usize, [u8; 32]), NativeOwnerError> {
-        let before = self.preview_current_readiness(revision)?;
+    ) -> Result<(usize, usize, [u8; 32]), PrivatePreviewRefusal> {
+        use crate::backup_destination_candidate::ReadError;
+        let before = self.preview_current_readiness(revision, detailed)?;
         let instance = self.batch.as_ref().map(|batch| batch.instance.clone());
         let (opened, digest) = crate::backup_destination_candidate::open_existing_with_digest(
             source,
             self.uid(),
             passphrase,
         )
-        .map_err(|_| NativeOwnerError::Protocol(MutationProtocolError::InvalidArgument))?;
+        .map_err(|error| match error {
+            ReadError::UnsafeSource | ReadError::Changed => {
+                PrivatePreviewRefusal::ArchiveSourceUnavailable
+            }
+            ReadError::Unreadable => PrivatePreviewRefusal::ArchiveUnreadable,
+        })?;
         after_auth(self); // Synthetic test seam; production callback is a no-op.
-        let after = self.preview_current_readiness(revision)?;
+        let after = self.preview_current_readiness(revision, detailed)?;
         if before != after || self.batch.as_ref().map(|batch| &batch.instance) != instance.as_ref()
         {
-            return Err(NativeOwnerError::OwnershipUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         Ok((opened.profile_count(), opened.subscription_count(), digest))
     }
@@ -925,36 +935,56 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     fn preview_current_readiness(
         &mut self,
         revision: u64,
+        detailed: bool,
     ) -> Result<
         (
             restore_candidate::RestoreReadiness,
             crate::desired::DesiredState,
         ),
-        NativeOwnerError,
+        PrivatePreviewRefusal,
     > {
-        if !self.transaction.original_lease_vacant() || self.retained_restore_busy() {
-            return Err(NativeOwnerError::OwnershipUnavailable);
+        use restore_candidate::RestoreAdmissionError;
+        if !self.transaction.original_lease_vacant() {
+            if detailed && self.settled_restore_reentry(revision) {
+                return Err(PrivatePreviewRefusal::ReentryRequired);
+            }
+            return Err(if detailed && self.retained_restore_busy() {
+                PrivatePreviewRefusal::Recovery
+            } else {
+                PrivatePreviewRefusal::Unavailable
+            });
+        }
+        if self.retained_restore_busy() {
+            return Err(if detailed {
+                PrivatePreviewRefusal::Recovery
+            } else {
+                PrivatePreviewRefusal::Unavailable
+            });
         }
         if self.coordinator.revision() != revision {
-            return Err(NativeOwnerError::Coordinator(
-                CoordinatorError::RevisionConflict,
-            ));
+            return Err(PrivatePreviewRefusal::Conflict);
         }
         if !self.coordinator.preview_pair_idle() {
-            return Err(NativeOwnerError::Coordinator(CoordinatorError::Busy));
+            return Err(PrivatePreviewRefusal::Busy);
         }
         let desired =
             crate::desired::read_desired_snapshot(self.transaction.desired_paths(), self.uid())
-                .map_err(|_| NativeOwnerError::OwnershipUnavailable)?;
+                .map_err(|_| PrivatePreviewRefusal::Unavailable)?;
         // The existing check owns/drops its short-lived admission lock locally.
-        let readiness = self
-            .restore_readiness_candidate()
-            .map_err(|_| NativeOwnerError::OwnershipUnavailable)?;
+        let readiness =
+            self.restore_readiness_candidate()
+                .map_err(|error| match (detailed, error) {
+                    (true, RestoreAdmissionError::Busy) => PrivatePreviewRefusal::Busy,
+                    (true, RestoreAdmissionError::RecoveryRequired) => {
+                        PrivatePreviewRefusal::Recovery
+                    }
+                    _ => PrivatePreviewRefusal::Unavailable,
+                })?;
         if crate::desired::read_desired_snapshot(self.transaction.desired_paths(), self.uid())
-            .map_err(|_| NativeOwnerError::OwnershipUnavailable)?
+            .map_err(|_| PrivatePreviewRefusal::Unavailable)?
             != desired
         {
-            return Err(NativeOwnerError::OwnershipUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         Ok((readiness, desired))
     }
@@ -3472,17 +3502,25 @@ mod tests {
         fs::set_permissions(&archive, fs::Permissions::from_mode(0o600)).unwrap();
         let old = fs::read(&store).unwrap();
         // Repeated previews do not reserve any of the eight result slots.
-        let (_, _, digest) = owner.preview_current_pair(&archive, password, 0).unwrap();
+        let (_, _, digest) = owner
+            .preview_current_pair(&archive, password, 0, false)
+            .unwrap();
         assert_eq!(
-            owner.preview_current_pair(&archive, password, 0).unwrap(),
+            owner
+                .preview_current_pair(&archive, password, 0, false)
+                .unwrap(),
             (0, 0, digest)
         );
         assert!(
             owner
-                .preview_current_pair(&archive, b"wrong synthetic password", 0)
+                .preview_current_pair(&archive, b"wrong synthetic password", 0, false)
                 .is_err()
         );
-        assert!(owner.preview_current_pair(&archive, password, 1).is_err());
+        assert!(
+            owner
+                .preview_current_pair(&archive, password, 1, false)
+                .is_err()
+        );
         assert!(owner.transaction.original_lease_vacant());
         assert!(!owner.held_restore_execution.occupied());
         assert_eq!(owner.revision(), 0);
@@ -3507,10 +3545,12 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(
-            owner.preview_current_pair(&archive, password, 0).unwrap(),
+            owner
+                .preview_current_pair(&archive, password, 0, false)
+                .unwrap(),
             (0, 0, digest)
         );
-        let refused = owner.preview_current_pair_checked(&archive, password, 0, |owner| {
+        let refused = owner.preview_current_pair_checked(&archive, password, 0, false, |owner| {
             let mut desired = owner.desired().unwrap();
             desired.mode = crate::desired::RoutingMode::Global;
             // Same generation and disconnected still aren't SAME Desired.
@@ -3524,7 +3564,7 @@ mod tests {
             .unwrap();
         assert!(
             owner
-                .preview_current_pair_checked(&archive, password, 0, |owner| {
+                .preview_current_pair_checked(&archive, password, 0, false, |owner| {
                     owner.batch.as_mut().unwrap().instance = "foreign-preview-instance".into();
                 })
                 .is_err()
@@ -3591,12 +3631,31 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            let result =
-                owner.preview_current_pair(&root.join("ABSENT.ovb"), b"synthetic password", 0);
+            let result = owner.preview_current_pair(
+                &root.join("ABSENT.ovb"),
+                b"synthetic password",
+                0,
+                false,
+            );
             assert!(matches!(
                 result,
-                Err(NativeOwnerError::OwnershipUnavailable | NativeOwnerError::Coordinator(_))
+                Err(PrivatePreviewRefusal::Unavailable | PrivatePreviewRefusal::Busy)
             ));
+            let detailed = owner.preview_current_pair(
+                &root.join("ABSENT.ovb"),
+                b"synthetic password",
+                0,
+                true,
+            );
+            assert_eq!(
+                detailed,
+                Err(match selected {
+                    "pending" | "unknown" => PrivatePreviewRefusal::Recovery,
+                    "running" | "queued" => PrivatePreviewRefusal::Busy,
+                    "connected" => PrivatePreviewRefusal::Unavailable,
+                    _ => unreachable!(),
+                })
+            );
             assert!(!owner.held_restore_execution.occupied());
             assert_eq!(owner.revision(), 0);
             assert!(owner.transaction.original_lease_vacant());

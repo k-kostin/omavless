@@ -20,6 +20,9 @@ It composes the [authenticated preview](T4_PRIVATE_RESTORE_PREVIEW.md),
 [private backup contract](../roadmap/PRIVATE_BACKUP_RESTORE.md). It does not close
 whole T4 or add connected Restore, OS recovery, K1, App proxy or a GUI.
 
+For current 0.9.9 Preview failures and restart advice, see the
+[Preview contract](T4_PRIVATE_RESTORE_PREVIEW.md#current-099-preview-contract).
+
 ## User decision and real entry
 
 ### Current-development readiness port (#720)

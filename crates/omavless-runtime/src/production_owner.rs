@@ -179,26 +179,35 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     pub(crate) fn normal_private_preview(
         &mut self,
         request: &crate::private_pair_api::PreviewRequest,
-    ) -> Result<(usize, usize, [u8; 32]), omavless_control_protocol::StableErrorCode> {
-        use omavless_control_protocol::StableErrorCode;
+    ) -> Result<(usize, usize, [u8; 32]), omavless_control_protocol::PrivatePreviewRefusal> {
+        use omavless_control_protocol::PrivatePreviewRefusal;
         if crate::product_scope::backup_only() {
-            return Err(StableErrorCode::CapabilityUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         if request.revision() != self.revision() {
-            return Err(StableErrorCode::Conflict);
+            return Err(PrivatePreviewRefusal::Conflict);
         }
-        if !self.normal_private_pair_available() || !self.rust_ownership_available() {
-            return Err(StableErrorCode::CapabilityUnavailable);
+        if request.detailed() {
+            // The coordinator checks actual ownership on both sides of the
+            // archive read. For a held Restore, avoid borrowing its keeper
+            // merely to produce an advisory refusal.
+            if !self.has_current_private_pair_owner() {
+                return Err(PrivatePreviewRefusal::Unavailable);
+            }
+        } else if !self.normal_private_pair_available() || !self.rust_ownership_available() {
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
-        let result = self
-            .coordinator
-            .preview_current_pair(request.archive(), request.passphrase(), request.revision())
-            .map_err(|e| e.stable_code())?;
+        let result = self.coordinator.preview_current_pair(
+            request.archive(),
+            request.passphrase(),
+            request.revision(),
+            request.detailed(),
+        )?;
         if !self.normal_private_pair_available()
             || !self.rust_ownership_available()
             || request.revision() != self.revision()
         {
-            return Err(StableErrorCode::CapabilityUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         Ok(result)
     }
@@ -247,9 +256,13 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     }
     #[cfg(feature = "t4-manager-actor-service")]
     pub(crate) fn normal_private_pair_available(&self) -> bool {
+        self.has_current_private_pair_owner() && !self.coordinator.retained_restore_busy()
+    }
+
+    #[cfg(feature = "t4-manager-actor-service")]
+    fn has_current_private_pair_owner(&self) -> bool {
         self.current_origin.as_ref().is_some_and(|origin| matches!(self.ownership,
             ProductionOwnership::Committed { rust_generation, .. } if rust_generation == origin.generation))
-            && !self.coordinator.retained_restore_busy()
     }
     #[cfg(feature = "t4-manager-actor-service")]
     pub(crate) fn normal_private_pair(
@@ -669,6 +682,33 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     ) -> Result<Self, ProductionOwnerError> {
         let lock = MigrationLock::acquire(&cutover_paths, uid).map_err(lock_error)?;
         Self::initialize_locked(host, desired_paths, store_path, cutover_paths, uid, lock)
+    }
+
+    #[cfg(all(test, feature = "t4-manager-actor-service"))]
+    pub(crate) fn initialize_current_fixture(
+        host: H,
+        desired: DesiredPaths,
+        store: &Path,
+        cutover: CutoverPaths,
+        uid: u32,
+        epoch: &str,
+    ) -> Result<Self, ProductionOwnerError> {
+        let lock = MigrationLock::acquire(&cutover, uid).map_err(lock_error)?;
+        let marker =
+            read_marker(&cutover, uid).map_err(|_| ProductionOwnerError::OwnershipUnavailable)?;
+        crate::login_transaction::check_current_receipt(
+            &cutover,
+            uid,
+            &lock,
+            marker.generation(),
+            epoch,
+        )
+        .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)?;
+        let mut owner = Self::initialize_locked(host, desired, store, cutover, uid, lock)?;
+        owner.current_origin = Some(CurrentRestoreOrigin {
+            generation: marker.generation(),
+        });
+        Ok(owner)
     }
 
     fn initialize_locked(

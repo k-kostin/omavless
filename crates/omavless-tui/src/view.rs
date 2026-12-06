@@ -2096,6 +2096,21 @@ fn draw_private_restore(frame: &mut Frame, app: &App, restore: &crate::private_r
                 State::Unknown if recovery => "tui.recovery_unknown",
                 State::Unknown => "tui.restore_unknown",
                 State::PreviewUnavailable => "tui.restore_preview_unavailable",
+                State::PreviewTransportUnavailable => "tui.restore_preview_transport",
+                State::PreviewRefused(reason) => {
+                    use omavless_control_protocol::PrivatePreviewRefusal::*;
+                    match reason {
+                        Input => "tui.restore_preview_input",
+                        Busy => "tui.restore_preview_busy",
+                        Conflict => "tui.restore_preview_conflict",
+                        Restarting => "tui.restore_preview_restarting",
+                        Recovery => "tui.restore_preview_recovery",
+                        Unavailable => "tui.restore_preview_capability",
+                        ArchiveSourceUnavailable => "tui.restore_preview_archive_source",
+                        ArchiveUnreadable => "tui.restore_preview_archive_unreadable",
+                        ReentryRequired => "tui.restore_preview_reentry",
+                    }
+                }
                 State::Cancelled => "tui.restore_cancelled",
                 _ => "tui.restore_changed",
             })));

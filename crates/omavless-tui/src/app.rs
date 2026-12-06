@@ -425,7 +425,18 @@ impl App {
             }
         }
         #[cfg(feature = "private-backup")]
-        self.refresh_restore_advice(started);
+        {
+            use crate::private_restore::State;
+            use omavless_control_protocol::PrivatePreviewRefusal;
+
+            if self.restore.as_ref().is_some_and(|restore| {
+                restore.state() == State::PreviewRefused(PrivatePreviewRefusal::ReentryRequired)
+            }) {
+                self.refresh_restore_context(started);
+            } else {
+                self.refresh_restore_advice(started);
+            }
+        }
     }
     pub(crate) fn expire_private_connections(&mut self, now: Instant) {
         if !self.fresh(now)

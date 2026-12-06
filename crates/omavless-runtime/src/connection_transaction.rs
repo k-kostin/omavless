@@ -345,6 +345,17 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
         result
     }
     #[cfg(feature = "t4-manager-actor-service")]
+    pub(crate) fn matches_committed_restore(
+        &self,
+        original: &std::sync::Arc<std::sync::Mutex<crate::native_coordinator::HeldExecution>>,
+        generation: u64,
+    ) -> bool {
+        self.native_original_lease.as_ref().is_some_and(|lease| {
+            lease.matches_committed_restore(original, &self.cutover_paths, self.uid, generation)
+        })
+    }
+
+    #[cfg(feature = "t4-manager-actor-service")]
     pub(crate) fn original_lease_vacant(&self) -> bool {
         self.native_original_lease.is_none()
     }

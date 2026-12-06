@@ -18,7 +18,7 @@ use std::path::PathBuf;
 #[path = "restore_retained_execution.rs"]
 mod retained;
 #[cfg(feature = "t4-manager-actor-service")]
-pub(crate) use retained::HeldExecutionSlot;
+pub(crate) use retained::{HeldExecution, HeldExecutionSlot};
 #[cfg(feature = "t4-manager-actor-service")]
 #[path = "restore_native_recovery.rs"]
 mod native_recovery;

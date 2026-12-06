@@ -28,7 +28,84 @@ const SUCCESS_RESPONSE_FIELDS: &[&str] = &["api", "version", "id", "ok", "revisi
 const ERROR_RESPONSE_FIELDS: &[&str] = &["api", "version", "id", "ok", "revision", "error"];
 const ERROR_FIELDS: &[&str] = &["code", "message", "retryable", "details"];
 
+/// Closed negative outcomes of a local private Backup Preview. Restore
+/// execution and its uncertain-outcome rules do not use this projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrivatePreviewRefusal {
+    Input,
+    Busy,
+    Conflict,
+    Restarting,
+    Recovery,
+    Unavailable,
+    ReentryRequired,
+    ArchiveSourceUnavailable,
+    ArchiveUnreadable,
+}
+
+impl PrivatePreviewRefusal {
+    pub const fn code(self) -> StableErrorCode {
+        match self {
+            Self::Input | Self::ArchiveSourceUnavailable | Self::ArchiveUnreadable => {
+                StableErrorCode::InvalidArgument
+            }
+            Self::Busy => StableErrorCode::Busy,
+            Self::Conflict => StableErrorCode::Conflict,
+            Self::Restarting => StableErrorCode::DaemonRestarting,
+            Self::Recovery => StableErrorCode::ManualRecoveryRequired,
+            Self::Unavailable | Self::ReentryRequired => StableErrorCode::CapabilityUnavailable,
+        }
+    }
+
+    pub fn details(self) -> Option<Value> {
+        let reason = match self {
+            Self::ReentryRequired => "reentry_required",
+            Self::ArchiveSourceUnavailable => "archive_source_unavailable",
+            Self::ArchiveUnreadable => "archive_unreadable",
+            _ => return None,
+        };
+        Some(json!({"previewReason": reason}))
+    }
+
+    fn from_details(code: StableErrorCode, details: &Value) -> Option<Self> {
+        let details = details.as_object().filter(|o| o.len() == 1)?;
+        match (code, details.get("previewReason")?.as_str()?) {
+            (StableErrorCode::CapabilityUnavailable, "reentry_required") => {
+                Some(Self::ReentryRequired)
+            }
+            (StableErrorCode::InvalidArgument, "archive_source_unavailable") => {
+                Some(Self::ArchiveSourceUnavailable)
+            }
+            (StableErrorCode::InvalidArgument, "archive_unreadable") => {
+                Some(Self::ArchiveUnreadable)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn from_error(error: &Value) -> Option<Self> {
+        let code = StableErrorCode::parse(error["code"].as_str()?)?;
+        if let Some(details) = error.get("details") {
+            return Self::from_details(code, details);
+        }
+        match code {
+            StableErrorCode::InvalidArgument | StableErrorCode::InvalidRequest => Some(Self::Input),
+            StableErrorCode::Busy => Some(Self::Busy),
+            StableErrorCode::Conflict => Some(Self::Conflict),
+            StableErrorCode::DaemonRestarting => Some(Self::Restarting),
+            StableErrorCode::ManualRecoveryRequired => Some(Self::Recovery),
+            StableErrorCode::CapabilityUnavailable | StableErrorCode::UnknownMethod => {
+                Some(Self::Unavailable)
+            }
+            _ => None,
+        }
+    }
+}
+
 fn safe_error_details(code: StableErrorCode, details: &Value) -> bool {
+    if PrivatePreviewRefusal::from_details(code, details).is_some() {
+        return true;
+    }
     if code == StableErrorCode::UnsupportedVersion {
         return details == &json!({"supported": [1]});
     }
@@ -737,6 +814,35 @@ mod tests {
 
     fn request() -> Value {
         make_request("request-1", "status.get", json!({})).expect("valid request")
+    }
+
+    #[test]
+    fn private_preview_details_round_trip_and_reject_wrong_code_or_extra_fields() {
+        for reason in [
+            PrivatePreviewRefusal::ReentryRequired,
+            PrivatePreviewRefusal::ArchiveSourceUnavailable,
+            PrivatePreviewRefusal::ArchiveUnreadable,
+        ] {
+            let response =
+                error_response("preview-1", 7, reason.code(), false, reason.details()).unwrap();
+            let wire = encode_response(&response).unwrap();
+            let checked = decode_response(&wire).unwrap();
+            assert_eq!(
+                PrivatePreviewRefusal::from_error(&checked["error"]),
+                Some(reason)
+            );
+
+            let mut wrong_code = response.clone();
+            wrong_code["error"]["code"] = json!("busy");
+            let mut extra = response;
+            extra["error"]["details"]["unexpected"] = json!("synthetic-only-secret");
+            for invalid in [wrong_code, extra] {
+                assert!(encode_response(&invalid).is_err());
+                let mut frame = serde_json::to_vec(&invalid).unwrap();
+                frame.push(b'\n');
+                assert!(decode_response(&frame).is_err());
+            }
+        }
     }
 
     #[test]

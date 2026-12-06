@@ -261,6 +261,157 @@ fn recovery_long_path_confirmation_and_settings_keys_fit_minimum_bilingual_surfa
     }
 }
 #[test]
+fn preview_refusals_render_closed_en_ru_messages_and_resize_safely() {
+    use omavless_control_protocol::{PrivatePreviewRefusal as Refusal, error_response};
+
+    let cases = [
+        (Some(Refusal::Input), "tui.restore_preview_input"),
+        (Some(Refusal::Busy), "tui.restore_preview_busy"),
+        (Some(Refusal::Conflict), "tui.restore_preview_conflict"),
+        (Some(Refusal::Restarting), "tui.restore_preview_restarting"),
+        (Some(Refusal::Recovery), "tui.restore_preview_recovery"),
+        (Some(Refusal::Unavailable), "tui.restore_preview_capability"),
+        (
+            Some(Refusal::ArchiveSourceUnavailable),
+            "tui.restore_preview_archive_source",
+        ),
+        (
+            Some(Refusal::ArchiveUnreadable),
+            "tui.restore_preview_archive_unreadable",
+        ),
+        (
+            Some(Refusal::ReentryRequired),
+            "tui.restore_preview_reentry",
+        ),
+        (None, "tui.restore_preview_transport"),
+        (None, "tui.restore_preview_unavailable"),
+    ];
+    for locale in [Locale::En, Locale::Ru] {
+        for (refusal, key) in cases {
+            let (mut app, now) = open(locale);
+            fill(&mut app, now, "/private/synthetic.ovb");
+            assert_eq!(press(&mut app, KeyCode::Enter, now), Action::SubmitRestore);
+            let request = app.take_restore_request().unwrap();
+            let response = if let Some(reason) = refusal {
+                let mut wire =
+                    error_response("test-preview", 7, reason.code(), false, reason.details())
+                        .unwrap();
+                // Render just the locally owned meaning, even if a decoded
+                // message includes an ordinary public string from the peer.
+                wire["error"]["message"] = "raw fixture diagnostic".into();
+                Ok(wire)
+            } else if key == "tui.restore_preview_transport" {
+                Err(ReadError::Unavailable)
+            } else {
+                Err(ReadError::Invalid)
+            };
+            app.finish_restore(request.settle(response));
+            for (width, height) in [(100, 30), (70, 24), (69, 24), (70, 23)] {
+                let text = render(&app, now, width, height);
+                let text = joined(&text);
+                assert!(
+                    !text.contains("synthetic-only-secret")
+                        && !text.contains("rawfixturediagnostic")
+                );
+                let supported = width >= 70 && height >= 24;
+                assert_eq!(
+                    text.contains(&joined(locale.text(key))),
+                    supported,
+                    "{key} at {width}x{height}"
+                );
+                if !supported {
+                    assert!(text.contains(&joined(locale.text("tui.action_resize"))));
+                }
+                assert_eq!(
+                    text.contains(&joined("systemctl --user restart omavless-runtime.service")),
+                    supported && refusal == Some(Refusal::ReentryRequired)
+                );
+            }
+            assert_eq!(press(&mut app, KeyCode::Enter, now), Action::None);
+            assert!(app.take_restore_request().is_none());
+        }
+    }
+}
+
+#[test]
+fn preview_restart_advice_is_visible_only_for_the_current_verified_header() {
+    use omavless_control_protocol::PrivatePreviewRefusal::ReentryRequired;
+    const COMMAND: &str = "systemctl --user restart omavless-runtime.service";
+    for locale in [Locale::En, Locale::Ru] {
+        for changed in [
+            "instance",
+            "revision",
+            "unavailable",
+            "connected",
+            "late",
+            "reply-revision",
+        ] {
+            let (mut app, now) = open(locale);
+            fill(&mut app, now, "/private/synthetic.ovb");
+            assert_eq!(press(&mut app, KeyCode::Enter, now), Action::SubmitRestore);
+            let request = app.take_restore_request().unwrap();
+            let reply_revision = if changed == "reply-revision" { 8 } else { 7 };
+            let reply = request.settle(Ok(json!({
+                "ok":false,"revision":reply_revision,
+                "error":{"code":"capability_unavailable","retryable":false,
+                    "details":{"previewReason":"reentry_required"}}
+            })));
+            let accept_drift = |app: &mut App| {
+                if changed == "unavailable" {
+                    app.accept(Err(ReadError::Unavailable), now);
+                    return;
+                }
+                let mut next = app.snapshot.as_ref().unwrap().clone();
+                match changed {
+                    "revision" => next.revision += 1,
+                    "connected" => {
+                        next.metadata.desired.connected = true;
+                        next.metadata.last_known_actual = omavless_tui::model::Actual::Connected;
+                    }
+                    _ => next.metadata.instance_id = "fresh-daemon".into(),
+                }
+                app.accept(Ok(next), now);
+            };
+            if changed == "late" {
+                accept_drift(&mut app);
+                app.finish_restore(reply);
+            } else {
+                app.finish_restore(reply);
+                if changed != "reply-revision" {
+                    assert_eq!(
+                        app.restore.as_ref().unwrap().state(),
+                        State::PreviewRefused(ReentryRequired)
+                    );
+                    let text = render(&app, now, 70, 24);
+                    assert!(joined(&text).contains(&joined(COMMAND)));
+                    assert!(!text.contains("synthetic-only-secret"));
+                    accept_drift(&mut app);
+                }
+            }
+            assert_eq!(
+                app.restore.as_ref().unwrap().state(),
+                State::Changed,
+                "{changed}"
+            );
+            assert!(!joined(&render(&app, now, 70, 24)).contains(&joined(COMMAND)));
+            assert_eq!(press(&mut app, KeyCode::Enter, now), Action::None);
+            assert!(app.take_restore_request().is_none());
+        }
+    }
+
+    let (mut app, now) = open(Locale::En);
+    fill(&mut app, now, "/private/synthetic.ovb");
+    preview(&mut app, now);
+    assert_eq!(press(&mut app, KeyCode::Enter, now), Action::SubmitRestore);
+    let request = app.take_restore_request().unwrap();
+    app.finish_restore(request.settle(Err(ReadError::Unavailable)));
+    app.accept(Err(ReadError::Unavailable), now);
+    assert_eq!(app.restore.as_ref().unwrap().state(), State::Unknown);
+    assert!(app.restore.as_ref().unwrap().unresolved());
+    assert!(!render(&app, now, 70, 24).contains(COMMAND));
+}
+
+#[test]
 fn absent_selector_capability_connected_and_narrow_never_send() {
     let now = Instant::now();
     let mut app = App::new(Locale::En);
