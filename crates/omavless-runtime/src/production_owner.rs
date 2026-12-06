@@ -684,7 +684,11 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
         Self::initialize_locked(host, desired_paths, store_path, cutover_paths, uid, lock)
     }
 
-    #[cfg(all(test, feature = "t4-manager-actor-service"))]
+    #[cfg(all(
+        test,
+        feature = "product-private-restore",
+        not(feature = "product-private-backup")
+    ))]
     pub(crate) fn initialize_current_fixture(
         host: H,
         desired: DesiredPaths,
