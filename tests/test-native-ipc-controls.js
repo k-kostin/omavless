@@ -9,6 +9,8 @@ const c=vm.createContext({nativeSelectedProfile:'selected',nativePowerProfileId:
     requestNativeAction:(...args)=>{calls.push(args);return true},toggle:()=>{throw Error('legacy toggle')},disconnectAll:()=>{throw Error('legacy disconnect')}}});
 c.root=c;
 Object.defineProperty(c,'modalInputActive',{get:()=>c.nativePendingPowerTarget!==null});
+const transitionAdmission=source.match(/readonly property bool nativeObservedTransitionStop: ([\s\S]*?)\n  \//)[1];
+Object.defineProperty(c,'nativeObservedTransitionStop',{get:()=>vm.runInContext(transitionAdmission,c)});
 function load(name,indent){const start=source.indexOf(indent+'function '+name+'('),end=source.indexOf('\n'+indent+'}',start)+indent.length+2;assert(start>=0);vm.runInContext(source.slice(start,end).replace(/\): string/g,')'),c);}
 for(const name of ['nativeActivateProfile','nativePowerTarget','nativePowerAction','nativeToggleConnection','confirmNativePowerTarget']) load(name,'  ');
 load('toggle','    ');load('down','    ');
@@ -32,6 +34,51 @@ c.vless.requestNativeAction=()=>false;assert.equal(c.down(),'error: native actio
 c.vless.nativeOwner=false;c.vless.toggle=()=>true;c.vless.disconnectAll=()=>true;
 assert.equal(c.toggle(),'ok');assert.equal(c.down(),'ok');
 console.log('native IPC controls: profile identity, cold confirmation and recovery passed');
+
+// Exercise the actual bar, text key, IPC and visible Stop entry points.
+const barHandler=source.match(/onPressed: (function\(buttonCode\) \{[\s\S]*?\n    \})/)[1];
+const textHandler=source.match(/onTextKey: (function\(t\) \{[\s\S]*?\n      \})/)[1];
+const recovery=source.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1];
+const recoveryStop=recovery.match(/readonly property bool recoveryStop: ([\s\S]*?)\n\s*text:/)[1];
+const recoveryEnabled=recovery.match(/\n\s+enabled: ([\s\S]*?)\n\s*onClicked:/)[1];
+const recoveryClick=recovery.match(/onClicked: (.*)/)[1];
+Object.defineProperty(c,'recoveryStop',{get:()=>vm.runInContext(recoveryStop,c)});
+Object.defineProperty(c,'enabled',{get:()=>vm.runInContext(recoveryEnabled,c)});
+c.Qt={RightButton:2};c.open=()=>{};c.page='main';c.bootstrapRequired=false;
+c.vless.nativeOwner=true;c.vless.nativeCanAct=true;c.vless.nativeCanStop=true;c.vless.nativeFactsCurrent=true;
+c.vless.requestNativeAction=(...args)=>{calls.push(args);return true};
+const stopPaths=[()=>c.toggle(),()=>vm.runInContext(`(${barHandler})(Qt.RightButton)`,c),
+  ()=>vm.runInContext(`(${textHandler})("t")`,c),()=>vm.runInContext(recoveryClick,c)];
+for(const transition of ['starting','reconnecting']) {
+  c.nativeTransitionKind=c.nativeView.state=transition;
+  for(const action of stopPaths) {
+    calls.length=0;action();assert.deepEqual(calls,[['disconnect','','']]);
+  }
+}
+for(const [kind,state,current,unknown,modal,explicitRecovery] of [
+  ['starting','unavailable',false,false,false,true],['starting','starting',false,false,false,true],
+  ['reconnecting','unavailable',false,false,false,true],['reconnecting','starting',true,false,false,true],
+  ['reconnecting','reconnecting',true,true,false],['reconnecting','reconnecting',true,false,true],
+  ['mode','reconnecting',true,false,false],['stopping','stopping',true,false,false],
+  ['profileChange','reconnecting',true,false,false],
+]) {
+  c.nativeTransitionKind=kind;c.nativeView.state=state;c.vless.nativeFactsCurrent=current;
+  c.vless.nativeOutcomeUnknown=unknown;c.nativePendingPowerTarget=modal?{}:null;
+  // The explicit recovery button can use an independently usable snapshot.
+  for(const [index,action] of stopPaths.entries()) {
+    calls.length=0;action();assert.deepEqual(calls,explicitRecovery && index===3 ? [['disconnect','','']] : []);
+  }
+}
+for(const transition of ['starting','reconnecting']) {
+  c.nativeTransitionKind=c.nativeView.state=transition;c.vless.nativeFactsCurrent=false;
+  c.vless.nativeCanStop=false;calls.length=0;stopPaths[3]();assert.deepEqual(calls,[]);
+}
+c.vless.nativeCanStop=true;
+c.nativePendingPowerTarget=null;c.nativeTransitionKind='';c.nativeView.state='disconnected';
+c.nativePowerProfileId='last';
+let opens=0;c.open=()=>{opens++};calls.length=0;stopPaths[1]();
+assert.equal(opens,1);assert.deepEqual(calls,[]);
+console.log('native observed Stop: 8 exact shared dispatches, 4 explicit fallback dispatches, 34 refusals and Off bar open passed');
 
 const service=fs.readFileSync(__dirname+'/../plugin/Service.qml','utf8');
 const s=vm.createContext({nativeOwner:true,nativeCanAct:true,nativeSnapshot:{profiles:[

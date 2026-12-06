@@ -45,7 +45,7 @@ FocusScope {
   property string profileChoice: ""
   property string modeChoice: "rule"
   readonly property bool valid: !enabledChoice || (coreReady && profiles.length > 0
-    && (targetChoice === "last" || profileChoice !== "")
+    && (targetChoice === "last" || profiles.some(function(profile) { return profile.uuid === prompt.profileChoice }))
     && (modeChoice !== "rule" || routingAvailable))
 
   signal confirmed(bool enabled, string target, string profileId, string mode)
@@ -66,6 +66,12 @@ FocusScope {
   }
 
   function dismiss() { visible = false }
+
+  ListModel { id: profileModel }
+  onProfilesChanged: {
+    var rows = profiles.map(function(profile) { return {uuid:profile.uuid, name:profile.name} })
+    NativePresentation.reconcileRows(profileModel, rows, function(row) { return row.uuid })
+  }
 
   function focusTargets() {
     var targets = autoConnect.focusTargets.concat(serverChoice.focusTargets)
@@ -195,9 +201,10 @@ FocusScope {
                   spacing: Style.space(3)
                   Repeater {
                     id: profileChoices
-                    model: prompt.profiles
+                    model: profileModel
                     Button {
-                      required property var modelData
+                      required property string rowJson
+                      readonly property var modelData: JSON.parse(rowJson)
                       focusable: true
                       Keys.forwardTo: [prompt]
                       width: profileColumn.width

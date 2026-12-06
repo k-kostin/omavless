@@ -129,14 +129,19 @@ assert(service.includes('onTriggered: if (!root.nativePending && !root.nativeAct
 assert(panel.includes('id: nativeModeTransitionCard'))
 {
   const control = panel.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1]
-  const visible = control.match(/visible: ([\s\S]*?)\n\s*text:/)[1]
+  const visible = control.match(/visible: (.*)/)[1]
+  const recoveryStop = control.match(/readonly property bool recoveryStop: ([\s\S]*?)\n\s*text:/)[1]
   const root = {nativeTransitionKind:'mode',nativeView:{state:'reconnecting',connected:false}}
   const vless = {nativeCanStop:true,nativeMetadataBusy:false,nativeStopAttempt:null,nativeCanTargetedStop:false}
-  assert.equal(vm.runInNewContext(visible,{root,vless}),false)
+  const scope = vm.createContext({root,vless})
+  Object.defineProperty(scope,'recoveryStop',{get:()=>vm.runInContext(recoveryStop,scope)})
+  assert.equal(vm.runInContext(visible,scope),false)
   root.nativeTransitionKind = 'reconnecting'
-  assert.equal(vm.runInNewContext(visible,{root,vless}),true)
+  assert.equal(vm.runInContext(visible,scope),true)
   vless.nativeCanStop = false
-  assert.equal(vm.runInNewContext(visible,{root,vless}),false)
+  assert.equal(vm.runInContext(visible,scope),false)
+  vless.nativeStopAttempt = {state:'accepted'}
+  assert.equal(vm.runInContext(visible,scope),true)
 }
 assert(panel.includes('nativeStatusWaiting ? transitionIcon : nativeView.connected'))
 assert(panel.includes('root.nativeTransitionKind !== "" ? "native.progress.traffic" : "traffic.native_unavailable"'))

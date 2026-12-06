@@ -251,6 +251,7 @@ Panel {
   }
   onPageChanged: {
     nativeExpandedDetailsId = ""
+    nativeQrRefusalCode = ""
     if (nativeProtocolChoices) nativeProtocolChoices.collapse(false)
     if (subscriptionUsagePrompt && subscriptionUsagePrompt.visible) closeNativeUsage()
   }
@@ -338,6 +339,9 @@ Panel {
       return vless.nativeSnapshot.lastKnownActual
     return ""
   }
+  readonly property bool nativeObservedTransitionStop: vless.nativeCanStop && vless.nativeFactsCurrent
+    && (nativeTransitionKind === "starting" || nativeTransitionKind === "reconnecting")
+    && nativeView.state === nativeTransitionKind
   // Acknowledged metadata work invalidates the joined observation briefly.
   // Its bounded refresh is neither a VPN failure nor Connected proof.
   readonly property bool nativeMetadataVerifying: vless.nativeMetadataTransition !== null
@@ -632,8 +636,9 @@ Panel {
   }
 
   function nativePowerAction() {
-    if (!modalInputActive && vless.nativeCanTargetedStop) return "disconnect"
-    if (modalInputActive || vless.nativeOutcomeUnknown || nativeTransitionKind !== "") return ""
+    if (modalInputActive || vless.nativeOutcomeUnknown) return ""
+    if (vless.nativeCanTargetedStop || nativeObservedTransitionStop) return "disconnect"
+    if (nativeTransitionKind !== "") return ""
     if (nativeView.connected) return vless.nativeCanStop ? "disconnect" : ""
     if (!vless.nativeCanAct || coreComponentMissing || nativeView.state !== "disconnected" || !nativePowerTarget()) return ""
     return nativePowerProfileId ? "connect" : "confirm"
@@ -1965,6 +1970,7 @@ Panel {
     nativePendingPowerTarget = null
     nativePowerConfirmationStale = false
     nativeExpandedDetailsId = ""
+    nativeQrRefusalCode = ""
     if (!opened && vless.nativeOwner) {
       vless.cancelNativeSubscription()
       nativeSubscriptionRecovery = null
@@ -2316,8 +2322,11 @@ Panel {
     foreground: root.barIconColor
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) {
-        if (vless.nativeOwner && (root.nativeView.connected || vless.nativeCanTargetedStop)) root.nativeToggleConnection()
-        else if (vless.active) vless.disconnectAll()
+        if (vless.nativeOwner) {
+          if (root.nativeView.connected || vless.nativeCanTargetedStop || root.nativeObservedTransitionStop)
+            root.nativeToggleConnection()
+          else root.open()
+        } else if (vless.active) vless.disconnectAll()
         else root.open()
       } else if (buttonCode === Qt.MiddleButton) {
         vless.refresh()
@@ -2586,11 +2595,11 @@ Panel {
                     onClicked: root.openSettings()
                   }
                   ToggleSwitch {
-                    activeFocusOnTab: true
+                    activeFocusOnTab: enabled
                     anchors.verticalCenter: parent.verticalCenter
                     checked: root.nativeView.connected
-                    enabled: !vless.nativeCanTargetedStop && root.nativePowerAction() !== ""
                     busy: vless.nativeActionRunning || root.nativeTransitionKind !== ""
+                    enabled: !busy && !vless.nativeCanTargetedStop && root.nativePowerAction() !== ""
                     cursorRing: false
                     hasCursor: activeFocus
                     width: trackWidth + Style.space(12)
@@ -2746,14 +2755,16 @@ Panel {
           PlainText { Layout.fillWidth: true; visible: vless.nativeImportCode !== ""; text: vless.nativeImportCode ? root.nativeImportErrorText() : ""; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           Button {
             id: nativeRecoveryDisconnect
-            visible: vless.nativeCanTargetedStop || vless.nativeStopAttempt !== null || (vless.nativeCanStop
+            visible: vless.nativeCanTargetedStop || vless.nativeStopAttempt !== null || recoveryStop
+            readonly property bool recoveryStop: vless.nativeCanStop
               && ["", "starting", "reconnecting"].indexOf(root.nativeTransitionKind) >= 0
-              && !vless.nativeMetadataBusy && root.nativeView.state !== "disconnected" && !root.nativeView.connected)
+              && !vless.nativeMetadataBusy && root.nativeView.state !== "disconnected" && !root.nativeView.connected
             text: root.textFor(vless.nativeCanTargetedStop || vless.nativeStopAttempt !== null ? "action.stop_connecting" : "action.disconnect")
             focusable: true
             bordered: true
-            enabled: vless.nativeCanTargetedStop || vless.nativeCanStop
-            onClicked: vless.requestNativeAction("disconnect", "", "")
+            enabled: !root.modalInputActive && !vless.nativeOutcomeUnknown
+              && (vless.nativeCanTargetedStop || recoveryStop)
+            onClicked: if (enabled) vless.requestNativeAction("disconnect", "", "")
           }
           PlainText {
             Layout.fillWidth: true

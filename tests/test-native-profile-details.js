@@ -35,7 +35,13 @@ test('changing selection closes details and clears QR refusal', () => {
     assert.equal(state.nativeQrRefusalCode, '', 'QR refusal');
 });
 test('UI explicit expansion reuses old grid and clears on page change', () => {
-    assert.match(panel, /onPageChanged: \{\s*nativeExpandedDetailsId = ""/);
+    const start=panel.indexOf('  onPageChanged: {');
+    assert(start>=0);
+    const state={nativeExpandedDetailsId:'previous-profile',nativeQrRefusalCode:'previous-refusal',
+        nativeProtocolChoices:null,subscriptionUsagePrompt:null};
+    vm.runInNewContext(panel.slice(start+'  onPageChanged: {'.length,panel.indexOf('\n  }',start)),state);
+    assert.equal(state.nativeExpandedDetailsId,'');
+    assert.equal(state.nativeQrRefusalCode,'');
     assert(panel.includes('onClicked: root.toggleNativeProfileDetails()'));
     assert(panel.includes('DetailPair { label: root.textFor("metric.server"); value: vless.nativeProfileDetails'));
     const component = source.slice(source.indexOf('id: nativeProfileDetailsComponent'),

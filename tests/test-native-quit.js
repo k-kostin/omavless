@@ -51,7 +51,10 @@ test('explicit confirmed Quit remains available during recovery but not ordinary
   assert(c.quitNativeApplication());
   assert.equal(c.nativeSnapshot.lastKnownActual,'manualRecoveryRequired');
   assert.match(panel,/id: nativeQuitSetting[\s\S]*?actionEnabled: vless.nativeCanStop/);
-  assert.match(panel,/id: nativeRecoveryDisconnect[\s\S]*?enabled: vless.nativeCanTargetedStop \|\| vless.nativeCanStop/);
+  const control=panel.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1];
+  const recoveryStop=control.match(/readonly property bool recoveryStop: ([\s\S]*?)\n\s*text:/)[1];
+  const root={nativeTransitionKind:'',nativeView:{state:'manualRecoveryRequired',connected:false}};
+  assert.equal(vm.runInNewContext(recoveryStop,{root,vless:{nativeCanStop:true,nativeMetadataBusy:false}}),true);
 });
 test('quit blocks new UI actions and does not kill authorization on short timer',()=>{
   assert.match(service,/nativeCanAct: nativeFactsCurrent && !nativePending && !nativeQuitting/);

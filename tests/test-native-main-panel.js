@@ -10,7 +10,7 @@ const standalone={id:'local',name:'Local',protocol:'vless',subscriptionId:'',fav
 const managed={id:'managed',name:'Match',protocol:'vless',subscriptionId:'sub',favorite:true,missing:false};
 function context(){
   const calls=[];
-  const c=vm.createContext({NativePresentation:presentation,subscriptionSortModes:{},profileFilter:'',nativeProtocolFilter:'',nativeExpanded:{},nativeSelectedProfile:'local',nativePowerProfileId:'local',nativePendingPowerTarget:null,nativeTransitionKind:'',modalInputActive:false,coreComponentMissing:false,nativeSubscriptionId:'',pendingSubscriptionDelete:null,
+  const c=vm.createContext({NativePresentation:presentation,subscriptionSortModes:{},profileFilter:'',nativeProtocolFilter:'',nativeExpanded:{},nativeSelectedProfile:'local',nativePowerProfileId:'local',nativePendingPowerTarget:null,nativeTransitionKind:'',nativeObservedTransitionStop:false,modalInputActive:false,coreComponentMissing:false,nativeSubscriptionId:'',pendingSubscriptionDelete:null,
     nativeView:{state:'disconnected',connected:false,mode:'rule',lastProfileId:'local',profiles:[standalone,managed],subscriptions:[{id:'sub',name:'Synthetic'}]},
     vless:{nativeCanAct:true,nativeCanStop:true,nativeOwner:true,refreshNativeDesktopCapabilities:()=>calls.push(['desktop-capabilities']),requestNativeAction:(...args)=>calls.push(args),nativeSnapshot:{instanceId:'instance',revision:4}},page:'main',nativeFlick:{contentY:90},
     nativeCursor:-1,nativeCursorTarget:null,nativeExpandedDetailsId:'',nativeUsageVisit:0,nativeUsageQueued:false,nativeUsageTargetId:'',subscriptionUsagePrompt:{visible:false},nativeSubscriptionUsage:{visible:false,enabled:false},nativeProtocolChoices:{expanded:false,collapse(){this.expanded=false}},nativeProfiles:{itemAt:()=>null},keyCatcher:{forceActiveFocus(){}},Qt:{callLater:f=>f()}});
@@ -338,9 +338,17 @@ test('Subscriptions actions form one compact group and preserve actual targets a
 });
 test('recovery Disconnect follows independent stop admission even when profile metadata failed',()=>{
   const control=source.match(/id: nativeRecoveryDisconnect\n([\s\S]*?)\n          \}/)[1];
-  const visible=control.match(/visible: ([\s\S]*?)\n\s*text:/)[1];
-  const enabled=control.match(/enabled: ([^\n]*)/)[1];
+  const visible=control.match(/visible: (.*)/)[1];
+  const enabled=control.match(/\n\s+enabled: ([\s\S]*?)\n\s*onClicked:/)[1];
+  const recovery=control.match(/readonly property bool recoveryStop: ([\s\S]*?)\n\s*text:/)[1];
+  const observed=source.match(/readonly property bool nativeObservedTransitionStop: ([\s\S]*?)\n  \//)[1];
   const c=context();c.nativeTransitionKind='';c.vless.nativeMetadataBusy=false;
+  Object.defineProperties(c,{
+    nativeObservedTransitionStop:{get:()=>vm.runInContext(observed,c)},
+    recoveryStop:{get:()=>vm.runInContext(recovery,c)},
+    enabled:{get:()=>vm.runInContext(enabled,c)},
+  });
+  c.vless.nativeFactsCurrent=true;
   c.vless.nativeStopAttempt=null;c.vless.nativeCanTargetedStop=false;
   c.nativeView.state='unavailable';c.nativeView.connected=false;
   c.vless.nativeSnapshot=null;c.vless.nativeSnapshotFailed=false;c.vless.nativeCanStop=false;
@@ -362,7 +370,7 @@ test('recovery Disconnect follows independent stop admission even when profile m
   c.vless.nativeCanStop=false;assert.equal(vm.runInContext(enabled,c),false);
   c.nativeTransitionKind='connect';assert.equal(vm.runInContext(visible,c),false);
   c.nativeTransitionKind='';c.nativeView.state='disconnected';assert.equal(vm.runInContext(visible,c),false);
-  assert.match(control,/onClicked: vless.requestNativeAction\("disconnect", "", ""\)/);
+  assert.match(control,/onClicked: if \(enabled\) vless.requestNativeAction\("disconnect", "", ""\)/);
   c.nativeTransitionKind='connect';c.vless.nativeCanTargetedStop=true;
   assert.equal(vm.runInContext(visible,c),true);assert.equal(vm.runInContext(enabled,c),true);
   c.vless.nativeStopAttempt={state:'accepted'};c.vless.nativeCanTargetedStop=false;
@@ -534,6 +542,7 @@ test('keyboard scrolling keeps complete settings cards visible and bounds oversi
 });
 test('reopening main resets both scrollers without erasing search',()=>{
   const c=context();c.opened=true;c.panelFlick={contentY:210};c.nativeFlick.contentY=470;c.profileFilter='kept';
+  c.nativeQrRefusalCode='error.synthetic_refusal';
   c.vless.refresh=()=>{};
   for(const name of ['importEntryPrompt','subscriptionPrompt','routingPresetPrompt','startupPrompt','onboardingWizard','routingToolsPrompt','helpPrompt','removeReview']) c[name]={dismiss(){}};
   for(const name of ['cancelImport','cancelRename','cancelFileExport','syncNativeOnboarding']) c[name]=()=>{};
@@ -543,6 +552,18 @@ test('reopening main resets both scrollers without erasing search',()=>{
   vm.runInContext(body,c);
   assert.equal(c.page,'main');assert.equal(c.nativeFlick.contentY,0);assert.equal(c.panelFlick.contentY,0);assert.equal(c.profileFilter,'kept');
   assert.equal(c.usageCleared,1);assert.equal(c.subscriptionUsagePrompt.visible,false);
+  assert.equal(c.nativeQrRefusalCode,'');
+  c.opened=false;c.nativeQrRefusalCode='error.synthetic_refusal';c.vless.qrVisible=true;
+  c.vless.closeQr=()=>{throw Error('closing panel closed the separate QR window')};
+  c.cancelRename=()=>{throw Error('closing panel canceled the separate rename window')};
+  c.vless.cancelNativeSubscription=()=>{};
+  vm.runInContext(body,c);
+  assert.equal(c.nativeQrRefusalCode,'');assert.equal(c.vless.qrVisible,true);
+  c.vless.showQr=()=> 'error.synthetic_new_refusal';
+  c.nativeSelectedRecord=()=>({uuid:'synthetic-record'});
+  const keyHandler=source.match(/onTextKey: (function\(t\) \{[\s\S]*?\n      \})/)[1];
+  vm.runInContext(`(${keyHandler})("q")`,c);
+  assert.equal(c.nativeQrRefusalCode,'error.synthetic_new_refusal');
 });
 test('standalone and collapsed subscriptions preserve grouping',()=>{
   const c=context();let rows=c.buildNativeRows();assert.equal(rows.length,2);assert.equal(rows[0].profile.id,'local');assert.equal(rows[1].subscription.id,'sub');
@@ -558,6 +579,27 @@ test('power toggles only verified connected or disconnected state',()=>{
   c.nativeView.connected=true;c.nativeView.state='connected';c.nativeToggleConnection();assert.deepEqual(c.calls.pop(),['disconnect','','']);
   c.nativeView.connected=false;c.nativeView.state='unavailable';c.nativeToggleConnection();assert.equal(c.calls.length,0);
   c.nativeView.state='disconnected';c.vless.nativeCanAct=false;c.nativeToggleConnection();assert.equal(c.calls.length,0);
+});
+test('busy header switch stays out of Tab while explicit Stop is available',()=>{
+  const control=source.match(/ToggleSwitch \{([^{}]*root.nativePowerControl = this[^{}]*)\}/)[1];
+  const binding=name=>control.match(new RegExp('^\\s*'+name+': (.*)$','m'))[1];
+  const c=context();
+  Object.defineProperties(c,{
+    busy:{get:()=>vm.runInContext(binding('busy'),c)},
+    enabled:{get:()=>vm.runInContext(binding('enabled'),c)},
+  });
+  const tab=()=>vm.runInContext(binding('activeFocusOnTab'),c);
+  for(const transition of ['starting','reconnecting']) {
+    c.nativeTransitionKind=c.nativeView.state=transition;c.nativeObservedTransitionStop=true;
+    assert.equal(c.nativePowerAction(),'disconnect');assert.equal(c.busy,true);
+    assert.equal(c.enabled,false);assert.equal(tab(),false);
+  }
+  c.nativeTransitionKind='';c.nativeObservedTransitionStop=false;
+  c.nativeView.state='connected';c.nativeView.connected=true;
+  assert.equal(c.busy,false);assert.equal(c.enabled,true);assert.equal(tab(),true);
+  c.vless.nativeActionRunning=true;
+  assert.equal(c.busy,true);assert.equal(c.enabled,false);assert.equal(tab(),false);
+  assert.deepEqual(c.calls,[]);
 });
 test('one-step reconnect follows confirmed row connection and ignores the editor',()=>{
   const c=context();
