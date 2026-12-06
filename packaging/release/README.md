@@ -266,14 +266,23 @@ an upstream image replacement fails closed and requires a reviewed pin update.
 Distribution dependencies use normal signed pacman repositories. Both jobs run
 the same unprivileged `build-native-ci.sh` and strict native package inspector.
 
-The workflow runs manually or when its build/runtime/package inputs change.
-It does not replace the normal Test workflow or make installed acceptance pass.
-The source must be clean; package version comes from committed Cargo metadata,
-and archive inspection verifies that same source/version. The former workflow
-was pinned to `b7fd0a99b8b169f0933e5f43ea4389642015193a`; it must not be reused
-to claim a build of later fixes. CI artifacts are named by workflow SHA and
-remain unpublished. These two explicitly allowlisted build-tool paths do not
-change runtime input comparison; other unknown CI/build files still fail closed.
+The App and DNS workflows run on explicit dispatch. After affected checks,
+review and the frozen producer's exact-head PR Test pass, dispatch both
+workflows on a ref pointing to that producer. Pass its full commit SHA as
+`source_sha` to each workflow. The event and checkout must match this SHA.
+Use `architecture=x86_64` for an x86_64-only VM candidate. The default `both`
+builds both architectures. `aarch64` can complete an already verified x86_64
+pair while the ref still points to the same frozen source. Final delivery
+requires App and DNS from that common producer on both architectures.
+
+Record the exact workflow, repository, dispatch event, run and attempt, source,
+selected jobs and steps, and artifact IDs and digests. A missing, skipped or
+failed selected job, a mismatched SHA or an incoherent package pair refuses
+intake. Verify the archive bytes, package version, architecture and source
+receipts, then use the existing protected-input and ancestry checks to compose
+a matching frontend. Artifacts remain unpublished. Final exact-head Test,
+independent development-push Test, source CI, FIRST and installed acceptance
+remain separate.
 The generated same-source frontend is
 not the final release frontend: pair the reviewed package with the later setup
 pin commit using the existing tool.

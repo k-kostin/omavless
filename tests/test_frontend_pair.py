@@ -5,9 +5,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -17,88 +19,132 @@ PAIR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PAIR)
 
 
-class ProducerWorkflowPathsTests(unittest.TestCase):
+class ProducerWorkflowDispatchTests(unittest.TestCase):
+    # The original execution digests protect the build and archive contracts.
     WORKFLOWS = {
-        'native-package.yml': '3fa416a1f7ebea2c178b9e8732ff82a47046e362747c5b4e9f3efd586475dd3c',
-        'dns-pair-native-arm64.yml': '4c9397ff8fd990f2a4ba0b6cae9b6ce5b37f9ce8c9fbbc53d1d09205e6c8f7fa',
+        'native-package.yml': (
+            'package', 'package-arm64', 'Install isolated build dependencies',
+            'rustup python nodejs libcap',
+            '3fa416a1f7ebea2c178b9e8732ff82a47046e362747c5b4e9f3efd586475dd3c',
+        ),
+        'dns-pair-native-arm64.yml': (
+            'native-x86_64', 'native-arm64', 'Install disposable native build dependencies',
+            'go rustup python',
+            '4c9397ff8fd990f2a4ba0b6cae9b6ce5b37f9ce8c9fbbc53d1d09205e6c8f7fa',
+        ),
     }
+    ARCH_FILTERS = {
+        'x86_64': "inputs.architecture != 'aarch64'",
+        'aarch64': "inputs.architecture == 'both' || inputs.architecture == 'aarch64'",
+    }
+    REQUEST = 'Confirm requested native source'
+    CHECKOUT = 'Confirm exact native checkout'
 
-    def paths(self, workflow):
-        text = (ROOT / '.github/workflows' / workflow).read_text()
-        block = text.split('    paths:\n', 1)[1].split('\n\n', 1)[0]
-        return [line.strip()[3:-1] for line in block.splitlines()
-                if line.strip().startswith("- '")]
+    def workflow(self, name):
+        return (ROOT / '.github/workflows' / name).read_bytes().decode()
 
-    def triggers(self, workflow, path):
-        # These workflows deliberately use only exact paths, ** and prefix/**;
-        # evaluate GitHub's ordered negative/re-inclusion semantics, not fnmatch
-        # where a single * incorrectly also matches directory separators.
-        selected = False
-        for entry in self.paths(workflow):
-            pattern = entry.lstrip('!')
-            self.assertTrue('*' not in pattern or pattern == '**' or
-                            (pattern.endswith('/**') and '*' not in pattern[:-2]))
-            if (pattern == '**' or path == pattern or
-                    (pattern.endswith('/**') and path.startswith(pattern[:-2]))):
-                selected = not entry.startswith('!')
-        return selected
+    def job(self, workflow, name):
+        marker = f'\n  {name}:\n'
+        self.assertEqual(workflow.count(marker), 1)
+        return re.split(r'\n  [a-z][a-z0-9_-]*:\n', workflow.split(marker, 1)[1], maxsplit=1)[0]
 
-    def test_runtime_only_changes_schedule_both_same_producer_packages(self):
-        for workflow in self.WORKFLOWS:
-            for path in ('crates/omavless-runtime/src/native_host.rs',
-                         'crates/omavless-profile/src/wireguard/managed.rs',
-                         'crates/omavless-domain/src/private_store.rs',
-                         'crates/omavless-tui/src/view.rs'):
-                with self.subTest(workflow=workflow, path=path):
-                    self.assertTrue(self.triggers(workflow, path))
+    def step(self, job, name):
+        marker = f'      - name: {name}\n'
+        self.assertEqual(job.count(marker), 1)
+        tail = job.split(marker, 1)[1].split('\n      - ', 1)[0]
+        return marker + tail + '\n'
 
-    def test_every_actual_protected_blob_and_new_protected_path_schedules_both(self):
-        head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD']).decode().strip()
-        actual = PAIR.runtime_tree(ROOT, head)
-        self.assertTrue(actual, 'the actual protected input graph must be nonempty')
-        synthetic = ('new-build-input.cfg', '.cargo/new-config.toml',
-                     'crates/new-native-crate/build.rs', 'templates/new-mode.yaml')
-        wire = b'\0'.join(b'100644 blob ' + b'a' * 40 + b'\t' + name.encode()
-                          for name in synthetic)
-        with patch.object(PAIR.release, 'git', return_value=wire):
-            future = PAIR.runtime_tree(ROOT, 'a' * 40)
-        self.assertEqual(len(future.split(b'\0')), len(synthetic))
-        for workflow in self.WORKFLOWS:
-            for record in (actual + b'\0' + future).split(b'\0'):
-                if record:
-                    path = record.split(b'\t', 1)[1].decode()
-                    with self.subTest(workflow=workflow, path=path):
-                        self.assertTrue(self.triggers(workflow, path))
+    def guard_result(self, job, step, architecture, expected, event):
+        prefix = f'      - name: {step}\n        shell: bash\n        run: |\n'
+        block = self.step(job, step)
+        self.assertTrue(block.startswith(prefix))
+        body = block[len(prefix):]
+        self.assertTrue(all(not line.strip() or line.startswith(' ' * 10) for line in body.splitlines()))
+        script = textwrap.dedent(body)
+        result = subprocess.run(
+            ['bash', '-c', script], cwd=ROOT, timeout=5, capture_output=True,
+            env={'NATIVE_ARCHITECTURE': architecture, 'NATIVE_SOURCE_SHA': expected,
+                 'GITHUB_SHA': event},
+        )
+        return result.returncode
 
-    def test_frontend_exclusions_keep_explicit_compiled_and_builder_inputs(self):
-        for workflow in self.WORKFLOWS:
-            for path in ('README.md', 'docs/user/NEW_GUIDE.md', 'plugin/Panel.qml',
-                         'skills/new-review/SKILL.md', 'tests/ordinary_test.py'):
-                self.assertFalse(self.triggers(workflow, path), (workflow, path))
-            for path in sorted(PAIR.RUNTIME_DATA_FILES) + [
-                    'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
-                    '.github/workflows/native-package.yml',
-                    '.github/workflows/dns-pair-native-arm64.yml',
-                    'packaging/arch/build-local-package.sh',
-                    'packaging/systemd/omavless-runtime.service',
-                    'packaging/release/build-native-ci.sh',
-                    'packaging/release/build-candidate.py',
-                    'packaging/release/version-mode.sh',
-                    'packaging/release/pair-frontend.py',
-                    'tests/installed_native_package.py', 'tests/human_authorization.py',
-                    'tests/dns_broker_host/package/build_pair.py',
-                    'tests/core_dns_adapter/mihomo-dns-broker.patch',
-                    'tests/core_dns_adapter/mihomo-dns-broker-v1.19.34.patch',
-                    'packaging/dns/stage.py']:
-                self.assertTrue(self.triggers(workflow, path), (workflow, path))
-        self.assertEqual(self.paths('native-package.yml'), self.paths('dns-pair-native-arm64.yml'))
+    def test_only_explicit_dispatch_selects_the_requested_architectures(self):
+        for workflow, (x86, arm, _, _, _) in self.WORKFLOWS.items():
+            with self.subTest(workflow=workflow):
+                text = self.workflow(workflow)
+                events, env = text.split('\non:\n', 1)[1].split('\nenv:\n', 1)
+                self.assertEqual(re.findall(r'^  ([a-z_]+):$', events, re.M), ['workflow_dispatch'])
+                source, selector = events.split('      architecture:\n', 1)
+                self.assertIn('      source_sha:\n', source)
+                self.assertIn('        type: string\n        required: true\n', source)
+                self.assertIn('        type: choice\n        required: true\n'
+                              '        default: both\n        options:\n'
+                              '          - both\n          - x86_64\n          - aarch64\n', selector)
+                self.assertIn('  NATIVE_SOURCE_SHA: ${{ inputs.source_sha }}\n', env)
+                self.assertIn('  NATIVE_ARCHITECTURE: ${{ inputs.architecture }}\n', env)
+                for arch, name in (('x86_64', x86), ('aarch64', arm)):
+                    job = self.job(text, name)
+                    self.assertTrue(job.startswith(f'    if: {self.ARCH_FILTERS[arch]}\n'))
+                    self.assertTrue(job.split('    steps:\n', 1)[1].startswith(
+                        f'      - name: {self.REQUEST}\n'))
+                    self.assertIn('          ref: ${{ github.sha }}\n', job)
+
+    def test_dispatch_and_checkout_guards_fail_on_moved_or_invalid_source(self):
+        source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT).decode().strip()
+        other = ('a' if source[0] != 'a' else 'b') + source[1:]
+        for workflow, (x86, arm, _, _, _) in self.WORKFLOWS.items():
+            for arch, name in (('x86_64', x86), ('aarch64', arm)):
+                job = self.job(self.workflow(workflow), name)
+                with self.subTest(workflow=workflow, arch=arch):
+                    opposite = 'aarch64' if arch == 'x86_64' else 'x86_64'
+                    for selector in ('both', arch):
+                        self.assertEqual(self.guard_result(job, self.REQUEST, selector, source, source), 0)
+                    for selector, expected, event in (
+                        ('', source, source), ('invalid', source, source), (opposite, source, source),
+                        (arch, '', source), (arch, source[:7], source), (arch, 'Z' * 40, 'Z' * 40),
+                        (arch, source + '\nexit 0', source), (arch, source, other),
+                    ):
+                        self.assertEqual(self.guard_result(job, self.REQUEST, selector, expected, event), 1)
+                    self.assertEqual(self.guard_result(job, self.CHECKOUT, arch, source, source), 0)
+                    self.assertEqual(self.guard_result(job, self.CHECKOUT, arch, other, other), 1)
+                    self.assertEqual(self.guard_result(job, self.CHECKOUT, arch, source, other), 1)
 
     def test_execution_permissions_jobs_pins_and_deadlines_remain_exact(self):
-        for workflow, expected in self.WORKFLOWS.items():
-            text = (ROOT / '.github/workflows' / workflow).read_bytes()
-            self.assertIn(b'on:\n  workflow_dispatch:\n  pull_request:\n', text)
-            execution = text.split(b'permissions:\n', 1)[1]
-            self.assertEqual(hashlib.sha256(execution).hexdigest(), expected)
+        for workflow, (x86, arm, install, packages, expected) in self.WORKFLOWS.items():
+            with self.subTest(workflow=workflow):
+                text = self.workflow(workflow)
+                execution = text.split('permissions:\n', 1)[1]
+                for arch, name in (('x86_64', x86), ('aarch64', arm)):
+                    job = self.job(text, name)
+                    request = self.step(job, self.REQUEST)
+                    checkout = self.step(job, self.CHECKOUT)
+                    executor = job.index('      - uses: actions/checkout@')
+                    self.assertLess(job.index(request), executor)
+                    self.assertLess(executor, job.index(checkout))
+                    execution = execution.replace(f'    if: {self.ARCH_FILTERS[arch]}\n', '', 1)
+                    execution = execution.replace(request, '', 1).replace(checkout, '', 1)
+                    if arch == 'x86_64':
+                        git = self.step(job, 'Install Git for source checkout')
+                        dependencies = self.step(job, install)
+                        self.assertEqual(git, '      - name: Install Git for source checkout\n'
+                                         '        run: pacman -Syu --noconfirm --needed git\n')
+                        self.assertEqual(dependencies, f'      - name: {install}\n'
+                                         f'        run: pacman -S --noconfirm --needed {packages}\n')
+                        self.assertLess(job.index(request), job.index(git))
+                        self.assertLess(job.index(git), executor)
+                        self.assertLess(job.index(checkout), job.index(dependencies))
+                        # Checkout needs Git. The same signed DB and complete package set
+                        # are used, with non-checkout dependencies deferred until identity passes.
+                        original = f'      - name: {install}\n' \
+                                   f'        run: pacman -Syu --noconfirm --needed git {packages}\n'
+                        execution = execution.replace(git, original, 1).replace(dependencies, '', 1)
+                    else:
+                        self.assertLess(job.index(checkout), job.index('        run: |\n', job.index(checkout) + len(checkout)))
+                execution = execution.replace(
+                    'ref: ${{ github.sha }}',
+                    'ref: ${{ github.event.pull_request.head.sha || github.sha }}',
+                )
+                self.assertEqual(hashlib.sha256(execution.encode()).hexdigest(), expected)
 
 
 class FrontendPairTests(unittest.TestCase):

@@ -352,9 +352,14 @@ inputs. This does not waive final exact-source CI, affected installed checks or
 independent merged distribution admission. Prepared proposals are not delivered
 features and extra agents cannot parallelize a serial acceptance dependency.
 
-Plan automatic producer cost from the current PR base and three-dot diff. A
-metadata-only update can trigger every native job in a code PR. Budget those
-jobs even when their artifacts are unused.
+Run affected local checks and review, then use automatic exact-head Test on
+the Draft PR. Freeze the reviewed native source when packages are needed, then
+dispatch only the required architectures using the [native producer
+procedure](../../packaging/release/README.md#native-architecture-builds-without-a-personal-omarchy-host). Inspect the
+actual archives and matching pair, then run the applicable installed checks.
+Both architectures from the same frozen producer are required for delivery.
+Budget the native jobs actually requested, and keep final PR Test, independent
+development-push Test, source CI and FIRST as separate gates.
 
 Discover each exact-head CI dependency once; retain run/event/attempt/job IDs.
 Follow only that running dependency to all required terminal jobs/steps. Stop
