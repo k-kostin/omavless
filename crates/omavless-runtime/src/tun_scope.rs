@@ -128,8 +128,17 @@ pub(crate) fn device_index(root: &Path, name: &str) -> Result<u64, HostStepError
     if !valid_device(name) {
         return Err(HostStepError::Observation);
     }
-    let path = root.join(name);
-    let before = fs::metadata(&path).map_err(|_| HostStepError::Observation)?;
+    read_device_index(&root.join(name))
+}
+
+/// A sysfs directory entry is already a single child name. It need not use
+/// the narrower syntax reserved for device names taken from configuration.
+pub(crate) fn enumerated_device_index(entry: &fs::DirEntry) -> Result<u64, HostStepError> {
+    read_device_index(&entry.path())
+}
+
+fn read_device_index(path: &Path) -> Result<u64, HostStepError> {
+    let before = fs::metadata(path).map_err(|_| HostStepError::Observation)?;
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
@@ -149,7 +158,7 @@ pub(crate) fn device_index(root: &Path, name: &str) -> Result<u64, HostStepError
         .trim()
         .parse()
         .map_err(|_| HostStepError::Observation)?;
-    let after = fs::metadata(&path).map_err(|_| HostStepError::Observation)?;
+    let after = fs::metadata(path).map_err(|_| HostStepError::Observation)?;
     if index == 0
         || index > u64::from(u32::MAX)
         || before.ino() != after.ino()
@@ -277,17 +286,24 @@ mod tests {
     #[test]
     fn kernel_index_read_is_bounded_and_rejects_symlinks() {
         let root = crate::test_temp::directory("tun-index").unwrap();
-        let dev = root.join("Meta");
+        let dev = root.join("veth+1");
         fs::create_dir(&dev).unwrap();
+        let entry = fs::read_dir(&root).unwrap().next().unwrap().unwrap();
         for invalid in ["0", "-1", "4294967296", "private text", "1\n2"] {
             fs::write(dev.join("ifindex"), invalid).unwrap();
-            assert!(device_index(&root, "Meta").is_err());
+            assert!(enumerated_device_index(&entry).is_err());
         }
         fs::write(dev.join("ifindex"), "17\n").unwrap();
-        assert_eq!(device_index(&root, "Meta").unwrap(), 17);
+        assert_eq!(enumerated_device_index(&entry), Ok(17));
+        assert!(device_index(&root, "veth+1").is_err());
+        let meta = root.join("Meta");
+        fs::create_dir(&meta).unwrap();
+        let valid_file = meta.join("ifindex");
+        fs::write(&valid_file, "17\n").unwrap();
+        assert_eq!(device_index(&root, "Meta"), Ok(17));
         fs::remove_file(dev.join("ifindex")).unwrap();
-        std::os::unix::fs::symlink("/dev/null", dev.join("ifindex")).unwrap();
-        assert!(device_index(&root, "Meta").is_err());
+        std::os::unix::fs::symlink(valid_file, dev.join("ifindex")).unwrap();
+        assert!(enumerated_device_index(&entry).is_err());
         assert!(device_index(&root, "../Meta").is_err());
         fs::remove_dir_all(root).unwrap();
     }

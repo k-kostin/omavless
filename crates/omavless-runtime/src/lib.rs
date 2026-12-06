@@ -3755,7 +3755,8 @@ mod tests {
         connection_details_payload: Option<Value>,
         statistics_off: Option<native_host::StatsOffContext>,
         stop_outcome: Option<core::StopOutcome>,
-        stop_cleanup_unverified: bool,
+        stop_cleanup_unverified: Arc<AtomicBool>,
+        stop_cleanup_pending: bool,
     }
 
     struct BlockingTransport {
@@ -3913,6 +3914,9 @@ mod tests {
             _desired: &DesiredState,
         ) -> std::result::Result<OwnedObservation, HostStepError> {
             self.calls.fetch_add(1, Ordering::Relaxed);
+            if self.stop_cleanup_pending {
+                return Err(HostStepError::Observation);
+            }
             Ok(self.observation)
         }
 
@@ -3957,9 +3961,11 @@ mod tests {
                 tun_count: 0,
                 active_profile_matches: false,
             };
-            if self.stop_cleanup_unverified {
+            if self.stop_cleanup_unverified.load(Ordering::Acquire) {
+                self.stop_cleanup_pending = true;
                 return Err(HostStepError::Stop);
             }
+            self.stop_cleanup_pending = false;
             Ok(())
         }
 
@@ -4252,7 +4258,8 @@ mod tests {
             connection_details_payload: None,
             statistics_off: None,
             stop_outcome: None,
-            stop_cleanup_unverified: false,
+            stop_cleanup_unverified: Arc::default(),
+            stop_cleanup_pending: false,
             on_fresh: None,
             on_start: None,
             on_commit: None,
@@ -6940,7 +6947,8 @@ mod tests {
         let (mut owner, _, calls) = native_owner_fixture(&base);
         let host = owner.batch_coordinator().host_mut();
         host.stop_outcome = Some(core::StopOutcome { graceful });
-        host.stop_cleanup_unverified = unverified;
+        host.stop_cleanup_unverified
+            .store(unverified, Ordering::Release);
         let paths = RuntimePaths::below(&base.join("runtime"));
         let server =
             RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
@@ -7137,11 +7145,12 @@ mod tests {
         let host = owner.batch_coordinator().host_mut();
         let effects = Arc::clone(&host.lifecycle_effects);
         host.stop_outcome = Some(core::StopOutcome { graceful: false });
-        host.stop_cleanup_unverified = true;
+        let cleanup_unverified = Arc::clone(&host.stop_cleanup_unverified);
+        cleanup_unverified.store(true, Ordering::Release);
         let paths = RuntimePaths::below(&base.join("runtime"));
         let server =
             RuntimeServer::bind_with_owner_factory(paths.clone(), move |_| Ok(owner)).unwrap();
-        let worker = thread::spawn(move || server.serve(Some(5)).unwrap());
+        let worker = thread::spawn(move || server.serve(Some(10)).unwrap());
         let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
         let instance = hello["result"]["instanceId"].as_str().unwrap();
         let connected = call_plugin_action(&paths, json!({
@@ -7165,10 +7174,61 @@ mod tests {
             connected["revision"].as_u64().unwrap() + 1
         );
         assert_eq!(effects.load(Ordering::Relaxed), before + 1);
-        assert_eq!(call_plugin_action(&paths, request).unwrap(), rejected);
+        assert_eq!(
+            call_plugin_action(&paths, request.clone()).unwrap(),
+            rejected
+        );
         assert_eq!(effects.load(Ordering::Relaxed), before + 1);
         let status = call(&paths, "runtime.observation", json!({})).unwrap();
         assert_eq!(status["result"]["manualRecoveryRequired"], true);
+        assert_eq!(status["result"]["desired"]["connected"], true);
+
+        // A new Stop writes Off intent, but missing proof still leaves recovery.
+        let residual = call_plugin_action(
+            &paths,
+            json!({
+                "instanceId":instance,"expectedRevision":rejected["revision"],
+                "operationId":"residual-off","action":"disconnect"
+            }),
+        )
+        .unwrap();
+        assert_eq!(residual["error"]["code"], "manual_recovery_required");
+        assert_eq!(residual["error"]["details"], json!({"stopGraceful":false}));
+        assert_eq!(
+            residual["revision"],
+            rejected["revision"].as_u64().unwrap() + 1
+        );
+        let status = call(&paths, "runtime.observation", json!({})).unwrap();
+        assert_eq!(status["result"]["manualRecoveryRequired"], true);
+        assert_eq!(status["result"]["desired"]["connected"], false);
+        assert_eq!(effects.load(Ordering::Relaxed), before + 2);
+
+        // Model a later clean readback without changing the owner or clearing
+        // its pending state. Only the next explicit Stop can verify it.
+        cleanup_unverified.store(false, Ordering::Release);
+        let recovered = call_plugin_action(
+            &paths,
+            json!({
+                "instanceId":instance,"expectedRevision":residual["revision"],
+                "operationId":"verify-off","action":"disconnect"
+            }),
+        )
+        .unwrap();
+        assert_eq!(recovered["ok"], true);
+        assert_eq!(
+            recovered["revision"],
+            residual["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(recovered["result"]["stopGraceful"], false);
+        // Count the clean Stop verification and discard fixture calls.
+        let after = effects.load(Ordering::Relaxed);
+        assert_eq!(after, before + 4);
+        assert_eq!(call_plugin_action(&paths, request).unwrap(), rejected);
+        let status = call(&paths, "runtime.observation", json!({})).unwrap();
+        assert_eq!(status["result"]["manualRecoveryRequired"], false);
+        assert_eq!(status["result"]["desired"]["connected"], false);
+        assert_eq!(status["result"]["lastKnownActual"], "disconnected");
+        assert_eq!(effects.load(Ordering::Relaxed), after);
         worker.join().unwrap();
         fs::remove_dir_all(base).unwrap();
     }
@@ -7191,7 +7251,8 @@ mod tests {
         host.stop_outcome = Some(core::StopOutcome {
             graceful: !unverified,
         });
-        host.stop_cleanup_unverified = unverified;
+        host.stop_cleanup_unverified
+            .store(unverified, Ordering::Release);
         host.on_start = Some(Box::new(move || {
             if start_count.fetch_add(1, Ordering::Relaxed) == 0 && reconnect {
                 return Ok(());
@@ -9539,7 +9600,8 @@ mod tests {
                 connection_details_payload: None,
                 statistics_off: None,
                 stop_outcome: None,
-                stop_cleanup_unverified: false,
+                stop_cleanup_unverified: Arc::default(),
+                stop_cleanup_pending: false,
                 on_fresh: None,
                 on_start: None,
                 on_commit: None,
