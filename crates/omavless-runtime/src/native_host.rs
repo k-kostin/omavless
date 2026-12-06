@@ -1400,6 +1400,16 @@ impl NativeLifecycleHost {
             )
     }
 
+    pub(crate) fn has_proven_inherited_stop(&self) -> bool {
+        self.paths.require_managed_pair
+            && self.managed_stop_fence.is_none()
+            && ManagedStopFence::proves_current_boot(
+                &self.paths.config_directory,
+                &self.paths.proc_root,
+                self.uid,
+            )
+    }
+
     fn stop_unverified(&self) -> bool {
         self.stop_cleanup_pending
             || (self.core.is_none() && self.managed_stop_fence.is_some())
@@ -3166,6 +3176,7 @@ with socket.socket(socket.AF_UNIX) as server:
         let mut successor = NativeLifecycleHost::new(paths, owner.uid).unwrap();
         assert_eq!(successor.connection_preflight_for(&target), Ok(()));
         assert!(successor.inherited_stop());
+        assert!(successor.has_proven_inherited_stop());
         // The old instance has never received explicit Stop. Its child exits
         // and Drop cannot obtain the witness needed to clear the fence.
         fixture_child_exit(&root, &mut owner);
@@ -3182,6 +3193,37 @@ with socket.socket(socket.AF_UNIX) as server:
         assert!(successor.last_owned_stop().is_none());
         assert!(root.join("config/managed-stop.pending").is_file());
         drop(successor);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_safe_inherited_fence_for_the_current_boot_proves_a_startup_blocker() {
+        let (root, owner) = forced_stop_fixture();
+        let fence = root.join("config/managed-stop.pending");
+        let boot = root.join("proc/sys/kernel/random/boot_id");
+        let original_boot = fs::read(&boot).unwrap();
+        let mut successor =
+            NativeLifecycleHost::new(managed_restart_paths(&root), owner.uid).unwrap();
+        assert!(!owner.has_proven_inherited_stop());
+        assert!(successor.has_proven_inherited_stop());
+
+        successor.paths.require_managed_pair = false;
+        assert!(!successor.has_proven_inherited_stop());
+        successor.paths.require_managed_pair = true;
+
+        fs::write(&boot, b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n").unwrap();
+        assert!(!successor.has_proven_inherited_stop());
+        fs::remove_file(&boot).unwrap();
+        assert!(successor.inherited_stop());
+        assert!(!successor.has_proven_inherited_stop());
+
+        fs::write(&boot, original_boot).unwrap();
+        fs::set_permissions(&fence, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(successor.inherited_stop());
+        assert!(!successor.has_proven_inherited_stop());
+        fs::remove_file(&fence).unwrap();
+        assert!(!successor.has_proven_inherited_stop());
+        drop((successor, owner));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -35,6 +35,13 @@ impl ManagedStopFence {
         }
     }
 
+    pub(crate) fn proves_current_boot(directory: &Path, proc_root: &Path, uid: u32) -> bool {
+        matches!(
+            (read_fence(&directory.join(FILE), uid), boot_id(proc_root)),
+            (Ok(Some(record)), Some(current)) if record.boot == current
+        )
+    }
+
     pub(crate) fn arm(directory: &Path, proc_root: &Path, uid: u32) -> Result<Self, ()> {
         let path = directory.join(FILE);
         let boot = boot_id(proc_root).ok_or(())?;

@@ -67,6 +67,17 @@ pub enum ProductionOwnerError {
     HostUnavailable,
     RecoveryFailed,
     ManualRecoveryRequired,
+    ManagedStopRecoveryRequired,
+}
+
+impl ProductionOwnerError {
+    pub(crate) fn with_proven_managed_stop_fence(self, proven: bool) -> Self {
+        if proven && self == Self::ManualRecoveryRequired {
+            Self::ManagedStopRecoveryRequired
+        } else {
+            self
+        }
+    }
 }
 
 impl fmt::Display for ProductionOwnerError {
@@ -77,6 +88,7 @@ impl fmt::Display for ProductionOwnerError {
             Self::HostUnavailable => "Native runtime host is unavailable",
             Self::RecoveryFailed => "Native runtime startup recovery failed",
             Self::ManualRecoveryRequired => "Manual recovery is required",
+            Self::ManagedStopRecoveryRequired => "Manual recovery is required for the managed Stop",
         })
     }
 }
@@ -1435,12 +1447,17 @@ impl ProductionNativeOwner<NativeLifecycleHost> {
         let host_paths = NativeHostPaths::current(&runtime_paths.directory)
             .map_err(|_| ProductionOwnerError::HostUnavailable)?;
         let store_path = host_paths.store.clone();
+        let ordinary_daemon = matches!(&image, CloseImageSelection::Direct);
         let host = NativeLifecycleHost::new_with_image_selection(host_paths, uid, image)
             .map_err(|_| ProductionOwnerError::HostUnavailable)?;
         host.cleanup_probe_orphans()
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)?;
+        // Capture the existing blocker under the ordinary owner and startup
+        // receipt gates, while the migration lease is still held.
+        let proven_fence = ordinary_daemon && host.has_proven_inherited_stop();
         let mut owner =
-            Self::initialize_locked(host, desired_paths, &store_path, cutover_paths, uid, lock)?;
+            Self::initialize_locked(host, desired_paths, &store_path, cutover_paths, uid, lock)
+                .map_err(|error| error.with_proven_managed_stop_fence(proven_fence))?;
         owner.login_ready = crate::login_activation::startup_configuration_available();
         #[cfg(feature = "t4-manager-actor-service")]
         {

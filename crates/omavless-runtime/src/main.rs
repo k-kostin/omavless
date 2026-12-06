@@ -41,6 +41,7 @@ enum CliError {
     #[cfg(feature = "tui")]
     Terminal(&'static str),
     Message(String),
+    DaemonStartup(RuntimeError),
     DesktopCancelled,
     ActionOutcomeUnknown,
     SemanticOutcomeUnknown,
@@ -921,8 +922,9 @@ fn run() -> Result<(), CliError> {
         let stop = Arc::new(AtomicBool::new(false));
         flag::register(SIGINT, Arc::clone(&stop)).map_err(|_| "Signal setup failed")?;
         flag::register(SIGTERM, Arc::clone(&stop)).map_err(|_| "Signal setup failed")?;
-        return RuntimeServer::bind_current(paths)
-            .and_then(|server| server.serve_until(&stop))
+        let server = RuntimeServer::bind_current(paths).map_err(CliError::DaemonStartup)?;
+        return server
+            .serve_until(&stop)
             .map_err(|error| CliError::Message(error.to_string()));
     }
     if arguments == ["doctor"] {
@@ -1092,6 +1094,10 @@ fn main() -> ExitCode {
         Err(CliError::ActionNotAdmitted) => {
             eprintln!("OmaVLESS action was not submitted; review the input before retrying");
             ExitCode::from(74)
+        }
+        Err(CliError::DaemonStartup(error)) => {
+            eprintln!("{error}");
+            ExitCode::from(error.daemon_start_exit_status())
         }
         Err(CliError::Message(message)) => {
             eprintln!("{message}");

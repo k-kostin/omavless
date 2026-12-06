@@ -223,6 +223,7 @@ pub enum RuntimeError {
     PermissionDenied,
     Protocol,
     NativeOwnerUnavailable,
+    ManagedStopRecoveryRequired,
     Io,
 }
 
@@ -235,12 +236,27 @@ impl fmt::Display for RuntimeError {
             Self::PermissionDenied => "OmaVLESS runtime peer is not permitted",
             Self::Protocol => "OmaVLESS control exchange is invalid",
             Self::NativeOwnerUnavailable => "OmaVLESS native owner is unavailable",
+            Self::ManagedStopRecoveryRequired => {
+                "OmaVLESS requires manual recovery after an unverified managed Stop"
+            }
             Self::Io => "OmaVLESS runtime I/O failed",
         })
     }
 }
 
 impl std::error::Error for RuntimeError {}
+
+impl RuntimeError {
+    /// Exit status for an ordinary daemon that failed before serving.
+    /// The installed user unit suppresses automatic retries for status 78.
+    pub const fn daemon_start_exit_status(self) -> u8 {
+        if matches!(self, Self::ManagedStopRecoveryRequired) {
+            78
+        } else {
+            2
+        }
+    }
+}
 
 pub type Result<T> = std::result::Result<T, RuntimeError>;
 
@@ -1779,6 +1795,9 @@ impl RuntimeServer {
                 subscription_transport::HttpsSubscriptionTransport::new(),
             ),
             Err(production_owner::ProductionOwnerError::OwnershipUnavailable) => {}
+            Err(production_owner::ProductionOwnerError::ManagedStopRecoveryRequired) => {
+                return Err(RuntimeError::ManagedStopRecoveryRequired);
+            }
             Err(_) => return Err(RuntimeError::NativeOwnerUnavailable),
         }
         Ok(server)
@@ -13361,15 +13380,71 @@ mod tests {
     fn owner_constructor_failure_aborts_and_removes_socket() {
         let base = temporary_base("native-constructor-failure");
         let paths = RuntimePaths::below(&base);
-        let result = RuntimeServer::bind_with_owner_factory::<FakeHost, _>(paths.clone(), |_| {
-            Err(production_owner::ProductionOwnerError::HostUnavailable)
-        });
-        assert!(matches!(result, Err(RuntimeError::NativeOwnerUnavailable)));
-        assert!(!paths.socket.exists());
+        use production_owner::ProductionOwnerError as OwnerError;
+
+        for (error, proven_fence) in [
+            (OwnerError::HostUnavailable, true),
+            (OwnerError::Busy, true),
+            (OwnerError::RecoveryFailed, true),
+            (OwnerError::ManualRecoveryRequired, false),
+        ] {
+            let result =
+                RuntimeServer::bind_with_owner_factory::<FakeHost, _>(paths.clone(), |_| {
+                    Err(error.with_proven_managed_stop_fence(proven_fence))
+                });
+            assert_eq!(result.err(), Some(RuntimeError::NativeOwnerUnavailable));
+            assert!(!paths.socket.exists());
+        }
 
         let server = RuntimeServer::bind(paths.clone()).unwrap();
         drop(server);
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn managed_stop_startup_exit_status_uses_runtime_mapper() {
+        const CHILD: &str = "OMAVLESS_MANAGED_STOP_EXIT_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let base = temporary_base("managed-stop-exit");
+            let paths = RuntimePaths::below(&base);
+            let result =
+                RuntimeServer::bind_with_owner_factory::<FakeHost, _>(paths.clone(), |_| {
+                    Err(
+                        production_owner::ProductionOwnerError::ManualRecoveryRequired
+                            .with_proven_managed_stop_fence(true),
+                    )
+                });
+            let error = result.err().unwrap();
+            assert_eq!(error, RuntimeError::ManagedStopRecoveryRequired);
+            assert!(!paths.socket.exists());
+            let server = RuntimeServer::bind(paths).unwrap();
+            drop(server);
+            fs::remove_dir_all(base).unwrap();
+            use std::io::Write as _;
+            writeln!(std::io::stderr().lock(), "{error}").unwrap();
+            std::process::exit(i32::from(error.daemon_start_exit_status()));
+        }
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::managed_stop_startup_exit_status_uses_runtime_mapper",
+                "--test-threads",
+                "1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(78));
+        assert_eq!(
+            output.stderr,
+            b"OmaVLESS requires manual recovery after an unverified managed Stop\n"
+        );
+        assert_eq!(
+            RuntimeError::NativeOwnerUnavailable.daemon_start_exit_status(),
+            2
+        );
+        assert_eq!(RuntimeError::AlreadyRunning.daemon_start_exit_status(), 2);
     }
 
     #[test]

@@ -717,7 +717,8 @@ requires a fresh status check before another action, never an automatic retry.
 
 A completed Disconnect that reaped an owned process group includes the
 optional boolean `stopGraceful` in the direct and paired frontend success
-result. It records whether the runtime had to force the group to stop.
+result. True identifies a successful graceful exit initiated by this Stop.
+False also covers a child that exited before Stop or ended abnormally.
 If cleanup is unverified after reaping, the response remains
 `manual_recovery_required` and may include `error.details.stopGraceful`.
 The written Off intent advances the revision and the same operation replays
@@ -741,6 +742,11 @@ ordinary Disconnect is available after reviewing the committed connection.
 The panel retains the original Connect to reconcile a lost reply.
 For addressed Disconnect, CLI exit 74 reports refusal before submission and
 exit 73 reports a lost or invalid acknowledgement.
+
+When a verified same-boot managed Stop fence blocks ordinary daemon startup,
+the daemon exits with status 78. The packaged user unit keeps the failure
+visible and skips automatic restarts for this status. The fence remains in
+place, and other startup failures keep their existing restart policy.
 
 ### Fresh local runtime observation (v1)
 
