@@ -74,12 +74,19 @@ no permissive fallback. Cross-UID denial needs an actual attended host test.
 
 ## Startup, stop and recovery
 
-Startup must refuse any inherited/systemd-stored FD, persisted journal record,
-staging record or unknown pre-existing lease/socket state. It must **not**
-silently unlink a stale socket merely to start. Those states need inspection
-and explicit recovery, not replay of a previous user's DNS request. Even an
-apparently clean inherited FD is not a new lease. Closing the child's inherited
-descriptor is not removal of the manager's retained descriptor.
+Startup refuses inherited or systemd-stored FDs, persisted or staging journal
+records, active leases, and unknown socket state. Those states require explicit
+recovery. A retained descriptor requires inspection of prior custody. Closing
+a child descriptor leaves the manager's retained descriptor in place.
+
+An admitted root broker may rebind the fixed `/run/omavless-dns/control.sock`
+after an idle stop. It holds the journal lock and confirms an empty journal
+and FD store. The existing node must be a root-owned, single-link 0660 socket
+with the enrolled user's exact ACL. Two nonblocking Seqpacket probes must both
+return `ECONNREFUSED`, with root authority, fixed ancestors, empty custody and
+the socket identity and ACL rechecked before unlinking. An ambiguous result
+refuses startup. The ALPM guard continues to refuse upgrades and removals
+while a socket remains.
 
 `READY=1` is sent only after root admission, journal admission, verified empty
 FD store, listener creation and exact ACL readback. It means broker availability,
