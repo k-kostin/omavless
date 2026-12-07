@@ -59,6 +59,8 @@ for(const [label,digest] of removalIdentities){
 // Keep the exact previous installed development pair removable for rollback;
 // this is not generic admission for another 0.9.9 rebuild.
 if(selectedVersion==='0.9.9-1')for(const [arch,digest] of [
+ ['x86_64','164d310cd4a4e1701bae4c6a3688f9a9bafdd116b1faf48ba71ee04c925d9940'],
+ ['aarch64','7fdea50ce33eb96f08f22894924a198e6c4e50959121e2740b260f0e34636157'],
  ['x86_64','5f30258f9c7e9195000ef820649a37407408c1ddff90d4389c3bca9052f225bd'],
  ['aarch64','250a7ef8c3d7e3c920dcef67547440651ec05037d2b984e35bfb110b2fe5f27c'],
  ['x86_64','024b898c958e4cc0e4f102723c1316a611d424b671ea04c89733dfba067c32cd'],
@@ -460,6 +462,8 @@ for(const [arch,identity] of Object.entries(selected.identities)){
  }
 }
 if(selectedVersion==='0.9.9-1')for(const [arch,digest] of [
+ ['x86_64','fe5922b7d89beb298a2853fd3690e00c0038ff5b18bcbc6167f8f1e14c870007'],
+ ['aarch64','d1bc7e9e15e7b6eb97dad8d84970366edffc5934098148eaf4e89b4f351367b0'],
  ['x86_64','7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a'],
  ['aarch64','4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8'],
 ]){

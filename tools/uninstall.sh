@@ -476,8 +476,7 @@ hello_fence() {
   local hello
   hello=$(timeout 8 /usr/bin/omavless hello) || return 1
   [[ ${#hello} -le 65536 ]] || return 1
-  # Only non-secret protocol fence fields reach argv. Full Quit independently
-  # authenticates the service peer and verifies this exact original revision.
+  # Full Quit authenticates the peer and checks this revision.
   printf '%s' "$hello" | jq -er '
     select(.ok == true and .result.version == 1 and .result.runtimeOwnership == true
       and (.result.instanceId | type == "string" and length > 0 and length <= 128
@@ -486,8 +485,7 @@ hello_fence() {
     | [.result.instanceId, (.revision | tostring)] | @tsv'
 }
 native_shutdown() {
-  # Native Quit also calls Omarchy to disable/verify the widget; the existing
-  # installed binary inherits this child-only locale for those subprocesses.
+  # Use a UTF-8 locale for Native Quit's Omarchy calls.
   if [[ ${guided:-false} != true || ! -t 2 ]]; then LC_ALL=C.UTF-8 /usr/bin/omavless "$@"; return; fi
   local output child result frame=0
   output=$(mktemp "$stage_directory/.shutdown.XXXXXXXX") || return 1
@@ -567,6 +565,7 @@ check_supported_installation() {
     if [[ "$app" == 'omavless 0.9.9-1' ]]; then
       # Exact inspected 0.9.9 ELFs.
       case "${digest%% *}" in
+        268c5395cb88bb863b1020e6b2e84e4eb386b89d6111441f0593107e1c54a95e|4fda8d5a08547be80d283303bb4c60c38b9c40c41e4f61bffd1ce8f5ac62f29d) ;;
         164d310cd4a4e1701bae4c6a3688f9a9bafdd116b1faf48ba71ee04c925d9940|7fdea50ce33eb96f08f22894924a198e6c4e50959121e2740b260f0e34636157) ;;
         5f30258f9c7e9195000ef820649a37407408c1ddff90d4389c3bca9052f225bd|250a7ef8c3d7e3c920dcef67547440651ec05037d2b984e35bfb110b2fe5f27c) ;;
         024b898c958e4cc0e4f102723c1316a611d424b671ea04c89733dfba067c32cd|1dca7d937a9a13e3dc8d9b34ddb1b07bc02345e4ff7f98b041204129b053fad5) ;;
@@ -700,9 +699,9 @@ check_dns_programs() {
   [[ $(sha256sum /usr/lib/omavless-dns/package-guard) == '624c08b458afd1dd48f6a16ef36e80d97027ee1062e0a7c8fa4ef0239fa89b03  /usr/lib/omavless-dns/package-guard' ]] || refuse
   hash=$(sha256sum /usr/lib/omavless-dns/omavless-dns-broker)
   if [[ "$dns_identity" == 'omavless-dns 0.9.9-1' ]]; then
-    # The inspected a128524e, 5281e02f and 6dac9b82 pairs retain these exact ee209338 broker bytes.
-    # Its changed source receipt does not broaden executable admission.
+    # Exact inspected 0.9.9 brokers.
     case "${hash%% *}" in
+      e8ffd8a24a2d37b2d1dcad51a529537c2aa23f0053287346e5cff4a87acd0718|2aefed33a4e76b345d2f0b6c2ff38b69573d69967e29e38896859760abb2bdb9) ;;
       fe5922b7d89beb298a2853fd3690e00c0038ff5b18bcbc6167f8f1e14c870007|d1bc7e9e15e7b6eb97dad8d84970366edffc5934098148eaf4e89b4f351367b0) ;;
       7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a|4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8) ;;
       50f4a046677ca8fe2cb7af58af2b536caba7dfc04ddebc1dbc23a3ac30f7d0c5|62a5f8ab13c8fcdce56a8290147dce4ebfe911cf3572e656c45d10785d5778b9) ;;
