@@ -171,7 +171,7 @@ class PairInventoryTests(unittest.TestCase):
         app = json.loads((ROOT / 'plugin/runtime-release.json').read_text())
         dns = json.loads((ROOT / 'plugin/dns-release.json').read_text())
         self.assertEqual(metadata['schemaVersion'], 2)
-        self.assertEqual(metadata['sourceCommit'], '5042ed6493abdcc02a00378ae57feef6e20e307c')
+        self.assertEqual(metadata['sourceCommit'], '6d81470cd6490f45e251ebd88417d95eb4c673f3')
         self.assertIs(metadata['updatePair'], True)
         self.assertEqual(set(metadata['identities']), {'x86_64', 'aarch64'})
         for arch in ('x86_64', 'aarch64'):
@@ -190,7 +190,8 @@ class PairInventoryTests(unittest.TestCase):
             for source in ('5281e02fb89b61e39859b0d4085d34599b848c1c',
                            '81b6de529ee30954232c18bff5c2379292775300',
                            'a43798f78f9a3c3fad04b42fe6b8f4038c1474b5',
-                           'b38dadb90fef7e0402d3d7e47a826fc591da1a7c'):
+                           'b38dadb90fef7e0402d3d7e47a826fc591da1a7c',
+                           '5042ed6493abdcc02a00378ae57feef6e20e307c'):
                 previous = subprocess.run(['/bin/bash', '-c',
                     'source "$1"; _omavless_pair_pins "$2" "$3"',
                     'fixture', str(INSPECTOR), source, arch],
