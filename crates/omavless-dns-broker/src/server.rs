@@ -5,17 +5,15 @@ use crate::{
     journal::Journal,
     transaction::{Lease, Outcome},
 };
-use omavless_dns_channel::{Error as ChannelError, Listener, Response, Session};
+use omavless_dns_channel::{Error as ChannelError, Response, Session};
 use omavless_dns_resolved::ManagedResolved;
 use omavless_dns_retention::Retention;
 use omavless_dns_tun::HeldTun;
 use std::{
     fmt,
-    path::Path,
     time::{Duration, Instant},
 };
 
-const SOCKET: &str = "/run/omavless-dns/control.sock";
 pub(crate) fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(30)
 }
@@ -50,8 +48,15 @@ pub fn serve() -> Result<(), Error> {
         .set_deadline(until)
         .map_err(|_| Error::Unavailable)?;
     fresh_retention(&context, until)?;
-    let listener = Listener::bind(Path::new(SOCKET), context.enrolled_uid())
-        .map_err(|_| Error::Unavailable)?;
+    let listener = crate::access::bind_idle(&context, || {
+        if journal.requires_recovery() || journal.phase().is_some() {
+            return Err(crate::access::Error);
+        }
+        fresh_retention(&context, until)
+            .map(|_| ())
+            .map_err(|_| crate::access::Error)
+    })
+    .map_err(|_| Error::Unavailable)?;
     let access =
         crate::access::SocketAccess::grant(&context).map_err(|_| Error::AdmissionRefused)?;
     context.notify_ready().map_err(|_| Error::Unavailable)?;

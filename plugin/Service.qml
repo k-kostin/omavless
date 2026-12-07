@@ -21,12 +21,12 @@ Item {
   property bool nativeOwner: false
   property bool nativeQuitPending: false
   readonly property bool nativeQuitting: nativeQuitPending || nativeQuitProcess.running
-  property bool nativeQuitFailed: false
+  property string nativeQuitFeedback: ""
   function quitNativeApplication() {
     if (!nativeCanStop || nativeEditorRunning || nativeImportBusy) return false
     var context = nativeSnapshot && !nativeSnapshotFailed ? nativeSnapshot : nativeObservation
     var operation = "quit-" + Date.now().toString(36) + "-" + (++_nativeOperationSerial).toString(36)
-    nativeQuitFailed = false
+    nativeQuitFeedback = ""
     // Process.running becomes true asynchronously. Seal UI admission before
     // scheduling the child, not only after Quickshell reports it running.
     nativeQuitPending = true
@@ -35,17 +35,25 @@ Item {
     nativeQuitProcess.running = true
     return true
   }
+  function finishNativeQuit(code) {
+    nativeQuitFeedback = code === 0 ? "" : code === 75 ? "native.quit.busy"
+      : code === 73 ? "native.quit.unknown" : "native.quit.failed"
+    nativeQuitPending = false
+    if (code === 73) {
+      nativeAvailabilityGeneration++
+      nativeSnapshotFailed = true
+      nativeObservation = null
+      refreshAfterChange()
+    }
+    if (code !== 0) refreshNativeObservation()
+  }
   Process {
     id: nativeQuitProcess
     // No short watchdog: normal host authorization can require human input.
     // The native command disables the frontend only after verified shutdown.
     stdout: StdioCollector { waitForEnd: true }
     stderr: StdioCollector { waitForEnd: true }
-    onExited: function(code) {
-      root.nativeQuitFailed = code !== 0
-      root.nativeQuitPending = false
-      if (code !== 0) root.refreshNativeObservation()
-    }
+    onExited: function(code) { root.finishNativeQuit(code) }
   }
   property var nativeTestResult: null
   property string nativeTestStatus: ""

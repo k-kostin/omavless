@@ -394,12 +394,31 @@ fn published098(source: &str, arch: &str) -> Result<PublishedPair> {
     Ok(pair)
 }
 
-fn predecessor098_at(
+#[derive(Clone, Copy)]
+struct PairTarget<'a> {
+    source: &'a str,
+    version: &'a str,
+}
+
+fn qualify_pair_predecessor<'a>(
+    source: &str,
+    target: Option<PairTarget<'a>>,
+) -> Result<(&'a str, bool)> {
+    if let Some(target) = target.filter(|target| target.source == source) {
+        return Ok((target.version, true));
+    }
+    if PUBLIC_098_SOURCES.contains(&source) {
+        return Ok(("0.9.8", false));
+    }
+    Err(Blocker::Predecessor)
+}
+
+fn pair_predecessor_at(
     receipt: &Path,
     binary: &Path,
     owner: u32,
     arch: &str,
-    target: Option<&str>,
+    target: Option<PairTarget<'_>>,
 ) -> Result<()> {
     let mut captured =
         Captured::read(receipt, owner, 0o644, 4096).map_err(|_| Blocker::Predecessor)?;
@@ -407,11 +426,11 @@ fn predecessor098_at(
     let source = text
         .lines()
         .find_map(|line| line.strip_prefix("sourceCommit="))
-        .filter(|source| PUBLIC_098_SOURCES.contains(source) || Some(*source) == target)
         .ok_or(Blocker::Predecessor)?;
-    let digest = package_phase::app_identity(&captured.bytes, arch, source, "0.9.8")
+    let (version, same_target) = qualify_pair_predecessor(source, target)?;
+    let digest = package_phase::app_identity(&captured.bytes, arch, source, version)
         .map_err(|_| Blocker::Predecessor)?;
-    let expected = if Some(source) == target {
+    let expected = if same_target {
         package_phase::running_digest()?
     } else {
         published098(source, arch)?.app_sha
@@ -424,8 +443,8 @@ fn predecessor098_at(
     captured.recheck().map_err(|_| Blocker::Predecessor)
 }
 
-fn predecessor098(target: &str) -> Result<()> {
-    predecessor098_at(
+fn pair_predecessor(target: PairTarget<'_>) -> Result<()> {
+    pair_predecessor_at(
         Path::new("/usr/share/doc/omavless/build-identity.txt"),
         Path::new("/usr/bin/omavless"),
         0,
@@ -898,12 +917,12 @@ pub(crate) fn acquire_current() -> Result<UpgradeContext> {
     acquire_current_for(None)
 }
 
-fn acquire_current_for(target098: Option<&str>) -> Result<UpgradeContext> {
+fn acquire_current_for(target: Option<PairTarget<'_>>) -> Result<UpgradeContext> {
     crate::cutover_activation::environment::with_current(|| {
         let uid = Uid::current().as_raw();
         let scope = Scope::current(uid)?;
-        if let Some(target) = target098 {
-            predecessor098(target)?;
+        if let Some(target) = target {
+            pair_predecessor(target)?;
         } else {
             predecessor()?;
         }
@@ -913,13 +932,13 @@ fn acquire_current_for(target098: Option<&str>) -> Result<UpgradeContext> {
         observer
             .verify_native_empty()
             .map_err(|_| Blocker::HostAdmissionUnavailable)?;
-        let mut context = UpgradeContext::acquire(scope, uid, observed_units, target098.is_some())?;
+        let mut context = UpgradeContext::acquire(scope, uid, observed_units, target.is_some())?;
         observer
             .verify_native_empty()
             .map_err(|_| Blocker::HostAdmissionUnavailable)?;
         context.recheck()?;
-        if let Some(target) = target098 {
-            predecessor098(target)?;
+        if let Some(target) = target {
+            pair_predecessor(target)?;
         } else {
             predecessor()?;
         }

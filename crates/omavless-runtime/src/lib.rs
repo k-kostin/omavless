@@ -6112,7 +6112,14 @@ mod tests {
         let baseline = calls.load(Ordering::Relaxed);
         {
             let _admitted = server.quit_gate.read().unwrap();
-            assert_eq!(server.dispatch(&request).unwrap()["error"]["code"], "busy");
+            let response = server.dispatch(&request).unwrap();
+            assert_eq!(response["error"]["code"], "busy");
+            assert_eq!(
+                response["error"]["details"],
+                json!({"quitAdmission":"not_admitted"})
+            );
+            assert!(!server.quit_requested.load(Ordering::Acquire));
+            assert_eq!(calls.load(Ordering::Relaxed), baseline);
         }
         for (field, value, code) in [
             ("instanceId", json!("previous"), "daemon_restarting"),
@@ -6125,7 +6132,21 @@ mod tests {
             assert!(!server.quit_requested.load(Ordering::Acquire));
         }
         assert_eq!(calls.load(Ordering::Relaxed), baseline);
-        let response = server.dispatch(&request).unwrap();
+        let response = std::thread::scope(|scope| {
+            let gate = server.quit_gate.read().unwrap();
+            let (started, ready) = std::sync::mpsc::sync_channel(0);
+            let server = &server;
+            let request = &request;
+            let request = scope.spawn(move || {
+                started.send(()).unwrap();
+                server.dispatch(request).unwrap()
+            });
+            ready.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            assert_eq!(calls.load(Ordering::Relaxed), baseline);
+            drop(gate);
+            request.join().unwrap()
+        });
         assert_eq!(response["ok"], true, "{response}");
         assert_eq!(response["result"]["runtimeStopping"], true);
         assert!(server.quit_requested.load(Ordering::Acquire));

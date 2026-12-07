@@ -46,6 +46,8 @@ const QUIT_WAIT: Duration = Duration::from_secs(120);
 pub enum FullQuitError {
     InvalidArgument,
     PreconditionsFailed,
+    AdmissionBusy,
+    RequestOutcomeUnknown,
     RequestFailed,
     ShutdownNotVerified,
     RuntimeDisableFailed,
@@ -57,6 +59,12 @@ impl fmt::Display for FullQuitError {
         formatter.write_str(match self {
             Self::InvalidArgument => "OmaVLESS quit arguments are invalid",
             Self::PreconditionsFailed => "OmaVLESS quit host preconditions failed",
+            Self::AdmissionBusy => {
+                "OmaVLESS is handling another request; this shutdown request was not admitted"
+            }
+            Self::RequestOutcomeUnknown => {
+                "OmaVLESS shutdown outcome is unknown; inspect runtime state"
+            }
             Self::RequestFailed => "OmaVLESS quit was not confirmed; refresh runtime state",
             Self::ShutdownNotVerified => {
                 "OmaVLESS shutdown could not be verified; plugin remains enabled"
@@ -291,16 +299,21 @@ impl Host for InstalledHost {
             json!({"instanceId":instance,"expectedRevision":revision,"operationId":operation}),
             QUIT_WAIT,
         )
-        .map_err(|_| FullQuitError::RequestFailed)?;
+        .map_err(|_| FullQuitError::RequestOutcomeUnknown)?;
+        if omavless_control_protocol::is_quit_admission_busy(&response["error"]) {
+            return Err(FullQuitError::AdmissionBusy);
+        }
+        if response["ok"] != true {
+            return Err(FullQuitError::RequestFailed);
+        }
         let result = &response["result"];
-        if response["ok"] != true
-            || result["schemaVersion"] != 1
+        if result["schemaVersion"] != 1
             || result["instanceId"] != instance
             || result["operationId"] != operation
             || result["disconnected"] != true
             || result["runtimeStopping"] != true
         {
-            return Err(FullQuitError::RequestFailed);
+            return Err(FullQuitError::RequestOutcomeUnknown);
         }
         Ok(())
     }
@@ -445,6 +458,67 @@ mod tests {
         "disable-plugin",
         "plugin-disabled",
     ];
+
+    #[test]
+    fn full_quit_distinguishes_admission_busy_late_refusal_and_transport_unknown() {
+        use omavless_control_protocol::{
+            FrameKind, StableErrorCode, decode_request, encode_response, error_response,
+            quit_admission_busy_response, read_unary_frame, success_response, write_unary_frame,
+        };
+
+        for (case, expected) in [
+            ("admission-busy", Err(FullQuitError::AdmissionBusy)),
+            ("late-busy", Err(FullQuitError::RequestFailed)),
+            ("unproven-busy", Err(FullQuitError::RequestFailed)),
+            ("lost-response", Err(FullQuitError::RequestOutcomeUnknown)),
+            ("invalid-ack", Err(FullQuitError::RequestOutcomeUnknown)),
+            ("success", Ok(())),
+        ] {
+            let (client, mut server) = UnixStream::pair().unwrap();
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(move || {
+                    let request = decode_request(
+                        &read_unary_frame(&mut server, FrameKind::Request).unwrap(),
+                    ).unwrap();
+                    assert_eq!(request["method"], "runtime.quit");
+                    assert_eq!(request["params"]["operationId"], "operation");
+                    let id = request["id"].as_str().unwrap();
+                    let result = match case {
+                        "admission-busy" => quit_admission_busy_response(id).unwrap(),
+                        "late-busy" => error_response(id, 7, StableErrorCode::Busy, true, None).unwrap(),
+                        "unproven-busy" => error_response(
+                            id, 0, StableErrorCode::Busy, false,
+                            Some(json!({"quitAdmission":"not_admitted"})),
+                        ).unwrap(),
+                        "lost-response" => return,
+                        "invalid-ack" => success_response(id, 7, json!({
+                            "schemaVersion":1, "instanceId":"different-instance", "operationId":"operation",
+                            "disconnected":true, "runtimeStopping":true,
+                        })).unwrap(),
+                        "success" => success_response(id, 7, json!({
+                            "schemaVersion":1, "instanceId":"instance", "operationId":"operation",
+                            "disconnected":true, "runtimeStopping":true,
+                        })).unwrap(),
+                        _ => unreachable!(),
+                    };
+                    let frame = encode_response(&result).unwrap();
+                    write_unary_frame(&mut server, &frame, FrameKind::Response).unwrap();
+                });
+                let mut host = InstalledHost {
+                    paths: RuntimePaths::below(Path::new("/unused/quit-transport-test")),
+                    stream: Some(client),
+                    owner_lock: None,
+                };
+                assert_eq!(
+                    host.request_shutdown("instance", 7, "operation"),
+                    expected,
+                    "{case}"
+                );
+                assert!(host.stream.is_none());
+                worker.join().unwrap();
+            });
+        }
+    }
 
     #[test]
     fn full_quit_orders_verified_shutdown_before_plugin_hide() {
@@ -600,6 +674,8 @@ mod tests {
         for error in [
             FullQuitError::InvalidArgument,
             FullQuitError::PreconditionsFailed,
+            FullQuitError::AdmissionBusy,
+            FullQuitError::RequestOutcomeUnknown,
             FullQuitError::RequestFailed,
             FullQuitError::ShutdownNotVerified,
             FullQuitError::RuntimeDisableFailed,

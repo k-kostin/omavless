@@ -47,6 +47,7 @@ enum CliError {
     SemanticOutcomeUnknown,
     PreservationOutcomeUnknown,
     ActionNotAdmitted,
+    QuitAdmissionBusy,
     LoginSkip,
     LoginFailure(String),
 }
@@ -556,7 +557,7 @@ fn run() -> Result<(), CliError> {
         );
         #[cfg(feature = "setup-upgrade082")]
         println!(
-            "  setup update-pair                stopped public 0.9.8 pair; stdin metadata, tty consent"
+            "  setup update-pair                stopped published predecessor or exact target; stdin metadata, tty consent"
         );
         println!(
             "  store-compatibility              read-only native store check and recovery guidance"
@@ -853,8 +854,12 @@ fn run() -> Result<(), CliError> {
             .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|value| value.parse::<u64>().ok())
             .ok_or("Invalid OmaVLESS quit command")?;
-        omavless_runtime::full_quit::run(instance, revision, operation)
-            .map_err(|error| CliError::Message(error.to_string()))?;
+        use omavless_runtime::full_quit::{self, FullQuitError};
+        full_quit::run(instance, revision, operation).map_err(|error| match error {
+            FullQuitError::AdmissionBusy => CliError::QuitAdmissionBusy,
+            FullQuitError::RequestOutcomeUnknown => CliError::SemanticOutcomeUnknown,
+            _ => CliError::Message(error.to_string()),
+        })?;
         println!(
             "{}",
             json!({"schemaVersion":1,"shutdown":true,"pluginDisabled":true})
@@ -1094,6 +1099,13 @@ fn main() -> ExitCode {
         Err(CliError::ActionNotAdmitted) => {
             eprintln!("OmaVLESS action was not submitted; review the input before retrying");
             ExitCode::from(74)
+        }
+        Err(CliError::QuitAdmissionBusy) => {
+            eprintln!(
+                "{}",
+                omavless_runtime::full_quit::FullQuitError::AdmissionBusy
+            );
+            ExitCode::from(75)
         }
         Err(CliError::DaemonStartup(error)) => {
             eprintln!("{error}");

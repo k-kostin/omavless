@@ -5,7 +5,12 @@
 //! not fsetxattr on the listener's sockfs descriptor. Root/CAP administrators are
 //! outside the ordinary enrolled-user threat model. No unsafe code is required.
 use crate::admission::RootContext;
-use rustix::fs::{XattrFlags, lgetxattr, lsetxattr};
+use omavless_dns_channel::Listener;
+use rustix::{
+    fs::{XattrFlags, lgetxattr, lsetxattr},
+    io::Errno,
+    net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
+};
 use std::{fmt, fs, os::unix::fs::MetadataExt, path::Path};
 
 const SOCKET: &str = "/run/omavless-dns/control.sock";
@@ -44,6 +49,60 @@ impl SocketAccess {
     pub(crate) fn recheck(&self) -> Result<(), Error> {
         fixed_ancestors()?;
         verify(Path::new(SOCKET), 0, self.uid, self.identity)
+    }
+}
+
+/// The server calls this with the journal lock held after empty journal and
+/// empty FD-store admission. Revalidate that custody before removing an inode.
+pub(crate) fn bind_idle(
+    context: &RootContext,
+    mut recheck_empty: impl FnMut() -> Result<(), Error>,
+) -> Result<Listener, Error> {
+    fixed_ancestors()?;
+    bind_idle_at(Path::new(SOCKET), 0, context.enrolled_uid(), || {
+        recheck_empty()?;
+        fixed_ancestors()?;
+        context.recheck().map_err(|_| Error)
+    })
+}
+
+fn bind_idle_at(
+    path: &Path,
+    owner: u32,
+    uid: u32,
+    mut recheck_empty: impl FnMut() -> Result<(), Error>,
+) -> Result<Listener, Error> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(Error),
+        Ok(_) => {
+            recheck_empty()?;
+            let identity = socket(path, owner, 0o660)?;
+            verify(path, owner, uid, identity)?;
+            prove_no_listener(path)?;
+            recheck_empty()?;
+            verify(path, owner, uid, identity)?;
+            prove_no_listener(path)?;
+            // Fixed root-writable ancestors and the held journal lock exclude
+            // enrolled users and other admitted broker starts from this path.
+            fs::remove_file(path).map_err(|_| Error)?;
+        }
+    }
+    Listener::bind(path, uid).map_err(|_| Error)
+}
+
+fn prove_no_listener(path: &Path) -> Result<(), Error> {
+    let fd = net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )
+    .map_err(|_| Error)?;
+    let address = SocketAddrUnix::new(path).map_err(|_| Error)?;
+    match net::connect(&fd, &address) {
+        Err(Errno::CONNREFUSED) => Ok(()),
+        _ => Err(Error),
     }
 }
 
@@ -138,6 +197,80 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
         (directory, listener, rustix::process::geteuid().as_raw())
+    }
+
+    fn admitted_seqpacket() -> (TempDir, std::os::fd::OwnedFd, u32, SocketAccess) {
+        let directory = tempfile::tempdir_in(crate::test_temp::home_parent().unwrap()).unwrap();
+        let path = directory.path().join("control.sock");
+        let owner = rustix::process::geteuid().as_raw();
+        let fd = net::socket(AddressFamily::UNIX, SocketType::SEQPACKET, None).unwrap();
+        net::bind(&fd, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+        net::listen(&fd, 4).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let access = grant(&path, owner, 42424).unwrap();
+        (directory, fd, owner, access)
+    }
+
+    #[test]
+    fn idle_broker_rebinds_its_exact_stale_socket() {
+        let (directory, fd, owner, original) = admitted_seqpacket();
+        let path = directory.path().join("control.sock");
+        drop(fd);
+        assert_eq!(socket(&path, owner, 0o660).unwrap(), original.identity);
+        let mut rechecks = 0;
+        let _listener = bind_idle_at(&path, owner, original.uid, || {
+            rechecks += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(rechecks, 2);
+        assert!(socket(&path, owner, 0o600).is_ok());
+        assert!(grant(&path, owner, original.uid).is_ok());
+    }
+
+    #[test]
+    fn idle_rebind_refuses_live_wrong_acl_and_lost_authority_without_unlink() {
+        let (directory, fd, owner, original) = admitted_seqpacket();
+        let path = directory.path().join("control.sock");
+        assert!(bind_idle_at(&path, owner, original.uid, || Ok(())).is_err());
+        verify(&path, owner, original.uid, original.identity).unwrap();
+        drop(fd);
+        assert!(bind_idle_at(&path, owner, original.uid + 1, || Ok(())).is_err());
+        verify(&path, owner, original.uid, original.identity).unwrap();
+        let mut rechecks = 0;
+        assert!(
+            bind_idle_at(&path, owner, original.uid, || {
+                rechecks += 1;
+                if rechecks == 1 { Ok(()) } else { Err(Error) }
+            })
+            .is_err()
+        );
+        assert_eq!(rechecks, 2);
+        verify(&path, owner, original.uid, original.identity).unwrap();
+    }
+
+    #[test]
+    fn idle_rebind_never_unlinks_a_replacement_at_the_same_path() {
+        let (directory, fd, owner, original) = admitted_seqpacket();
+        let (other, other_fd, _, replacement) = admitted_seqpacket();
+        let path = directory.path().join("control.sock");
+        let other_path = other.path().join("control.sock");
+        assert_ne!(original.identity, replacement.identity);
+        drop(fd);
+        drop(other_fd);
+        let mut rechecks = 0;
+        assert!(
+            bind_idle_at(&path, owner, original.uid, || {
+                rechecks += 1;
+                if rechecks == 2 {
+                    fs::rename(&other_path, &path).unwrap();
+                }
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(rechecks, 2);
+        verify(&path, owner, replacement.uid, replacement.identity).unwrap();
     }
 
     #[test]

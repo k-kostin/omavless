@@ -100,7 +100,7 @@ fn self_consistent_local_rebuild_of_public_source_does_not_earn_admission() {
     );
     fs::write(&receipt, &good).unwrap();
     fs::set_permissions(&receipt, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(predecessor098_at(&receipt, &binary, f.uid, std::env::consts::ARCH, None).is_err());
+    assert!(pair_predecessor_at(&receipt, &binary, f.uid, std::env::consts::ARCH, None).is_err());
     for wrong in [
         good.replace(PUBLIC_098_SOURCES[0], &"a".repeat(40)),
         good.replace("productVersion=0.9.8", "productVersion=0.9.7"),
@@ -108,11 +108,43 @@ fn self_consistent_local_rebuild_of_public_source_does_not_earn_admission() {
         good.replace("architecture=", "unknownArchitecture="),
     ] {
         fs::write(&receipt, wrong).unwrap();
-        assert!(predecessor098_at(&receipt, &binary, f.uid, std::env::consts::ARCH, None).is_err());
+        assert!(
+            pair_predecessor_at(&receipt, &binary, f.uid, std::env::consts::ARCH, None).is_err()
+        );
     }
     fs::write(&receipt, good).unwrap();
     fs::write(&binary, b"modified fixture").unwrap();
-    assert!(predecessor098_at(&receipt, &binary, f.uid, std::env::consts::ARCH, None).is_err());
+    assert!(pair_predecessor_at(&receipt, &binary, f.uid, std::env::consts::ARCH, None).is_err());
+}
+
+#[test]
+fn exact_current_app_receipt_is_admitted_for_same_target_repair() {
+    let fixture = Fixture::new();
+    let binary = std::env::current_exe().unwrap();
+    let receipt = fixture.root.join("identity");
+    let target = "a".repeat(40);
+    let arch = std::env::consts::ARCH;
+    let digest = package_phase::running_digest().unwrap();
+    let exact = format!(
+        "schemaVersion=3\nsourceCommit={target}\nbinarySha256={digest}\narchitecture={arch}\nprovenance=caller-supplied-prebuilt\nproductVersion=0.9.9\n"
+    );
+    fs::write(&receipt, &exact).unwrap();
+    fs::set_permissions(&receipt, fs::Permissions::from_mode(0o644)).unwrap();
+    let target = PairTarget {
+        source: &target,
+        version: "0.9.9",
+    };
+    assert!(pair_predecessor_at(&receipt, &binary, fixture.uid, arch, Some(target)).is_ok());
+    for wrong in [
+        exact.replace("productVersion=0.9.9", "productVersion=0.9.8"),
+        exact.replace(target.source, &"b".repeat(40)),
+        exact.replace(&digest, &"c".repeat(64)),
+    ] {
+        fs::write(&receipt, wrong).unwrap();
+        assert!(pair_predecessor_at(&receipt, &binary, fixture.uid, arch, Some(target)).is_err());
+    }
+    let previous = qualify_pair_predecessor(PUBLIC_098_SOURCES[0], Some(target)).unwrap();
+    assert_eq!(previous, ("0.9.8", false));
 }
 
 #[test]

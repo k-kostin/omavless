@@ -3111,7 +3111,7 @@ Panel {
             Layout.fillWidth: true
             visible: root.page === "settings"
             title: root.textFor("native.quit.title")
-            description: root.textFor(vless.nativeQuitFailed ? "native.quit.failed" : "native.quit.description")
+            description: root.textFor(vless.nativeQuitFeedback || "native.quit.description")
             actionText: root.textFor(vless.nativeQuitting ? "native.quit.running" : "native.quit.action")
             actionEnabled: vless.nativeCanStop && !vless.nativeEditorRunning && !vless.nativeImportBusy
             onAction: root.quitConfirmation = true

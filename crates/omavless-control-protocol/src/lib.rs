@@ -102,9 +102,33 @@ impl PrivatePreviewRefusal {
     }
 }
 
+fn quit_not_admitted(details: &Value) -> bool {
+    details == &json!({"quitAdmission":"not_admitted"})
+}
+
+/// The runtime did not enter the Quit write gate or submit its Disconnect.
+pub fn quit_admission_busy_response(request_id: &str) -> Result<Value> {
+    error_response(
+        request_id,
+        0,
+        StableErrorCode::Busy,
+        true,
+        Some(json!({"quitAdmission":"not_admitted"})),
+    )
+}
+
+pub fn is_quit_admission_busy(error: &Value) -> bool {
+    error["code"] == StableErrorCode::Busy.as_str()
+        && error["retryable"] == true
+        && error.get("details").is_some_and(quit_not_admitted)
+}
+
 fn safe_error_details(code: StableErrorCode, details: &Value) -> bool {
     if PrivatePreviewRefusal::from_details(code, details).is_some() {
         return true;
+    }
+    if code == StableErrorCode::Busy {
+        return quit_not_admitted(details);
     }
     if code == StableErrorCode::UnsupportedVersion {
         return details == &json!({"supported": [1]});
