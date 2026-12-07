@@ -419,6 +419,7 @@ fn pair_predecessor_at(
     owner: u32,
     arch: &str,
     target: Option<PairTarget<'_>>,
+    running_digest: impl FnOnce() -> Result<String>,
 ) -> Result<()> {
     let mut captured =
         Captured::read(receipt, owner, 0o644, 4096).map_err(|_| Blocker::Predecessor)?;
@@ -431,7 +432,7 @@ fn pair_predecessor_at(
     let digest = package_phase::app_identity(&captured.bytes, arch, source, version)
         .map_err(|_| Blocker::Predecessor)?;
     let expected = if same_target {
-        package_phase::running_digest()?
+        running_digest()?
     } else {
         published098(source, arch)?.app_sha
     };
@@ -450,6 +451,7 @@ fn pair_predecessor(target: PairTarget<'_>) -> Result<()> {
         0,
         std::env::consts::ARCH,
         Some(target),
+        package_phase::running_digest,
     )
 }
 
