@@ -54,7 +54,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ $(git rev-parse HEAD) == "$NATIVE_SOURCE_SHA" && $GITHUB_SHA == "$NATIVE_SOURCE_SHA" ]]
+          [[ $GITHUB_WORKSPACE == /* ]]
+          workspace_sha=$(git -c "safe.directory=$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD)
+          [[ $workspace_sha == "$NATIVE_SOURCE_SHA" && $GITHUB_SHA == "$NATIVE_SOURCE_SHA" ]]
       - name: Install disposable native build dependencies
         run: pacman -S --noconfirm --needed go rustup python
       - name: Build pinned pair offline after dependency hydration

@@ -54,17 +54,21 @@ class ProducerWorkflowDispatchTests(unittest.TestCase):
         tail = job.split(marker, 1)[1].split('\n      - ', 1)[0]
         return marker + tail + '\n'
 
-    def guard_result(self, job, step, architecture, expected, event):
+    def guard_result(self, job, step, architecture, expected, event, *,
+                     workspace=ROOT, different_owner=False):
         prefix = f'      - name: {step}\n        shell: bash\n        run: |\n'
         block = self.step(job, step)
         self.assertTrue(block.startswith(prefix))
         body = block[len(prefix):]
         self.assertTrue(all(not line.strip() or line.startswith(' ' * 10) for line in body.splitlines()))
         script = textwrap.dedent(body)
+        env = {'NATIVE_ARCHITECTURE': architecture, 'NATIVE_SOURCE_SHA': expected,
+               'GITHUB_SHA': event, 'GITHUB_WORKSPACE': str(workspace)}
+        if different_owner:
+            env.update(GIT_TEST_ASSUME_DIFFERENT_OWNER='1',
+                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
         result = subprocess.run(
-            ['bash', '-c', script], cwd=ROOT, timeout=5, capture_output=True,
-            env={'NATIVE_ARCHITECTURE': architecture, 'NATIVE_SOURCE_SHA': expected,
-                 'GITHUB_SHA': event},
+            ['bash', '-c', script], cwd=ROOT, timeout=5, capture_output=True, env=env,
         )
         return result.returncode
 
@@ -108,6 +112,22 @@ class ProducerWorkflowDispatchTests(unittest.TestCase):
                     self.assertEqual(self.guard_result(job, self.CHECKOUT, arch, source, source), 0)
                     self.assertEqual(self.guard_result(job, self.CHECKOUT, arch, other, other), 1)
                     self.assertEqual(self.guard_result(job, self.CHECKOUT, arch, source, other), 1)
+
+    def test_container_checkout_trusts_only_the_runner_workspace_for_the_exact_sha(self):
+        source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT).decode().strip()
+        other = ('a' if source[0] != 'a' else 'b') + source[1:]
+        for workflow, (x86, _, _, _, _) in self.WORKFLOWS.items():
+            job = self.job(self.workflow(workflow), x86)
+            with self.subTest(workflow=workflow):
+                self.assertEqual(self.guard_result(
+                    job, self.CHECKOUT, 'x86_64', source, source, different_owner=True), 0)
+                self.assertNotEqual(self.guard_result(
+                    job, self.CHECKOUT, 'x86_64', source, source,
+                    workspace=ROOT / 'docs', different_owner=True), 0)
+                self.assertEqual(self.guard_result(
+                    job, self.CHECKOUT, 'x86_64', other, other, different_owner=True), 1)
+                self.assertEqual(self.guard_result(
+                    job, self.CHECKOUT, 'x86_64', source, other, different_owner=True), 1)
 
     def test_execution_permissions_jobs_pins_and_deadlines_remain_exact(self):
         for workflow, (x86, arm, install, packages, expected) in self.WORKFLOWS.items():
