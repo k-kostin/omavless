@@ -2410,18 +2410,31 @@ fn normal_preview_reentry_after_settled_restore_in_two_synthetic_processes() {
             "{}::normal_preview_reentry_after_settled_restore_in_two_synthetic_processes",
             module_path!().split_once("::").unwrap().1,
         );
-        for _ in 0..2 {
+        for phase in ["restore", "reentry"] {
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", &test_name, "--test-threads", "1"])
                 .env(CHILD, &root)
                 .env("XDG_RUNTIME_DIR", &runtime)
                 .output()
                 .unwrap();
-            assert!(
-                child.status.success(),
-                "synthetic daemon process failed with {}",
-                child.status
-            );
+            if !child.status.success() {
+                // Forward only the source line, never private assertion values.
+                let output = String::from_utf8_lossy(&child.stdout);
+                let line = output.lines().find_map(|line| {
+                    line.split_once("panicked at ")?
+                        .1
+                        .split_once("restore_first_execution_tests.rs:")?
+                        .1
+                        .split(':')
+                        .next()?
+                        .parse::<u32>()
+                        .ok()
+                });
+                panic!(
+                    "synthetic {phase} failed with {}, test line {line:?}",
+                    child.status
+                );
+            }
             assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"));
             // Independently show the normal exit settled the original owner.
             drop(MigrationLock::acquire_existing(&cutover, uid).unwrap());
@@ -2464,8 +2477,11 @@ fn normal_preview_reentry_after_settled_restore_in_two_synthetic_processes() {
         json!({"schema":schema,"instanceId":instance,
         "expectedRevision":revision,"archive":archive,"passphrase":password})
     };
-    let preview =
-        |schema, revision| call(&paths, "backup.preview", input(schema, revision)).unwrap();
+    // Match private_pair_api's KDF-bearing calls. Hello keeps its ordinary deadline.
+    let pair_call = |method: &str, params| {
+        crate::call_with_timeout(&paths, method, params, std::time::Duration::from_secs(120))
+    };
+    let preview = |schema, revision| pair_call("backup.preview", input(schema, revision)).unwrap();
     let before = preview(2, 0);
     assert_eq!(before["ok"], true);
     assert_eq!(before["result"]["scope"], "privatePair");
@@ -2476,23 +2492,23 @@ fn normal_preview_reentry_after_settled_restore_in_two_synthetic_processes() {
     } else {
         let mut wrong = input(2, 0);
         wrong["passphrase"] = "wrong synthetic passphrase".into();
-        let denied = call(&paths, "backup.preview", wrong.clone()).unwrap();
+        let denied = pair_call("backup.preview", wrong.clone()).unwrap();
         assert_eq!(
             denied["error"]["details"],
             json!({"previewReason":"archive_unreadable"})
         );
         wrong["schema"] = 1.into();
-        let legacy = call(&paths, "backup.preview", wrong).unwrap();
+        let legacy = pair_call("backup.preview", wrong).unwrap();
         assert_eq!(legacy["error"]["code"], "invalid_argument");
         assert!(legacy["error"].get("details").is_none());
         let mut missing = input(2, 0);
         missing["archive"] = json!(root.join("missing.ovb"));
-        let missing = call(&paths, "backup.preview", missing).unwrap();
+        let missing = pair_call("backup.preview", missing).unwrap();
         assert_eq!(
             missing["error"]["details"],
             json!({"previewReason":"archive_source_unavailable"})
         );
-        let restore = call(&paths, "backup.restore_previewed", json!({"schema":1,"instanceId":instance,
+        let restore = pair_call("backup.restore_previewed", json!({"schema":1,"instanceId":instance,
             "expectedRevision":0,"archive":archive,"passphrase":password,"operationId":"synthetic-complete",
             "confirmation":"replace-previewed-current-private-pair","expectedCiphertextDigest":before["result"]["ciphertextDigest"]})).unwrap();
         assert_eq!(restore["ok"], true, "{}", restore["error"]["code"]);
