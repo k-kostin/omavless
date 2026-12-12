@@ -347,11 +347,20 @@ pub(crate) struct Capture {
     worker: Option<JoinHandle<()>>,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static FAIL_NEXT_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Capture {
     /// Anonymous socket pair: no public /tmp path, listener or on-disk logs.
     /// Start the collector before spawning the child, so failure cannot leave
     /// a running unsupervised core behind.
     pub(crate) fn start() -> io::Result<(Self, UnixStream)> {
+        #[cfg(test)]
+        if FAIL_NEXT_CAPTURE.replace(false) {
+            return Err(io::Error::from_raw_os_error(nix::libc::EMFILE));
+        }
         let (mut input, output) = UnixStream::pair()?;
         input.set_nonblocking(true)?;
         let reader = DiagnosticReader::default();

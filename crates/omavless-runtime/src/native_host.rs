@@ -2164,6 +2164,9 @@ impl LifecycleHost for NativeLifecycleHost {
         } else {
             None
         };
+        // Allocate the log socket and duplicate its writer before arming.
+        // Descriptor exhaustion could also prevent reopening the fence to clear it.
+        let logs = crate::core::CoreLogs::prepare().map_err(|_| HostStepError::Start)?;
         if self.paths.require_managed_pair {
             // Publish before the child can install policy. Only this live
             // owner can prove cleanup using the original child and baseline.
@@ -2182,11 +2185,12 @@ impl LifecycleHost for NativeLifecycleHost {
             return Err(error);
         }
         let expected = self.readiness.as_ref().ok_or(HostStepError::Start)?;
-        let mut core = match OwnedCore::spawn(
+        let mut core = match OwnedCore::spawn_with_logs(
             &self.paths.core,
             &self.paths.data_directory,
             &self.paths.staged_config,
             &self.paths.controller_socket,
+            logs,
         ) {
             Ok(core) => core,
             Err(error) => {
@@ -2706,6 +2710,25 @@ with socket.socket(socket.AF_UNIX) as server:
             assert!(Instant::now() < deadline, "synthetic child did not exit");
             std::thread::sleep(crate::core::POLL_INTERVAL);
         }
+    }
+
+    #[test]
+    fn managed_spawn_capture_failure_allows_explicit_retry() {
+        let (root, mut host, target) = managed_child_fixture("normal");
+        host.prepare(&target).unwrap();
+        crate::core_diagnostics::FAIL_NEXT_CAPTURE.set(true);
+        assert_eq!(host.start_prepared(), Err(HostStepError::Start));
+        assert!(!crate::core_diagnostics::FAIL_NEXT_CAPTURE.get());
+        assert!(!root.join("spawn-fence").exists());
+        assert!(!root.join("config/managed-stop.pending").exists());
+        assert!(!host.stop_unverified());
+        host.start_prepared().unwrap();
+        host.commit_prepared().unwrap();
+        assert_eq!(fs::read(root.join("spawn-fence")).unwrap(), b"armed");
+        host.stop_owned().unwrap();
+        assert!(host.verify_explicit_stop(&DesiredState::default()).unwrap());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

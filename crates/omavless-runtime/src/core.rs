@@ -119,12 +119,47 @@ enum ManagedStop {
     Attempted,
 }
 
+pub(crate) struct CoreLogs {
+    stdout: OwnedFd,
+    stderr: OwnedFd,
+    capture: crate::core_diagnostics::Capture,
+}
+
+impl CoreLogs {
+    pub(crate) fn prepare() -> Result<Self, CoreError> {
+        let (diagnostics, output) =
+            crate::core_diagnostics::Capture::start().map_err(|_| CoreError::SpawnFailed)?;
+        let errors = output.try_clone().map_err(|_| CoreError::SpawnFailed)?;
+        Ok(Self {
+            stdout: output.into(),
+            stderr: errors.into(),
+            capture: diagnostics,
+        })
+    }
+}
+
 impl OwnedCore {
     pub fn spawn(
         core: &Path,
         data_directory: &Path,
         config: &Path,
         controller_socket: &Path,
+    ) -> Result<Self, CoreError> {
+        Self::spawn_with_logs(
+            core,
+            data_directory,
+            config,
+            controller_socket,
+            CoreLogs::prepare()?,
+        )
+    }
+
+    pub(crate) fn spawn_with_logs(
+        core: &Path,
+        data_directory: &Path,
+        config: &Path,
+        controller_socket: &Path,
+        logs: CoreLogs,
     ) -> Result<Self, CoreError> {
         if !valid_path(core)
             || !executable(core)
@@ -136,24 +171,21 @@ impl OwnedCore {
         {
             return Err(CoreError::InvalidArgument);
         }
-        let (diagnostics, output) =
-            crate::core_diagnostics::Capture::start().map_err(|_| CoreError::SpawnFailed)?;
-        let errors = output.try_clone().map_err(|_| CoreError::SpawnFailed)?;
         let child = Command::new(core)
             .arg("-d")
             .arg(data_directory)
             .arg("-f")
             .arg(config)
             .stdin(Stdio::null())
-            .stdout(Stdio::from(OwnedFd::from(output)))
-            .stderr(Stdio::from(OwnedFd::from(errors)))
+            .stdout(Stdio::from(logs.stdout))
+            .stderr(Stdio::from(logs.stderr))
             .process_group(0)
             .spawn()
             .map_err(|_| CoreError::SpawnFailed)?;
         Ok(Self {
             child: Some(child),
             controller_socket: controller_socket.to_owned(),
-            diagnostics,
+            diagnostics: logs.capture,
             conditional_lifetime: None,
             read_lifetime: Arc::new(ReadLifetime::default()),
             stop_forced: false,

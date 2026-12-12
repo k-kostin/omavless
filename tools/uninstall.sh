@@ -233,8 +233,7 @@ mask_link_matches() {
      $(stat -c '%u:%i:%h' -- "$1") == "$(id -u):$2:$3" ]]
 }
 mask_witness_path() {
-  # Fixed locations only. New adjacent witnesses work even when .cache is on
-  # a separate filesystem; the old unprefixed token retains dd compatibility.
+  # Adjacent witnesses allow separate cache mounts. Keep legacy dd tokens.
   if [[ "$1" == u* ]]; then
     printf '%s/.omavless-uninstall-%s-%s.link\n' "$HOME/.config/systemd/user" "${1#u}" "$2"
   else
@@ -565,6 +564,7 @@ check_supported_installation() {
     if [[ "$app" == 'omavless 0.9.9-1' ]]; then
       # Exact inspected 0.9.9 ELFs.
       case "${digest%% *}" in
+        7fe8242256767c25d74b1c6664a95d2799a65c076eccf1b816550a5516082514|5d85045b55f1aff23780b870a621fd5c9937b307a24773b7c47fd92f8c85e070) ;;
         b0cb0d7dfdcb34bbf4b7c073ed92adb51c9214e4b7d5081f2a23707bc13ef80d|777af31a3f7299ae788a1d65d91757279b679e9c2db42be16b1523c9c9047028) ;;
         268c5395cb88bb863b1020e6b2e84e4eb386b89d6111441f0593107e1c54a95e|4fda8d5a08547be80d283303bb4c60c38b9c40c41e4f61bffd1ce8f5ac62f29d) ;;
         164d310cd4a4e1701bae4c6a3688f9a9bafdd116b1faf48ba71ee04c925d9940|7fdea50ce33eb96f08f22894924a198e6c4e50959121e2740b260f0e34636157) ;;
