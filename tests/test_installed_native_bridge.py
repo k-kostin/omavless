@@ -45,7 +45,10 @@ class InstalledBridgePolicyTests(unittest.TestCase):
         self.assertNotRegex(source, r"service\.(?:backendPath|nativeSnapshot|nativeOwner|nativeObservation)\s*=")
         self.assertNotIn("requestNativeAction(\"connect\"", source)
         self.assertNotIn("requestNativeAction(\"disconnect\"", source)
-        for expected in ("startNativeImport(\"file\"", "confirmNativeImport(",
+        for expected in ('service.imports.openFile(scratch + "/profile.txt")',
+                         'service.imports.openFile(scratch + "/subscription.txt")',
+                         'service.imports.profile.protocol',
+                         'service.imports.confirmProfile("Synthetic bridge profile")',
                          '"subscription-add"', '"subscription-update"',
                          '"subscription-refresh"', '"subscription-delete"',
                          "startNativeReportFileExport(", "startNativeFileExport("):
