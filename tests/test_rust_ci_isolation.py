@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL_STAGE_TEST = "manager_actor_service::transfer::tests::failed_canonical_stage_keeps_auth_and_normalized_private_returns"
 AUXILIARY_TEARDOWN_TEST = "auxiliary_core::tests::finish_inventory_refusal_retains_owned_child_and_first_failure_evidence"
+QUIT_QUERY_TEST = "full_quit::tests::installation_query_and_parser_agree_at_the_process_boundary"
 STARTUP_CAPABILITY_TEST = "startup_validation::tests::startup_capability_probe_is_fixed_bounded_and_checks_effective_flags"
 DISCONNECT_CANCEL_TEST = "native_coordinator::connection_close::tests::actual_owner_disconnect_cancels_stalled_read_or_reply_before_lifecycle_effects"
 RESTORE_REENTRY_TEST = (
@@ -78,7 +79,7 @@ class RustCiIsolationTests(unittest.TestCase):
             self.assertIn("--locked", isolated)
             self.assertEqual(isolated[isolated.index("-p") + 1], "omavless-runtime")
             self.assertNotIn("--ignored", isolated)
-            if selected_test == STARTUP_CAPABILITY_TEST:
+            if selected_test in (STARTUP_CAPABILITY_TEST, QUIT_QUERY_TEST):
                 self.assertLess(commands.index(isolated), commands.index(skipped))
             else:
                 self.assertEqual(selected_test, DISCONNECT_CANCEL_TEST)
@@ -485,6 +486,7 @@ class RustCiIsolationTests(unittest.TestCase):
         # Remove ONLY the exact new Argon2 argv before comparing the original
         # recipe. Do not regenerate the baseline digest to conceal other changes.
         execution = self.without_startup_scheduling(execution, DISCONNECT_CANCEL_TEST)
+        execution = self.without_startup_scheduling(execution, QUIT_QUERY_TEST)
         legacy_execution = []
         for command in self.without_startup_scheduling(self.without_terminal_return_cli(self.without_reply_loss_cli(self.without_auxiliary_scheduling(self.without_product_image_upgrade(self.without_close_acceptance(execution)))))):
             if command[:2] == ["cargo", "test"]:
@@ -527,6 +529,7 @@ class RustCiIsolationTests(unittest.TestCase):
                       and "developer_terminal_pty_" not in row
                       and row[row.index("--features") + 1].startswith("product-private-restore"))]
         normalized = self.without_startup_scheduling(normalized, DISCONNECT_CANCEL_TEST)
+        normalized = self.without_startup_scheduling(normalized, QUIT_QUERY_TEST)
         normalized = self.without_startup_scheduling(normalized)
         normalized = self.without_close_acceptance(normalized)
         normalized = self.without_auxiliary_scheduling(self.without_product_image_upgrade(normalized))
