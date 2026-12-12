@@ -21,6 +21,7 @@ Item {
   property bool loading: false
   property bool error: false
   property string confirmLabel: textFor("common.save")
+  property string draftActionLabel: ""
   property alias nameValue: nameField.text
   property alias urlValue: urlField.text
   property color foreground: Commons.Color.foreground
@@ -28,10 +29,10 @@ Item {
   property color urgent: Commons.Color.urgent
   property string fontFamily: Style.font.family
   property bool autoName: true
-  property bool fromFile: false
 
   signal confirmed()
   signal canceled()
+  signal draftAction()
 
   function textFor(key, values) {
     return I18n.translate(key, locale, values || {})
@@ -45,23 +46,12 @@ Item {
     urlField.pasteContext = null
     urlClipboard.cancel()
     urlEditor.cancelPaste()
-    fromFile = false
     nameField.text = String(name || "")
     urlField.text = String(url || "")
     autoName = nameField.text === ""
     reveal.checked = false
     visible = true
     Qt.callLater(function() { urlField.forceActiveFocus() })
-  }
-
-  function openFromFile(name) {
-    fromFile = true
-    nameField.text = String(name || textFor("subscription.title"))
-    urlField.text = ""
-    autoName = false
-    reveal.checked = false
-    visible = true
-    Qt.callLater(function() { nameField.forceActiveFocus(); nameField.selectAll() })
   }
 
   function suggestedName(value) {
@@ -71,7 +61,6 @@ Item {
 
   function dismiss() {
     visible = false
-    fromFile = false
     nameField.text = ""
     urlField.text = ""
     reveal.checked = false
@@ -79,6 +68,14 @@ Item {
   function focusUrl() {
     urlField.forceActiveFocus()
     if (reveal.checked) urlEditor.selectAll()
+  }
+
+  function restoreFields(name, url) {
+    nameField.text = name
+    urlField.text = url
+    autoName = false
+    reveal.checked = false
+    nameField.forceActiveFocus()
   }
 
   Rectangle {
@@ -126,7 +123,7 @@ Item {
           foreground: prompt.foreground
           font.family: prompt.fontFamily
           onTextEdited: prompt.autoName = false
-          KeyNavigation.tab: prompt.fromFile ? cancelButton : urlField
+          KeyNavigation.tab: urlField
           KeyNavigation.backtab: confirmButton
           Keys.onEscapePressed: prompt.canceled()
         }
@@ -138,7 +135,6 @@ Item {
           property var pasteContext: null
           signal accepted()
           signal textEdited()
-          visible: !prompt.fromFile
           width: parent.width
           implicitHeight: hiddenUrl.implicitHeight
           enabled: !prompt.loading
@@ -231,7 +227,7 @@ Item {
         }
 
         PlainText {
-          visible: !prompt.fromFile && !reveal.checked
+          visible: !reveal.checked
           width: parent.width
           text: prompt.textFor("input.url_hidden_hint")
           color: prompt.dim
@@ -241,17 +237,7 @@ Item {
         }
 
         PlainText {
-          visible: prompt.fromFile
-          width: parent.width
-          text: prompt.textFor("subscription.file_validated")
-          color: prompt.dim
-          font.family: prompt.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          wrapMode: Text.WordWrap
-        }
-
-        PlainText {
-          visible: !prompt.fromFile && urlEditor.pasteError !== ""
+          visible: urlEditor.pasteError !== ""
           width: parent.width
           text: prompt.textFor(urlEditor.pasteError === "input" ? "input.error.invalid" : "input.error.clipboard")
           color: prompt.urgent
@@ -262,12 +248,10 @@ Item {
 
         RowLayout {
           width: parent.width
-          visible: !prompt.fromFile
           spacing: Style.space(6)
 
           Button {
             id: reveal
-            visible: !prompt.fromFile
             property bool checked: false
             onCheckedChanged: { urlField.pasteContext = null; urlClipboard.cancel(); urlEditor.cancelPaste() }
             text: checked
@@ -285,14 +269,13 @@ Item {
 
           Button {
             id: pasteUrl
-            visible: !prompt.fromFile
             text: prompt.textFor("common.paste")
             bordered: true
             foreground: prompt.foreground
             fontFamily: prompt.fontFamily
             enabled: !prompt.loading && !urlClipboard.running
             focusable: true
-            KeyNavigation.tab: cancelButton
+            KeyNavigation.tab: draftButton.visible ? draftButton : cancelButton
             KeyNavigation.backtab: reveal
             onClicked: urlField.paste(true)
           }
@@ -314,6 +297,20 @@ Item {
           wrapMode: Text.Wrap
         }
 
+        Button {
+          id: draftButton
+          visible: prompt.draftActionLabel !== ""
+          enabled: visible && !prompt.loading
+          text: prompt.draftActionLabel
+          bordered: true
+          focusable: true
+          foreground: prompt.foreground
+          fontFamily: prompt.fontFamily
+          KeyNavigation.tab: cancelButton
+          KeyNavigation.backtab: pasteUrl
+          onClicked: prompt.draftAction()
+        }
+
         Item {
           width: parent.width
           implicitHeight: buttons.implicitHeight
@@ -329,7 +326,7 @@ Item {
               fontFamily: prompt.fontFamily
               focusable: true
               KeyNavigation.tab: confirmButton
-              KeyNavigation.backtab: prompt.fromFile ? nameField : pasteUrl
+              KeyNavigation.backtab: draftButton.visible ? draftButton : pasteUrl
               onClicked: prompt.canceled()
             }
             Button {

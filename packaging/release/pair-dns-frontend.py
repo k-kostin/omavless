@@ -114,7 +114,7 @@ def expected_members():
     return files | directories
 
 
-def inspect_dns_archive(path, version, architecture, source):
+def inspect_dns_archive(path, version, architecture, source, *, historical=False):
     """Inspect the fixed production-name payload, not an experimental provider."""
     if path.suffixes[-3:] != ['.pkg', '.tar', '.zst']:
         raise ValueError('DNS archive type')
@@ -129,6 +129,9 @@ def inspect_dns_archive(path, version, architecture, source):
         raise ValueError('DNS package identity')
     receipt = metadata(member(path, DNS_MEMBER['source-receipt.json']))
     manifest = metadata(member(path, REVIEWED))
+    mihomo, mihomo_tag, sing_tun, sing_tun_tag = stage.pair_upstream(
+        'experimental' if historical else 'release')
+    patches = stage.LEGACY_TRAFFIC_PATCHES if historical else stage.TRAFFIC_PATCHES
     if (not isinstance(receipt, dict) or set(receipt) != stage.TRAFFIC_RECEIPT_KEYS
             or receipt.get('schema') != stage.TRAFFIC_SCHEMA
             or type(receipt.get('traffic_ready_abi')) is not int
@@ -137,11 +140,11 @@ def inspect_dns_archive(path, version, architecture, source):
             or receipt.get('omavless_commit') != source
             or receipt.get('package_flavor') != 'release'
             or receipt.get('broker_feature') != 'release-package'
-            or receipt.get('mihomo_commit') != stage.PINNED_MIHOMO
-            or receipt.get('mihomo_tag') != 'v1.19.31'
-            or receipt.get('sing_tun_commit') != stage.PINNED_SING_TUN
-            or receipt.get('sing_tun_tag') != 'v0.4.24'
-            or receipt.get('patch_sha256') != stage.TRAFFIC_PATCHES
+            or receipt.get('mihomo_commit') != mihomo
+            or receipt.get('mihomo_tag') != mihomo_tag
+            or receipt.get('sing_tun_commit') != sing_tun
+            or receipt.get('sing_tun_tag') != sing_tun_tag
+            or receipt.get('patch_sha256') != patches
             or receipt.get('go_build_tags') != 'with_gvisor'
             or receipt.get('go_dependency_mode') != 'vendor'
             or not isinstance(receipt.get('go_binary_sha256'), str)

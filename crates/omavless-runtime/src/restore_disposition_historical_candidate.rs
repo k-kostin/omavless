@@ -1676,8 +1676,8 @@ mod tests {
                 5 => {
                     let path = f.config.join(LIVE[0]);
                     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-                    // Strict v4 is supported; a future schema still refuses.
-                    value["version"] = 5.into();
+                    // A store version beyond the shared reader's supported range must fail.
+                    value["version"] = 6.into();
                     fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
                 }
                 6 => {

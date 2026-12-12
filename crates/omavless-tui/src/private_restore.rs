@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Experimental Restore client DATA. The runtime owns authentication/admission.
 use crate::model::ReadError;
+use omavless_control_protocol::PrivatePreviewRefusal;
 use serde_json::{Value, json};
 use std::{
     path::{Component, Path},
@@ -29,6 +30,8 @@ pub enum State {
     Denied,
     Unknown,
     PreviewUnavailable,
+    PreviewTransportUnavailable,
+    PreviewRefused(PrivatePreviewRefusal),
     Changed,
     Cancelled,
 }
@@ -211,7 +214,10 @@ impl Workspace {
         }
         if matches!(
             self.state,
-            State::Editing | State::Previewing | State::Confirming
+            State::Editing
+                | State::Previewing
+                | State::Confirming
+                | State::PreviewRefused(PrivatePreviewRefusal::ReentryRequired)
         ) && (!available || instance != self.instance || revision != self.revision)
         {
             self.wipe();
@@ -433,7 +439,8 @@ impl Request {
         if self.recovery {
             return Value::Null;
         }
-        let mut params = json!({"schema":1,"archive":self.credentials.archive.as_str(),"passphrase":self.credentials.passphrase.as_str(),"instanceId":self.instance,"expectedRevision":self.revision});
+        let schema = if self.phase == Phase::Preview { 2 } else { 1 };
+        let mut params = json!({"schema":schema,"archive":self.credentials.archive.as_str(),"passphrase":self.credentials.passphrase.as_str(),"instanceId":self.instance,"expectedRevision":self.revision});
         if self.phase == Phase::Restore {
             params["confirmation"] = "replace-previewed-current-private-pair".into();
             params["operationId"] = json!(self.operation);
@@ -451,14 +458,31 @@ impl Request {
     }
     fn settle_at(self, response: Result<Value, ReadError>, now: Instant) -> Completion {
         let mut preview = None;
-        let state = response.ok().filter(|_| now < self.until).map_or(
-            if self.phase == Phase::Preview {
-                State::PreviewUnavailable
+        let unavailable = if self.phase == Phase::Preview {
+            if now < self.until && matches!(&response, Err(ReadError::Unavailable)) {
+                State::PreviewTransportUnavailable
             } else {
-                State::Unknown
-            },
-            |v| {
+                State::PreviewUnavailable
+            }
+        } else {
+            State::Unknown
+        };
+        let state = response
+            .ok()
+            .filter(|_| now < self.until)
+            .map_or(unavailable, |v| {
                 if self.phase == Phase::Preview {
+                    if v["ok"] == false {
+                        return match PrivatePreviewRefusal::from_error(&v["error"]) {
+                            Some(PrivatePreviewRefusal::ReentryRequired)
+                                if v["revision"].as_u64() != Some(self.revision) =>
+                            {
+                                State::Changed
+                            }
+                            Some(reason) => State::PreviewRefused(reason),
+                            None => State::PreviewUnavailable,
+                        };
+                    }
                     let result = &v["result"];
                     if v["ok"] == true
                         && v["revision"].as_u64() == Some(self.revision)
@@ -497,8 +521,7 @@ impl Request {
                 } else {
                     State::Unknown
                 }
-            },
-        );
+            });
         Completion {
             nonce: self.nonce,
             instance: self.instance,
@@ -686,7 +709,7 @@ mod tests {
         let mut w = edit();
         let r = w.begin_preview().unwrap();
         w.accept(r.settle(Err(ReadError::Unavailable)));
-        assert_eq!(w.state(), State::PreviewUnavailable);
+        assert_eq!(w.state(), State::PreviewTransportUnavailable);
         assert!(w.submit("never".into()).is_none());
         let now = Instant::now();
         let mut w = confirmed(now);

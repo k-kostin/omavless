@@ -123,7 +123,8 @@ impl PreviewRequest {
             return Err(());
         }
         let request: Self = serde_json::from_slice(raw).map_err(|_| ())?;
-        if !valid_private(request.schema, &request.archive.0, &request.passphrase.0)
+        if !matches!(request.schema, 1 | 2)
+            || !valid_private(1, &request.archive.0, &request.passphrase.0)
             || request.instance_id.is_empty()
             || request.instance_id.len() > 128
             || request.expected_revision > omavless_control_protocol::MAX_REVISION
@@ -131,6 +132,9 @@ impl PreviewRequest {
             return Err(());
         }
         Ok(request)
+    }
+    pub(crate) fn detailed(&self) -> bool {
+        self.schema == 2
     }
     pub(crate) fn instance(&self) -> &str {
         &self.instance_id
@@ -274,7 +278,7 @@ pub fn preview_from_private_input(
     let preview = arguments[1] == "preview";
     let (instance, revision, params) = if preview {
         let p = PreviewRequest::from_raw(&raw).map_err(|_| "private_pair_input_refused")?;
-        let params = serde_json::json!({"schema":p.schema,"archive":p.archive.0.as_str(),"passphrase":p.passphrase.0.as_str(),"instanceId":p.instance_id,"expectedRevision":p.expected_revision});
+        let params = serde_json::json!({"schema":2,"archive":p.archive.0.as_str(),"passphrase":p.passphrase.0.as_str(),"instanceId":p.instance_id,"expectedRevision":p.expected_revision});
         (p.instance_id, p.expected_revision, params)
     } else {
         let p =
@@ -283,32 +287,68 @@ pub fn preview_from_private_input(
         let params = serde_json::json!({"schema":pair.schema,"archive":pair.archive.0.as_str(),"passphrase":pair.passphrase.0.as_str(),"confirmation":pair.confirmation,"instanceId":pair.instance_id,"operationId":pair.operation_id,"expectedRevision":pair.expected_revision,"expectedCiphertextDigest":ciphertext_hex(&p.expected)});
         (pair.instance_id, pair.expected_revision, params)
     };
-    let paths = crate::RuntimePaths::current().map_err(|_| "private_pair_refused")?;
-    let hello = crate::call(&paths, "system.hello", serde_json::json!({"versions":[1]}))
-        .map_err(|_| "private_pair_refused")?;
-    if hello["ok"] != true || hello["result"]["instanceId"] != instance {
-        return Err("private_pair_refused");
-    }
-    let response = crate::call_with_timeout(
-        &paths,
+    let paths = crate::RuntimePaths::current().map_err(|_| {
         if preview {
-            "backup.preview"
+            "private_pair_preview_transport_unavailable"
         } else {
-            "backup.restore_previewed"
-        },
-        params,
-        std::time::Duration::from_secs(120),
-    )
-    .map_err(|_| {
-        if preview {
-            "private_pair_preview_unavailable"
-        } else {
-            "private_pair_outcome_unknown"
+            "private_pair_refused"
         }
     })?;
+    let hello =
+        crate::call(&paths, "system.hello", serde_json::json!({"versions":[1]})).map_err(|_| {
+            if preview {
+                "private_pair_preview_hello_unavailable"
+            } else {
+                "private_pair_refused"
+            }
+        })?;
+    let hello_instance = (hello["ok"] == true)
+        .then(|| hello["result"]["instanceId"].as_str())
+        .flatten();
+    let Some(hello_instance) = hello_instance else {
+        return Err(if preview {
+            "private_pair_preview_hello_unavailable"
+        } else {
+            "private_pair_refused"
+        });
+    };
+    if hello_instance != instance {
+        return Err(if preview {
+            "private_pair_preview_runtime_changed"
+        } else {
+            "private_pair_refused"
+        });
+    }
     if !preview {
+        let response = crate::call_with_timeout(
+            &paths,
+            "backup.restore_previewed",
+            params,
+            std::time::Duration::from_secs(120),
+        )
+        .map_err(|_| "private_pair_outcome_unknown")?;
         classify_reply(&response)?;
         return Ok("private_pair_restore_completed".into());
+    }
+    let response = private_exchange(
+        &paths,
+        "backup.preview",
+        || params,
+        std::time::Instant::now() + std::time::Duration::from_secs(120),
+    )
+    .map_err(|error| match error {
+        crate::RuntimeError::Protocol => "private_pair_preview_invalid_reply",
+        _ => "private_pair_preview_transport_unavailable",
+    })?;
+    if response["ok"] == false {
+        use omavless_control_protocol::PrivatePreviewRefusal;
+        let refusal = PrivatePreviewRefusal::from_error(&response["error"]);
+        if refusal == Some(PrivatePreviewRefusal::ReentryRequired)
+            && response["revision"].as_u64() != Some(revision)
+        {
+            return Err("private_pair_preview_conflict");
+        }
+        return Err(preview_cli_refusal(refusal));
     }
     let result = &response["result"];
     if response["ok"] != true
@@ -325,12 +365,32 @@ pub fn preview_from_private_input(
             .as_str()
             .is_none_or(|v| parse_ciphertext_digest(v).is_err())
     {
-        return Err("private_pair_preview_unavailable");
+        return Err("private_pair_preview_invalid_reply");
     }
     // Rebuild only the allowlisted count/digest DATA, never print raw response.
     serde_json::to_string(&serde_json::json!({"profiles":result["profiles"],"subscriptions":result["subscriptions"],"ciphertextDigest":result["ciphertextDigest"],"scope":"privatePair","revision":revision}))
-        .map_err(|_| "private_pair_preview_unavailable")
+        .map_err(|_| "private_pair_preview_invalid_reply")
 }
+fn preview_cli_refusal(
+    refusal: Option<omavless_control_protocol::PrivatePreviewRefusal>,
+) -> &'static str {
+    use omavless_control_protocol::PrivatePreviewRefusal::*;
+    match refusal {
+        Some(Input) => "private_pair_preview_input_refused",
+        Some(Busy) => "private_pair_preview_busy",
+        Some(Conflict) => "private_pair_preview_conflict",
+        Some(Restarting) => "private_pair_preview_runtime_changed",
+        Some(Recovery) => "private_pair_preview_recovery_required",
+        Some(Unavailable) => "private_pair_preview_unavailable",
+        Some(ArchiveSourceUnavailable) => "private_pair_preview_archive_source_unavailable",
+        Some(ArchiveUnreadable) => "private_pair_preview_archive_unreadable",
+        Some(ReentryRequired) => {
+            "private_pair_preview_reentry_required. Run systemctl --user restart omavless-runtime.service, then open a fresh preview."
+        }
+        None => "private_pair_preview_invalid_reply",
+    }
+}
+
 /// One owned opt-in client request. No generic method/timeout surface and no
 /// owner/lease authority here: the existing normal server re-admits the request.
 #[cfg(feature = "tui")]
@@ -353,7 +413,7 @@ fn create_tui_exchange(
     paths: &crate::RuntimePaths,
     request: &omavless_tui::private_backup::Request,
 ) -> crate::Result<Value> {
-    private_tui_exchange(
+    private_exchange(
         paths,
         "backup.create",
         || request.params(),
@@ -372,19 +432,21 @@ pub fn restore_for_tui(
         .remaining()
         .ok_or(omavless_tui::model::ReadError::Unavailable)
         .and_then(|_| {
-            private_tui_exchange(
+            private_exchange(
                 paths,
                 request.method(),
                 || request.params(),
                 request.deadline(),
             )
-            .map_err(|_| omavless_tui::model::ReadError::Unavailable)
+            .map_err(|error| match error {
+                crate::RuntimeError::Protocol => omavless_tui::model::ReadError::Invalid,
+                _ => omavless_tui::model::ReadError::Unavailable,
+            })
         });
     request.settle(response)
 }
 
-#[cfg(feature = "tui")]
-fn private_tui_exchange(
+fn private_exchange(
     paths: &crate::RuntimePaths,
     method: &'static str,
     params: impl FnOnce() -> Value,
@@ -460,7 +522,7 @@ fn private_tui_exchange(
     let encoded = omavless_control_protocol::encode_request(&message);
     crate::developer_current_restore::wipe_request(&mut message);
     let frame = Zeroizing::new(encoded.map_err(|_| RuntimeError::Protocol)?);
-    let mut io = TuiDeadlineIo { stream, end };
+    let mut io = PrivateDeadlineIo { stream, end };
     omavless_control_protocol::write_unary_frame(
         &mut io,
         &frame,
@@ -472,12 +534,15 @@ fn private_tui_exchange(
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| RuntimeError::Io)?;
     live()?;
-    let response = omavless_control_protocol::read_unary_frame(
-        &mut io,
-        omavless_control_protocol::FrameKind::Response,
-    )
-    .and_then(|raw| omavless_control_protocol::decode_response(&raw))
-    .map_err(|_| RuntimeError::Protocol)?;
+    let mut raw = Zeroizing::new(Vec::new());
+    io.take(omavless_control_protocol::MAX_RESPONSE_FRAME_BYTES as u64 + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| RuntimeError::Io)?;
+    if raw.is_empty() {
+        return Err(RuntimeError::Io);
+    }
+    let response =
+        omavless_control_protocol::decode_response(&raw).map_err(|_| RuntimeError::Protocol)?;
     live()?;
     if response["id"].as_str() != Some(id.as_str()) {
         return Err(RuntimeError::Protocol);
@@ -485,13 +550,11 @@ fn private_tui_exchange(
     Ok(response)
 }
 
-#[cfg(feature = "tui")]
-struct TuiDeadlineIo {
+struct PrivateDeadlineIo {
     stream: std::os::unix::net::UnixStream,
     end: std::time::Instant,
 }
-#[cfg(feature = "tui")]
-impl TuiDeadlineIo {
+impl PrivateDeadlineIo {
     fn remaining(&self) -> std::io::Result<std::time::Duration> {
         self.end
             .checked_duration_since(std::time::Instant::now())
@@ -499,8 +562,7 @@ impl TuiDeadlineIo {
             .ok_or_else(|| std::io::ErrorKind::TimedOut.into())
     }
 }
-#[cfg(feature = "tui")]
-impl std::io::Read for TuiDeadlineIo {
+impl std::io::Read for PrivateDeadlineIo {
     fn read(&mut self, body: &mut [u8]) -> std::io::Result<usize> {
         self.stream.set_read_timeout(Some(self.remaining()?))?;
         self.remaining()?;
@@ -509,8 +571,7 @@ impl std::io::Read for TuiDeadlineIo {
         Ok(count)
     }
 }
-#[cfg(feature = "tui")]
-impl std::io::Write for TuiDeadlineIo {
+impl std::io::Write for PrivateDeadlineIo {
     fn write(&mut self, body: &[u8]) -> std::io::Result<usize> {
         self.stream
             .set_write_timeout(Some(self.remaining()?.min(crate::IO_TIMEOUT)))?;
@@ -600,9 +661,100 @@ fn classify_reply(response: &Value) -> Result<(), &'static str> {
 mod tests {
     use super::*;
     #[test]
+    fn preview_socket_distinguishes_reply_loss_from_malformed_response() {
+        use std::{
+            fs,
+            io::{Read, Write},
+            os::unix::{fs::PermissionsExt, net::UnixListener},
+            time::{Duration, Instant},
+        };
+        let base = crate::test_temp::directory("preview-reply").unwrap();
+        let paths = crate::RuntimePaths::below(&base);
+        fs::create_dir(&paths.directory).unwrap();
+        fs::set_permissions(&paths.directory, fs::Permissions::from_mode(0o700)).unwrap();
+        for (reply, expected) in [
+            (&b""[..], crate::RuntimeError::Io),
+            (&b"malformed"[..], crate::RuntimeError::Protocol),
+        ] {
+            let listener = UnixListener::bind(&paths.socket).unwrap();
+            fs::set_permissions(&paths.socket, fs::Permissions::from_mode(0o600)).unwrap();
+            let worker = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut request = Vec::new();
+                stream.read_to_end(&mut request).unwrap();
+                assert!(!request.is_empty());
+                stream.write_all(reply).unwrap();
+            });
+            assert_eq!(
+                private_exchange(
+                    &paths,
+                    "backup.preview",
+                    || serde_json::json!({"schema":2}),
+                    Instant::now() + Duration::from_secs(2),
+                ),
+                Err(expected)
+            );
+            worker.join().unwrap();
+            fs::remove_file(&paths.socket).unwrap();
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn preview_error_details_are_closed_and_bound_to_the_stable_code() {
+        use omavless_control_protocol::{
+            PrivatePreviewRefusal as Refusal, StableErrorCode, error_response,
+        };
+        use serde_json::json;
+        for reason in [
+            Refusal::ReentryRequired,
+            Refusal::ArchiveSourceUnavailable,
+            Refusal::ArchiveUnreadable,
+        ] {
+            let response =
+                error_response("synthetic", 4, reason.code(), false, reason.details()).unwrap();
+            assert_eq!(Refusal::from_error(&response["error"]), Some(reason));
+        }
+        let stable = Refusal::Unavailable.code();
+        for details in [
+            json!({"previewReason":"archive_unreadable"}),
+            json!({"previewReason":"reentry_required","path":"/private/synthetic.ovb"}),
+            json!({"previewReason":"synthetic-only-secret"}),
+        ] {
+            assert!(error_response("synthetic", 4, stable, false, Some(details)).is_err());
+        }
+        assert!(
+            error_response(
+                "synthetic",
+                4,
+                StableErrorCode::InvalidArgument,
+                false,
+                Refusal::ReentryRequired.details()
+            )
+            .is_err()
+        );
+        let ordinary = error_response("synthetic", 4, stable, false, None).unwrap();
+        assert_eq!(
+            Refusal::from_error(&ordinary["error"]),
+            Some(Refusal::Unavailable)
+        );
+        assert!(
+            !preview_cli_refusal(Refusal::from_error(&ordinary["error"])).contains("systemctl")
+        );
+    }
+
+    #[test]
     fn preview_schema_is_separate_nonmutating_and_digest_strict() {
         let preview = serde_json::json!({"schema":1,"archive":"/private/synthetic.ovb","passphrase":"synthetic-only-secret","instanceId":"same","expectedRevision":0});
-        assert!(PreviewRequest::parse(&preview).is_ok());
+        assert!(!PreviewRequest::parse(&preview).unwrap().detailed());
+        let mut detailed = preview.clone();
+        detailed["schema"] = 2.into();
+        assert!(PreviewRequest::parse(&detailed).unwrap().detailed());
+        detailed["schema"] = 3.into();
+        assert!(PreviewRequest::parse(&detailed).is_err());
         for name in [
             "operationId",
             "confirmation",
@@ -619,6 +771,9 @@ mod tests {
         assert!(PreviewRequest::from_raw(duplicate.as_bytes()).is_err());
         let bound = serde_json::json!({"schema":1,"archive":"/private/synthetic.ovb","passphrase":"synthetic-only-secret","instanceId":"same","expectedRevision":0,"operationId":"new-op","confirmation":"replace-previewed-current-private-pair","expectedCiphertextDigest":"a".repeat(64)});
         let request = PreviewedRestoreRequest::parse(&bound).unwrap();
+        let mut not_restore = bound.clone();
+        not_restore["schema"] = 2.into();
+        assert!(PreviewedRestoreRequest::parse(&not_restore).is_err());
         let duplicate = serde_json::to_string(&bound)
             .unwrap()
             .replace("\"schema\":1", "\"schema\":1,\"schema\":1");
@@ -665,7 +820,7 @@ mod tests {
             "backup.restore_previewed",
         ] {
             assert_eq!(
-                private_tui_exchange(
+                private_exchange(
                     &paths,
                     method,
                     || panic!("no secret params after expiry"),
@@ -675,7 +830,7 @@ mod tests {
             );
         }
         assert_eq!(
-            private_tui_exchange(
+            private_exchange(
                 &paths,
                 "profiles.delete",
                 || panic!("closed selector must refuse"),
@@ -704,7 +859,10 @@ mod tests {
         let worker = std::thread::spawn(move || server.serve(Some(1)).unwrap());
         editor.accept(restore_for_tui(&paths, request));
         worker.join().unwrap();
-        assert_eq!(editor.state(), State::PreviewUnavailable);
+        assert_eq!(
+            editor.state(),
+            State::PreviewRefused(omavless_control_protocol::PrivatePreviewRefusal::Unavailable)
+        );
         assert!(editor.submit("no-followon".into()).is_none());
         assert!(editor.begin_preview().is_none());
         assert!(!base.join("profiles.json").exists());
@@ -749,7 +907,7 @@ mod tests {
         use std::io::{Read, Write};
         let (stream, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
         peer.set_nonblocking(true).unwrap();
-        let mut io = TuiDeadlineIo {
+        let mut io = PrivateDeadlineIo {
             stream,
             end: std::time::Instant::now(),
         };
@@ -783,7 +941,7 @@ mod tests {
         assert!(w.confirm());
         let request = w.submit("original".into()).unwrap();
         let (stream, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
-        let mut io = TuiDeadlineIo {
+        let mut io = PrivateDeadlineIo {
             stream,
             end: request.deadline(),
         };

@@ -59,6 +59,16 @@ for(const [label,digest] of removalIdentities){
 // Keep the exact previous installed development pair removable for rollback;
 // this is not generic admission for another 0.9.9 rebuild.
 if(selectedVersion==='0.9.9-1')for(const [arch,digest] of [
+ ['x86_64','268c5395cb88bb863b1020e6b2e84e4eb386b89d6111441f0593107e1c54a95e'],
+ ['aarch64','4fda8d5a08547be80d283303bb4c60c38b9c40c41e4f61bffd1ce8f5ac62f29d'],
+ ['x86_64','164d310cd4a4e1701bae4c6a3688f9a9bafdd116b1faf48ba71ee04c925d9940'],
+ ['aarch64','7fdea50ce33eb96f08f22894924a198e6c4e50959121e2740b260f0e34636157'],
+ ['x86_64','5f30258f9c7e9195000ef820649a37407408c1ddff90d4389c3bca9052f225bd'],
+ ['aarch64','250a7ef8c3d7e3c920dcef67547440651ec05037d2b984e35bfb110b2fe5f27c'],
+ ['x86_64','024b898c958e4cc0e4f102723c1316a611d424b671ea04c89733dfba067c32cd'],
+ ['aarch64','1dca7d937a9a13e3dc8d9b34ddb1b07bc02345e4ff7f98b041204129b053fad5'],
+ ['x86_64','70cf15ae577e688f3ef9ac4ea585d32fe44a3771c9ee34852b67c637829770e5'],
+ ['aarch64','a970aecae0a0ec67b3b36e305b04c8b22a6407fae30c235fdca4ae979b1160ed'],
  ['x86_64','bd6d82e5a9fefaff47e62e44ce65b6768aa1ef752bf6e8702d295c11112e1913'],
  ['aarch64','f23826c3bb603afdeac28b322c06c5050a72ac1d8b7f3cc83f05d38062c76463'],
  ['x86_64','ac0cfeac3fde5ae118dd1171354ec176d9cd8ee6d42506eddc383ec86ccb27be'],
@@ -292,8 +302,10 @@ userTest('cancelled UTF-8 widget removal retains checkout',{},[
 // native command, shell IPC, notification or QML process is started. Coupled
 // with the final-phase tests below this proves why package-before-widget order
 // skips the observer, without pretending that enabled-QML VM unload was tested.
-const qml=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
-const guardMatch=qml.match(/execDetached\(\["\/bin\/sh", "-c", ("if \[ -x \/usr\/bin\/omavless[^\n]+?")\]\)/);
+const qml=fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
+const widget=qml.match(/objectName: "omavlessService"\s+Component\.onDestruction: \{([\s\S]*?)\n    \}/);
+assert(widget,'destructor of the Service instance installed by the widget');
+const guardMatch=widget[1].match(/execDetached\(\["\/bin\/sh", "-c", ("if \[ -x \/usr\/bin\/omavless[^\n]+?")\]\)/);
 assert(guardMatch,'fixed native removal wrapper');
 const nativeGuard=JSON.parse(guardMatch[1]);
 assert.equal(nativeGuard,'if [ -x /usr/bin/omavless ]; then exec /usr/bin/omavless plugin watch-removal; fi',
@@ -452,6 +464,15 @@ for(const [arch,identity] of Object.entries(selected.identities)){
   for(const predecessor of published.pairs)
    dnsAdmission('public DNS under099 label '+arch+' '+predecessor.sourceCommit,predecessor.brokerSha,false,{version:selectedVersion});
  }
+}
+if(selectedVersion==='0.9.9-1')for(const [arch,digest] of [
+ ['x86_64','fe5922b7d89beb298a2853fd3690e00c0038ff5b18bcbc6167f8f1e14c870007'],
+ ['aarch64','d1bc7e9e15e7b6eb97dad8d84970366edffc5934098148eaf4e89b4f351367b0'],
+ ['x86_64','7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a'],
+ ['aarch64','4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8'],
+]){
+ dnsAdmission('retained nonpublic DNS '+arch,digest,true,{version:selectedVersion});
+ dnsAdmission('retained nonpublic DNS cannot acquire public label '+arch,digest,false);
 }
 for(const record of published.pairs)
  dnsAdmission('public DNS '+record.sourceCommit+' '+record.architecture,record.brokerSha,true);

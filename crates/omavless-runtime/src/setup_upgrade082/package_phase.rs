@@ -256,6 +256,13 @@ fn dns_receipt_matches(raw: &[u8], arch: &str, source: &str) -> bool {
 }
 
 impl Pair {
+    fn target(&self) -> PairTarget<'_> {
+        PairTarget {
+            source: &self.metadata.source,
+            version: &self.metadata.version,
+        }
+    }
+
     fn current(metadata: Metadata) -> Result<Self> {
         let uid = Uid::current().as_raw();
         let root = PathBuf::from(std::env::var_os("HOME").ok_or(Blocker::Environment)?)
@@ -461,13 +468,14 @@ fn package_owner_before() -> Result<()> {
     Ok(())
 }
 
-struct Previous098 {
+struct PreviousPair {
     members: Vec<Captured>,
     binaries: Vec<Archive>,
     dns_present: bool,
     require_prepared: bool,
+    version: String,
 }
-impl Previous098 {
+impl PreviousPair {
     fn capture(pair: &Pair, require_prepared: bool) -> Result<Self> {
         let receipt = Captured::read(
             Path::new("/usr/share/doc/omavless/build-identity.txt"),
@@ -480,13 +488,14 @@ impl Previous098 {
         let source = text
             .lines()
             .find_map(|line| line.strip_prefix("sourceCommit="))
-            .filter(|source| PUBLIC_098_SOURCES.contains(source) || *source == pair.metadata.source)
             .ok_or(Blocker::Predecessor)?;
-        let app_sha = app_identity(&receipt.bytes, std::env::consts::ARCH, source, "0.9.8")?;
-        if source == pair.metadata.source && app_sha != pair.app_digest {
+        let (version, same_target) = qualify_pair_predecessor(source, Some(pair.target()))?;
+        let app_sha = app_identity(&receipt.bytes, std::env::consts::ARCH, source, version)
+            .map_err(|_| Blocker::Predecessor)?;
+        if same_target && app_sha != pair.app_digest {
             return Err(Blocker::Predecessor);
         }
-        let published = if source == pair.metadata.source {
+        let published = if same_target {
             None
         } else {
             Some(published098(source, std::env::consts::ARCH)?)
@@ -503,6 +512,7 @@ impl Previous098 {
             binaries: vec![app],
             dns_present: false,
             require_prepared,
+            version: version.to_owned(),
         };
         let source = source.to_owned();
         previous.members.push(receipt);
@@ -587,7 +597,7 @@ impl Previous098 {
         Ok(previous)
     }
     fn recheck(&mut self) -> Result<()> {
-        package_owner098_before(self.dns_present, self.require_prepared)?;
+        previous_pair_ownership(&self.version, self.dns_present, self.require_prepared)?;
         for member in &mut self.members {
             member.recheck()?;
         }
@@ -598,7 +608,7 @@ impl Previous098 {
     }
 }
 
-fn package_owner098_before(dns_present: bool, require_prepared: bool) -> Result<()> {
+fn previous_pair_ownership(version: &str, dns_present: bool, require_prepared: bool) -> Result<()> {
     let mut query = Command::new("/usr/bin/pacman");
     query.env("LC_ALL", "C").arg("-Qq");
     let inventory =
@@ -615,7 +625,7 @@ fn package_owner098_before(dns_present: bool, require_prepared: bool) -> Result<
     query.env("LC_ALL", "C").args(["-Q", "omavless"]);
     if crate::production_observation::bounded_fixed_query(query, Duration::from_secs(3))
         .map_err(|_| Blocker::Predecessor)?
-        != "omavless 0.9.8-1\n"
+        != format!("omavless {version}-1\n")
     {
         return Err(Blocker::Predecessor);
     }
@@ -648,7 +658,7 @@ fn package_owner098_before(dns_present: bool, require_prepared: bool) -> Result<
     query.env("LC_ALL", "C").args(["-Q", "omavless-dns"]);
     if crate::production_observation::bounded_fixed_query(query, Duration::from_secs(3))
         .map_err(|_| Blocker::Predecessor)?
-        != "omavless-dns 0.9.8-1\n"
+        != format!("omavless-dns {version}-1\n")
     {
         return Err(Blocker::Predecessor);
     }
@@ -950,13 +960,13 @@ fn run_qualified_update(
     )?;
     let _signals = Signals::capture(&cancel)?;
     let mut context = if managed098 {
-        acquire_current_for(Some(&pair.metadata.source))?
+        acquire_current_for(Some(pair.target()))?
     } else {
         acquire_current()?
     };
     let mut unit_files = predecessor_units()?;
     let mut previous = if managed098 {
-        Some(Previous098::capture(&pair, false)?)
+        Some(PreviousPair::capture(&pair, false)?)
     } else {
         package_owner_before()?;
         None

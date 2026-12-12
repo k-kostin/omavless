@@ -119,9 +119,6 @@ pub struct Baseline {
     link_path: String,
     ifindex: i32,
     unchanged: Unchanged,
-    // Effective post-Revert defaults, not proof of override provenance. Only
-    // the new opportunistic admission needs this additional comparison gate.
-    reset_defaults: Option<Unchanged>,
 }
 
 impl fmt::Debug for Baseline {
@@ -256,21 +253,16 @@ impl Resolved {
         if !observation.empty_dns() {
             return Err(Error::NonPristine);
         }
-        let reset_defaults = if observation.unchanged.dns_over_tls == "opportunistic" {
-            let defaults = self.reset_defaults()?;
-            if defaults != observation.unchanged {
-                return Err(Error::UnsupportedPolicy);
-            }
-            Some(defaults)
-        } else {
-            None
-        };
+        // All supported modes use the same whole-link RevertLink. Even a
+        // plaintext link must match the effective post-reset settings.
+        if self.reset_defaults()? != observation.unchanged {
+            return Err(Error::UnsupportedPolicy);
+        }
         Ok(Baseline {
             owner: self.owner.clone(),
             link_path: self.link_path.clone(),
             ifindex: self.ifindex,
             unchanged: observation.unchanged,
-            reset_defaults,
         })
     }
 
@@ -313,9 +305,7 @@ impl Resolved {
     }
 
     fn verify_reset_defaults(&self, baseline: &Baseline) -> Result<(), Error> {
-        if let Some(expected) = &baseline.reset_defaults
-            && self.reset_defaults()? != *expected
-        {
+        if self.reset_defaults()? != baseline.unchanged {
             return Err(Error::OwnershipChanged);
         }
         Ok(())

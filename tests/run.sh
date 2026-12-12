@@ -31,6 +31,7 @@ python3 -m unittest -v \
   "$here/test_setup_upgrade_frontend.py" \
   "$here/test_setup_predecessor.py" \
   "$here/test_setup_pair_inventory.py" \
+  "$here/test_setup_dns_receipt_family.py" \
   "$here/test_marketplace_visual.py" \
   "$here/test_mihomo_validation_effects.py" \
   "$here/test_local_arch_package.py" \
@@ -89,7 +90,6 @@ if command -v node >/dev/null 2>&1; then
   node "$here/test-tui-i18n.js"
   node "$here/test-marketplace-setup.js"
   node "$here/test-stopped-runtime-panel.js"
-  node "$here/test-panel-search.js"
   node "$here/test-native-snapshot.js"
   node "$here/test-native-actions.js"
   node "$here/test-native-onboarding.js"
@@ -124,9 +124,10 @@ if command -v node >/dev/null 2>&1; then
   node "$here/test-native-protocol-disclosure.js"
   node "$here/test-native-mode-transition.js"
   node "$here/test-native-action-transitions.js"
-  node "$here/test-traffic-reference.js"
   node "$here/test-native-traffic.js"
   node "$here/test-native-statistics.js"
+  node "$here/test-native-statistics-qml.js"
+  node "$here/test-native-flows-qml.js"
   node "$here/test-native-ping.js"
 else
   echo "node unavailable: i18n runtime tests not run" >&2

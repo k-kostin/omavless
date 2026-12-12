@@ -38,10 +38,15 @@ impl Intent {
                         .metadata
                         .profiles
                         .iter()
-                        .find(|p| p.id == *id && !p.missing)?;
+                        .find(|p| p.id == *id && p.connectable())?;
                     (p.name.clone(), 1)
                 } else {
-                    let count = s.metadata.profiles.iter().filter(|p| !p.missing).count();
+                    let count = s
+                        .metadata
+                        .profiles
+                        .iter()
+                        .filter(|p| p.connectable())
+                        .count();
                     if count == 0 {
                         return None;
                     }

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Confirmed whole-application exit; ordinary UI close never calls this method.
 use super::*;
+use std::sync::{RwLockWriteGuard, TryLockError};
+use std::time::{Duration, Instant};
+
+const ADMISSION_WAIT: Duration = Duration::from_millis(250);
+const ADMISSION_RETRY: Duration = Duration::from_millis(10);
 
 fn disconnect_request(request: &Value) -> std::result::Result<Value, StableErrorCode> {
     omavless_control_protocol::validate_request(request)
@@ -35,6 +40,24 @@ fn clean(observation: &Value) -> bool {
 }
 
 impl RuntimeServer {
+    fn acquire_quit_gate(
+        &self,
+    ) -> std::result::Result<RwLockWriteGuard<'_, bool>, StableErrorCode> {
+        let deadline = Instant::now() + ADMISSION_WAIT;
+        let mut remaining = ADMISSION_WAIT;
+        while !remaining.is_zero() {
+            match self.quit_gate.try_write() {
+                Ok(gate) => return Ok(gate),
+                Err(TryLockError::Poisoned(_)) => return Err(StableErrorCode::InternalError),
+                Err(TryLockError::WouldBlock) => {}
+            }
+            remaining = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(remaining.min(ADMISSION_RETRY));
+            remaining = deadline.saturating_duration_since(Instant::now());
+        }
+        Err(StableErrorCode::Busy)
+    }
+
     pub(super) fn dispatch_quit(
         &self,
         request: &Value,
@@ -44,10 +67,14 @@ impl RuntimeServer {
             Ok(value) => value,
             Err(code) => return error_response(id, 0, code, false, None),
         };
-        // No timeout-driven kill of another operation. A concurrent unary
-        // operation must finish before the user can retry this explicit exit.
-        let Ok(mut gate) = self.quit_gate.try_write() else {
-            return error_response(id, 0, StableErrorCode::Busy, true, None);
+        // Give concurrent short reads a chance to finish. Expiry never kills
+        // another operation or permits a Disconnect without the write gate.
+        let mut gate = match self.acquire_quit_gate() {
+            Ok(gate) => gate,
+            Err(StableErrorCode::Busy) => {
+                return omavless_control_protocol::quit_admission_busy_response(id);
+            }
+            Err(code) => return error_response(id, 0, code, false, None),
         };
         if *gate {
             return error_response(id, 0, StableErrorCode::DaemonRestarting, false, None);

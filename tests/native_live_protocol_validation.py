@@ -37,10 +37,11 @@ CLASSES = {'vless-xhttp':'vless', 'vless-encryption':'vless', 'vless-reality-pq'
 MODES = {'default','auto','packet-up','stream-up','stream-one'}
 PUBLIC_ERRORS = {'invalid_request','unsupported_version','unknown_method','invalid_argument',
     'permission_denied','capability_unavailable','dns_pair_required','conflict','busy','not_found','core_rejected',
-    'subscription_unavailable','transition_failed_restored','manual_recovery_required',
+    'subscription_unavailable','transition_failed_restored','cancelled','manual_recovery_required',
     'daemon_restarting','internal_error'}
 # Only a definitive refusal or an explicitly restored transaction permits a
 # separately attended cleanup. Internal/core failures can leave uncertain state.
+# A cancelled connect preserves explicit Stop intent and cannot authorize restoration.
 DEFINITE_REFUSALS = {'invalid_request','unsupported_version','unknown_method','invalid_argument',
     'permission_denied','capability_unavailable','dns_pair_required','conflict','busy','not_found',
     'transition_failed_restored'}

@@ -325,9 +325,10 @@ It accepts bounded raw newline-separated links or standard/URL-safe/wrapped
 Base64, using canonical supported-profile validation. Whole prose/JSON/YAML
 documents and mixed subscription-URL lists refuse. The existing 32-KiB input,
 1,024-line and 256-total-stored-profile bounds apply. Counts expose no links;
-unsupported/invalid entries are skipped only when the bundle contains a valid
-profile. Canonical duplicates are counted separately, including existing
-records; one UUID on different servers is not a duplicate.
+unsupported/invalid entries can be skipped when the bundle contains a valid
+profile, subject to the whole-import refusal below. Canonical duplicates are
+counted separately, including existing records. One UUID on different servers
+is not a duplicate.
 
 Development #256 adds an optional closed `skipReasons` object to the bundle
 preview. Its six keys are `unsupported_field`, `unsupported_transport`,
@@ -345,16 +346,31 @@ count included them. Exact mutation replay retains the original typed summary in
 the original outcome cache without another fetch. Refresh-all exposes the same
 summary only on its successfully committed terminal operation record (maximum
 64 feeds × 1,024 candidates); failed/cancelled prefixes are not reported as saved.
-No new RPC, persisted profile field or independent cache is introduced.
+Compatible and saved-but-incompatible entries both count toward `accepted`.
+The existing profile list and UI snapshot optionally carry `compatibilityIssue`
+on an incompatible subscription row. Its display name comes from a bounded
+URI fragment, with a unique protocol label as the fallback. No URI or query
+parameter is included.
 
-An all-rejected import/feed retains `invalid_argument` with optional
-`error.details = {"importReasons": COUNTERS}` (1–1,024 rejected candidates).
-The producer and validator share this exact allowlist; other error codes and
-arbitrary details remain refused. All-rejected refresh preserves the old private
-store, timestamp and revision. A failed refresh-all may show only its original
-rejected-feed reasons, not the uncommitted preceding prefix. Remote feed scanning
-still ignores unknown schemes before canonical decoding; it does not promise an
-unsupported-protocol count for text it never treated as a profile candidate.
+A refused import/feed retains `invalid_argument` with optional
+`error.details = {"importReasons": COUNTERS}` (1–1,024 rejected or duplicate
+candidates). Recognized but unsupported VLESS multiplexing (`mux`,
+`muxConcurrency`) and provider extensions (`x-durev-type`, `x-durev-sni-change`,
+`x-durev-fixed`) make the individual subscription server unavailable for
+connection, startup and probes. The bounded original URI is stored privately
+and is returned only through explicit private export. The local bundle keeps
+its strict admission. Remote subscriptions also retain recognizable bounded
+Shadowsocks, ShadowsocksR and VMess records without admitting them for
+execution. Byte-identical duplicates count separately. Entries with distinct
+original URI bytes remain separate even when their canonical identities match.
+An incomplete refresh keeps unmatched prior rows marked unconfirmed. A full
+refusal preserves previous profiles, timestamp and revision. A failed
+refresh-all reports reasons from the refused feed. Public details are limited
+to the closed reason codes and bounded counts.
+
+V5 settings reads report saved login intent. Login separately validates the
+selected server. An unavailable target cannot start a connection. Changes to
+saved intent are published by the store transaction.
 
 `profiles.importBundle` requires exactly `input`, `previewFingerprint`,
 `operationId` and `expectedRevision`. The lowercase 64-hex fingerprint binds
@@ -407,7 +423,14 @@ actual 64-KiB serialized request / 256-KiB response envelopes. CRLF and JSON
 escaping do not bypass byte bounds. Preview/cancel never migrates the store;
 the first confirmed native insertion and legacy-to-v4 promotion are one
 existing exact-byte transaction. Mixed v4 remains sticky and old URI-only
-stores retain their existing versions. The closed Backup v3/v4 codec is shared.
+stores retain their existing versions until they need v5. Store v5 preserves
+saved-but-incompatible rows, distinguishable original URIs and unconfirmed
+rows from incomplete refreshes. An active unconfirmed row stays available
+for an explicit Disconnect. A later complete refresh may remove it after
+the connection ends. V5 stays in force after later writes, including WG/AWG
+changes. Backup uses its existing encryption format and accepts v3, v4 and
+v5 payloads. Runtime and Restore versions whose readers end at v4 reject v5
+before modifying it. Downgrade requires a separately retained older backup.
 Data support is not connection readiness. The development managed subset uses
 one credential-derived compatibility predicate before connected intent,
 startup selection or active replacement quiesce, and repeats it at render,
@@ -691,6 +714,39 @@ success schema and retry semantics are in
 The direct semantic CLI's connect/disconnect/mode calls use the same bounded
 client wait: a lost reply can follow a committed host transition, so exit 73
 requires a fresh status check before another action, never an automatic retry.
+
+A completed Disconnect that reaped an owned process group includes the
+optional boolean `stopGraceful` in the direct and paired frontend success
+result. True identifies a successful graceful exit initiated by this Stop.
+False also covers a child that exited before Stop or ended abnormally.
+If cleanup is unverified after reaping, the response remains
+`manual_recovery_required` and may include `error.details.stopGraceful`.
+The written Off intent advances the revision and the same operation replays
+that result without stopping again. A no-op can omit the field. The stop
+mechanism alone provides no route, DNS, or Internet verification.
+Ship the paired parsers together. The new panel also accepts the prior
+Disconnect envelope, while a strict older parser can treat extended replies
+as unknown.
+
+The existing `plugin.action` Disconnect and `plugin disconnect INSTANCE
+REVISION OPERATION [CONNECT_OPERATION]` accept an optional original Connect
+operation ID. The runtime ties it to the currently admitted Connect and its
+original revision within the authenticated local owner and daemon instance.
+An accepted stop request returns `accepted:true` with both operation IDs and
+the original revision. The original owner then checks cancellation before
+intent, spawn, each bounded readiness attempt, and final commit. Its final
+`cancelled` response represents verified Off at the new revision. Unverified
+cleanup uses `manual_recovery_required` and can carry the same stop evidence.
+A stop request that loses the commit race returns `conflict`. A fresh
+ordinary Disconnect is available after reviewing the committed connection.
+The panel retains the original Connect to reconcile a lost reply.
+For addressed Disconnect, CLI exit 74 reports refusal before submission and
+exit 73 reports a lost or invalid acknowledgement.
+
+When a verified same-boot managed Stop fence blocks ordinary daemon startup,
+the daemon exits with status 78. The packaged user unit keeps the failure
+visible and skips automatic restarts for this status. The fence remains in
+place, and other startup failures keep their existing restart policy.
 
 ### Fresh local runtime observation (v1)
 

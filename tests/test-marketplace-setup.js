@@ -214,8 +214,8 @@ test('missing app or unactivated account keeps setup shell after read-only launc
     assert.equal(state.bootstrapRequired({state:value}, nativeOwner, nativeSnapshot!==null, false, false, false),
       value !== 'ready' && (appMissing || !nativeOwner || !nativeSnapshot || stopped));
   }
-  assert(panel.includes('visible: !root.bootstrapRequired && vless.nativeOwner && root.page !== "diagnostics"'));
-  assert(panel.includes('visible: !root.bootstrapRequired && vless.nativeOwner && (root.page === "main" || root.page === "subscription")'));
+  assert(panel.includes('visible: !root.bootstrapRequired && root.page !== "diagnostics"'));
+  assert(panel.includes('visible: !root.bootstrapRequired && (root.page === "main" || root.page === "subscription")'));
 });
 test('known stopped facts supersede a stale snapshot but never waive pending or unknown work', () => {
   for (const value of ['needs_runtime_start','needs_broker_stopped']) {

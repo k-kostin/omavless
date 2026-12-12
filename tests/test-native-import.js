@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+const {bindNativeTransport,transportExited}=require('./native-action-transport-fixture.js');
 // Execute the actual production parser and Service methods with synthetic data.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -64,7 +65,7 @@ test('actual managed preview warning explains refusal before unchanged explicit 
     assert(!warning.includes('synthetic-unchanged-config'));
     assert(c.confirmNativeImport('Kept'));
     assert.equal(c.nativePending.action,'profile-import');
-    assert.equal(c.nativePending.input,'Kept\nsynthetic-unchanged-config');
+    assert.equal(c.actionTransport.request.input,'Kept\nsynthetic-unchanged-config');
   }
 });
 test('managed reasons are a finite localized projection, never raw backend text',()=>{
@@ -164,7 +165,8 @@ test('native authentication explanation wraps without changing provider-value el
   assert(prompt.includes('elide: parent.modelData.wrap ? Text.ElideNone : Text.ElideMiddle'));
 });
 function harness() {
-  const source = fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
+  const source = fs.readFileSync(path.join(__dirname,'../plugin/NativeImport.qml'),'utf8');
+  const service = fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
   const c = vm.createContext({NativeSnapshot:parser,nativeOwner:true,nativeRuntimeUnavailable:false,nativeSnapshotFailed:false,
     nativeSnapshot:{instanceId:'instance-one',revision:4,lastKnownActual:'disconnected',
       desired:{connected:false,mode:'rule',generation:3},profiles:[{id:'existing-id',name:'Existing',missing:false,subscriptionId:''}]},
@@ -174,19 +176,23 @@ function harness() {
     _nativeOperationSerial:0,_nativeImportContext:null,_nativeSourceContext:null,_nativePreviewContext:null,
     importPreview:{},nativeBundlePreview:null,bundleReady:0,nativeImportSource:{running:false},nativeImportPreview:{running:false},
     nativeActionProcess:{running:false},backendPath:'/synthetic/backend.sh',ready:[],subscriptionReady:[]});
-  c.importReady = (...args) => c.ready.push(args);
-  c.nativeBundleReady = () => c.bundleReady++;
-  c.startNativeSubscription = (...args) => { c.subscriptionReady.push(args); return true; };
+  bindNativeTransport(c,service);
+  c.ui = {profileReady: (...args) => c.ready.push(args), bundleReady: () => c.bundleReady++};
+  c.openSubscription = (...args) => { c.subscriptionReady.push(['',...args]); return true; };
   for (const name of ['nativeFactsCurrent','nativeCanAct','nativeActionRunning','nativeImportBusy']) {
-    const match = source.match(new RegExp('readonly property bool '+name+': ([\\s\\S]*?)(?=\\n  (?:property|readonly|function|$))'));
+    const match = (name==='nativeImportBusy'?source:service).match(new RegExp('readonly property bool '+name+': ([\\s\\S]*?)(?=\\n  (?:property|readonly|function|$))'));
     assert(match, name);
     vm.runInContext('Object.defineProperty(this,"'+name+'",{get:function(){return ('+match[1].trim()+');}});',c);
   }
-  for (const name of ['cancelNativeImport','startNativeImport','startNativeImportText','nativeImportCurrent','finishNativeImportSource',
-    'finishNativeImportPreview','confirmNativeImport','confirmNativeBundle','isValidName','reconcileNativeAction']) {
-    const start=source.indexOf('  function '+name+'('), end=source.indexOf('\n  }',start)+4;
-    assert(start>=0 && end>start,name);vm.runInContext(source.slice(start,end),c);
+  for (const [file,names] of [[source,['canStartImport','cancelNativeImport','startNativeImport','startNativeImportText','nativeImportCurrent',
+       'finishNativeImportSource','finishNativeImportPreview','confirmNativeImport','confirmNativeBundle']],
+     [service,['isValidName','submitNativeImport','reconcileNativeAction']]]) {
+    for(const name of names) {
+      const start=file.indexOf('  function '+name+'('), end=file.indexOf('\n  }',start)+4;
+      assert(start>=0 && end>start,name);vm.runInContext(file.slice(start,end),c);
+    }
   }
+  c.submit=c.submitNativeImport;
   return c;
 }
 function sourced(c, input='synthetic-private-link', kind='clipboard') {
@@ -219,7 +225,7 @@ function previewed(c, input='synthetic-private-link', kind='clipboard') {
   sourced(c,input,kind);c.nativeImportPreview.running=false;c.finishNativeImportPreview(0,frame());
 }
 function sourceStarted(c) {
-  const source=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
+  const source=fs.readFileSync(path.join(__dirname,'../plugin/NativeImport.qml'),'utf8');
   const start=source.indexOf('    onStarted: {',source.indexOf('id: nativeImportSource'));
   const body=source.slice(start+'    onStarted: {'.length,source.indexOf('\n    }',start));
   c.root=c;c.writes=[];c.write=text=>c.writes.push(text);
@@ -266,10 +272,10 @@ test('IPC handler reports confirmation only and does not invoke legacy replaceme
   const start=panel.indexOf('    function importConfig(');
   const fn=panel.slice(start,panel.indexOf('\n    }',start)+6).replace('(path: string): string','(path)');
   for(const allowed of [true,false]) {
-    const calls=[];const c=vm.createContext({vless:{nativeOwner:true,startNativeImport:(...args)=>{calls.push(args);return allowed;}}});
+    const calls=[];const c=vm.createContext({vless:{imports:{openFile:(...args)=>{calls.push(args);return allowed;}}}});
     vm.runInContext(fn,c);
     assert.equal(c.importConfig('/tmp/private-name'),allowed?'ok: confirmation required':'error: native import unavailable');
-    assert.deepEqual(calls,[['file','/tmp/private-name']]);
+    assert.deepEqual(calls,[['/tmp/private-name']]);
   }
 });
 test('UTF8 input bounds never truncate and reject NUL or malformed surrogate',()=>{
@@ -296,7 +302,7 @@ test('clipboard and file contents use same classifier without exposing input in 
     assert.equal(c.nativeImportSource.command[2],'native-import-'+kind);
     assert.equal(c._nativeImportContext.input,'private\ninput');
     assert.equal(c.importPreview.server,'192.0.2.1');assert.equal(c.ready.length,1);
-    assert.deepEqual(c.ready[0],['native-'+kind,'','Synthetic']);
+    assert.deepEqual(c.ready[0],['native-'+kind,'Synthetic']);
     assert(!JSON.stringify(c.nativeImportSource.command).includes('private'));
     assert.equal(JSON.stringify(c.nativeSnapshot),before);
   }
@@ -344,11 +350,11 @@ test('Add rejects duplicates without replacement and confirmation preserves exac
   }
   const c=harness(), before=JSON.stringify(c.nativeSnapshot);previewed(c,'  private-input\n','file');
   assert.equal(c.confirmNativeImport('New <b>name</b>'),true);
-  assert.equal(c.nativePending.action,'profile-import');assert.equal(c.nativePending.input,'New <b>name</b>\n  private-input\n');
+  assert.equal(c.nativePending.action,'profile-import');assert.equal(c.actionTransport.request.input,'New <b>name</b>\n  private-input\n');
   assert.equal(c.nativeActionProcess.command.length,6);assert(!JSON.stringify(c.nativeActionProcess.command).includes('private-input'));
   assert.equal(c._nativeImportContext,null);assert.equal(JSON.stringify(c.importPreview),'{}');
-  const saved=JSON.stringify(c.nativePending);c.nativeActionProcess.running=false;c.nativeOutcomeUnknown=true;
-  assert.equal(c.reconcileNativeAction(),true);assert.equal(JSON.stringify(c.nativePending),saved);assert.equal(c.nativeActionProcess.stdinEnabled,true);
+  const saved=JSON.stringify(c.actionTransport.request);transportExited(c);c.nativeOutcomeUnknown=true;
+  assert.equal(c.reconcileNativeAction(),true);assert.equal(JSON.stringify(c.actionTransport.request),saved);assert.equal(c.nativeActionProcess.stdinEnabled,true);
   assert.equal(JSON.stringify(c.nativeSnapshot),before);
 });
 test('direct entry uses canonical preview without acquisition, write or connection',()=>{
@@ -359,10 +365,10 @@ test('direct entry uses canonical preview without acquisition, write or connecti
   assert.equal(c._nativePreviewContext.input,'synthetic-private-link');
   assert.equal(c.nativePending,null);
   c.nativeImportPreview.running=false;c.finishNativeImportPreview(0,frame());
-  assert.deepEqual(c.ready[0],['native-entry','','Synthetic']);
+  assert.deepEqual(c.ready[0],['native-entry','Synthetic']);
   assert.equal(JSON.stringify(c.nativeSnapshot),before);
   assert(c.confirmNativeImport('Typed'));
-  assert.equal(c.nativePending.input,'Typed\nsynthetic-private-link');
+  assert.equal(c.actionTransport.request.input,'Typed\nsynthetic-private-link');
 });
 test('direct subscription entry requires confirmation and canonical duplicate decision',()=>{
   for(const duplicate of [false,true]) {
@@ -418,15 +424,15 @@ test('bundle confirmation binds exact private input and fingerprint only through
   c.nativeImportPreview.running=false;c.finishNativeImportPreview(0,frame(bundle()));
   assert(c.confirmNativeBundle());
   assert.equal(c.nativePending.action,'profile-bundle-import');
-  assert.equal(c.nativePending.input,'a'.repeat(64)+'\nprivate\nbundle');
+  assert.equal(c.actionTransport.request.input,'a'.repeat(64)+'\nprivate\nbundle');
   assert.equal(c.nativeActionProcess.command.length,6);
   assert(!JSON.stringify(c.nativeActionProcess.command).includes('private'));
   assert.equal(c.nativeBundlePreview,null);assert.equal(c._nativeImportContext,null);
-  const saved=JSON.stringify(c.nativePending);c.nativeActionProcess.running=false;c.nativeOutcomeUnknown=true;
-  assert(c.reconcileNativeAction());assert.equal(JSON.stringify(c.nativePending),saved);
+  const saved=JSON.stringify(c.actionTransport.request);transportExited(c);c.nativeOutcomeUnknown=true;
+  assert(c.reconcileNativeAction());assert.equal(JSON.stringify(c.actionTransport.request),saved);
   const response=JSON.stringify({api:'omavless.control',version:1,id:'save',ok:true,revision:5,
-    result:{schemaVersion:1,instanceId:c.nativePending.instanceId,operationId:c.nativePending.operationId,action:'profile-bundle-import',applied:true}});
-  assert.equal(parser.parseAction(response,c.nativePending).ok,true);
+    result:{schemaVersion:1,instanceId:c.actionTransport.request.instanceId,operationId:c.nativePending.operationId,action:'profile-bundle-import',applied:true}});
+  assert.equal(parser.parseAction(response,c.actionTransport.request).ok,true);
 });
 test('bundle stale epoch/revision, unknown state and no-new preview refuse writes',()=>{
   for (const change of [c=>c.nativeSnapshot.revision++,c=>c.nativeSnapshot.instanceId='new',
@@ -436,13 +442,10 @@ test('bundle stale epoch/revision, unknown state and no-new preview refuse write
     assert.equal(c.confirmNativeBundle(),false);assert.equal(c.nativePending,null);
   }
 });
-test('actual panel signal routes direct entry as well as file/clipboard previews',()=>{
+test('Panel subscribes to import presentation signals and opens its prompts',()=>{
   const source=fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
-  const start=source.indexOf('    function onImportReady('),end=source.indexOf('\n    }',start)+6;
-  const calls=[], c=vm.createContext({vless:{nativeOwner:true},root:{opened:true,beginImport:(...args)=>calls.push(args)}});
-  vm.runInContext(source.slice(start,end),c);
-  for (const kind of ['native-entry','native-file','native-clipboard']) c.onImportReady(kind,'','Synthetic');
-  c.onImportReady('legacy','','Synthetic');assert.equal(calls.length,3);
+  assert.match(source,/Connections\s*\{\s*target: vless\.imports[\s\S]*?onProfileReady\(kind, suggestedName\)[\s\S]*?root\.beginImport\(kind, suggestedName\)/);
+  assert.match(source,/onBundleReady\(\)[\s\S]*?bundleImportPrompt\.open\(\)/);
   assert(source.includes('bundleImportPrompt.visible'));
 });
 test('private direct entry starts masked and clears reveal on every close',()=>{

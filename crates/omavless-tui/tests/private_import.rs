@@ -79,17 +79,17 @@ fn closed_import_reasons_render_both_locales_at_minimum_size_and_reject_private_
     let reasons = json!({"unsupported_field":1,"unsupported_transport":1,
         "unsupported_option":1,"invalid_profile":1,"unsupported_protocol":1,"duplicate":1});
     for locale in [Locale::En, Locale::Ru] {
-        let (mut app, now) = app(locale);
-        press(&mut app, KeyCode::F(3), now);
-        app.import_paste(PRIVATE.into());
-        press(&mut app, KeyCode::Enter, now);
-        let request = app.take_import_request().unwrap();
+        let (mut preview_app, now) = app(locale);
+        press(&mut preview_app, KeyCode::F(3), now);
+        preview_app.import_paste(PRIVATE.into());
+        press(&mut preview_app, KeyCode::Enter, now);
+        let request = preview_app.take_import_request().unwrap();
         let mut value = bundle(1);
         value["result"]["counts"] = json!({"accepted":1,"duplicates":1,"skipped":5});
         value["result"]["skipReasons"] = reasons.clone();
-        app.finish_import(request.settle(Ok(value)));
-        assert_eq!(app.import.as_ref().unwrap().state(), State::Preview);
-        let output = render(&app, now, 70, 24);
+        preview_app.finish_import(request.settle(Ok(value)));
+        assert_eq!(preview_app.import.as_ref().unwrap().state(), State::Preview);
+        let output = render(&preview_app, now, 70, 24);
         for key in [
             "unsupported_field",
             "unsupported_transport",
@@ -104,6 +104,23 @@ fn closed_import_reasons_render_both_locales_at_minimum_size_and_reject_private_
             );
         }
         assert!(output.contains("Esc"));
+        assert!(!output.contains(PRIVATE));
+
+        let (mut rejected, now) = app(locale);
+        press(&mut rejected, KeyCode::F(3), now);
+        rejected.import_paste(PRIVATE.into());
+        press(&mut rejected, KeyCode::Enter, now);
+        let request = rejected.take_import_request().unwrap();
+        rejected.finish_import(request.settle(Ok(json!({"ok":false,"revision":7,"error":{
+            "code":"invalid_argument","message":PRIVATE,"retryable":false,
+            "details":{"importReasons":{"unsupported_field":35,"unsupported_option":1}}
+        }}))));
+        let output = render(&rejected, now, 70, 24);
+        let expected = match locale {
+            Locale::En => "Rejected profiles — 36",
+            Locale::Ru => "Отклонено профилей — 36",
+        };
+        assert!(output.contains(expected), "missing bounded rejection total");
         assert!(!output.contains(PRIVATE));
     }
     let now = Instant::now();

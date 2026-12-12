@@ -844,6 +844,29 @@ impl std::ops::Deref for NativeMigrationBorrow {
     }
 }
 impl NativeOrdinaryLease {
+    /// Recheck the exact committed keeper without borrowing or revoking it.
+    /// A recovery-origin lease cannot vouch for a normal Restore.
+    pub(crate) fn matches_committed_restore(
+        &self,
+        held: &Arc<Mutex<super::retained::HeldExecution>>,
+        paths: &CutoverPaths,
+        uid: u32,
+        generation: u64,
+    ) -> bool {
+        matches!(&self.original, NativeOrdinaryCustody::Committed(original)
+            if Arc::ptr_eq(original, held)
+                && held.try_lock().is_ok_and(|held| held.settled_ordinary(&self.lock)))
+            && self.paths == *paths
+            && self.uid == uid
+            && self.generation == generation
+            && self.available.load(Ordering::Acquire)
+            && !self.scope.load(Ordering::Acquire)
+            && self
+                .lock
+                .get()
+                .is_some_and(|lock| current_ordinary_lease(lock, paths, uid, generation).is_ok())
+    }
+
     pub(crate) fn borrow(
         &self,
         paths: &CutoverPaths,

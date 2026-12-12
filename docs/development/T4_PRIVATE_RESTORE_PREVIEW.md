@@ -7,6 +7,28 @@ tree equals the installed Backup runtime `662ba087`. Existing API source
 not activate default methods or add Restore TUI, whole settings, cold recovery,
 Connect, service control or historical evidence as authority.
 
+## Current 0.9.9 Preview contract
+
+The selected `product-private-restore` candidate accepts schemas 1 and 2 for
+`backup.preview`. Schema 1 retains its existing request and response shapes.
+Schema 2 opts in to closed refusal details for an unavailable archive source,
+an unreadable or unauthenticated archive, and a required runtime reentry.
+Preview success is the same bounded count and digest result. Restore continues
+to use schema 1 with its existing digest, replay, and uncertain-outcome rules.
+
+The restart advice is available only after a settled Restore when the current
+owner still holds the exact healthy, committed lease, has no unresolved work,
+and verifies that the VPN and VPN login autoconnect are Off. The advice leaves
+the keeper and private data in place. To start a new Preview in this state,
+run `systemctl --user restart omavless-runtime.service`, then open Restore.
+Closing the terminal window leaves the runtime running. The CLI and TUI never
+perform a restart or repeat Restore on the user's behalf. The TUI withdraws
+restart advice when the verified runtime state or revision changes.
+
+Synthetic tests exercised two separate processes using the production socket,
+retained Restore engine, and startup reconciliation with a fixture host.
+Installed acceptance of the packaged user-service restart is still open.
+
 ## Two separate semantic requests
 
 Behind the existing `t4-manager-actor-service` feature only:

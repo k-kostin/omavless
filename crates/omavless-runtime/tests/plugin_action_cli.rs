@@ -88,6 +88,58 @@ fn onboarding_cli_has_fixed_envelope_admission_and_unknown_outcome() {
 }
 
 #[test]
+fn addressed_stop_cli_preserves_acknowledgement_and_unknown_outcome() {
+    let base = socket_base("addressed-stop-cli");
+    let directory = base.join("omavless");
+    fs::create_dir(&directory).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = directory.join("control.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let rejected = private_invoke(&base, "disconnect", b"", &["operation-1"]);
+    assert_eq!(rejected.status.code(), Some(74));
+    assert!(rejected.stdout.is_empty());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false).unwrap();
+    let worker = thread::spawn(move || {
+        for reply in [true, false] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request =
+                decode_request(&read_unary_frame(&mut stream, FrameKind::Request).unwrap())
+                    .unwrap();
+            assert_eq!(request["method"], "plugin.action");
+            assert_eq!(
+                request["params"],
+                json!({"instanceId":"instance-1","expectedRevision":3,
+                "operationId":"operation-1","action":"disconnect","targetOperationId":"original-connect"})
+            );
+            if reply {
+                let response = success_response(request["id"].as_str().unwrap(), 3,
+                    json!({"schemaVersion":1,"instanceId":"instance-1","operationId":"operation-1",
+                        "action":"disconnect","targetOperationId":"original-connect","accepted":true})).unwrap();
+                stream
+                    .write_all(&encode_response(&response).unwrap())
+                    .unwrap();
+            }
+        }
+    });
+    let accepted = private_invoke(&base, "disconnect", b"", &["original-connect"]);
+    let unknown = private_invoke(&base, "disconnect", b"", &["original-connect"]);
+    worker.join().unwrap();
+    fs::remove_dir_all(base).unwrap();
+    assert_eq!(accepted.status.code(), Some(0));
+    let accepted: serde_json::Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(accepted["result"]["accepted"], true);
+    assert!(accepted["result"].get("applied").is_none());
+    assert_eq!(unknown.status.code(), Some(73));
+    assert!(unknown.stdout.is_empty());
+}
+
+#[test]
 fn routing_cli_local_rejection_is_not_submitted_and_private() {
     let base = socket_base("routing-admission");
     let directory = base.join("omavless");
@@ -492,6 +544,50 @@ fn fixed_plugin_cli_maps_actions_and_reports_lost_reply_as_unknown() {
     let socket = directory.join("control.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    let invoke = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omavless"))
+            .env("XDG_RUNTIME_DIR", &base)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    listener.set_nonblocking(true).unwrap();
+    for (args, code, error) in [
+        (
+            vec![
+                "plugin",
+                "disconnect",
+                "instance-1",
+                "private-revision",
+                "operation-1",
+            ],
+            2,
+            "OmaVLESS semantic command argument is invalid\n",
+        ),
+        (
+            vec![
+                "plugin",
+                "disconnect",
+                "instance-1",
+                "3",
+                "operation-1",
+                "original-connect",
+                "private-surplus",
+            ],
+            74,
+            "OmaVLESS action was not submitted; review the input before retrying\n",
+        ),
+    ] {
+        let invalid = invoke(&args);
+        assert_eq!(invalid.status.code(), Some(code));
+        assert!(invalid.stdout.is_empty());
+        assert_eq!(invalid.stderr, error.as_bytes());
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+    listener.set_nonblocking(false).unwrap();
     let worker = thread::spawn(move || {
         for (index, action) in ["disconnect", "mode", "connect", "disconnect"]
             .into_iter()
@@ -506,6 +602,7 @@ fn fixed_plugin_cli_maps_actions_and_reports_lost_reply_as_unknown() {
             assert_eq!(request["params"]["instanceId"], "instance-1");
             assert_eq!(request["params"]["operationId"], "operation-1");
             assert_eq!(request["params"]["expectedRevision"], 3);
+            assert!(request["params"].get("targetOperationId").is_none());
             if action == "connect" {
                 assert_eq!(request["params"]["mode"], "rule");
             }
@@ -519,13 +616,6 @@ fn fixed_plugin_cli_maps_actions_and_reports_lost_reply_as_unknown() {
                 .unwrap();
         }
     });
-    let invoke = |extra: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_omavless"))
-            .env("XDG_RUNTIME_DIR", &base)
-            .args(extra)
-            .output()
-            .unwrap()
-    };
     for args in [
         vec!["plugin", "disconnect", "instance-1", "3", "operation-1"],
         vec!["plugin", "mode", "instance-1", "3", "operation-1", "global"],
@@ -550,15 +640,5 @@ fn fixed_plugin_cli_maps_actions_and_reports_lost_reply_as_unknown() {
             .contains("operation-1")
     );
     worker.join().unwrap();
-    let invalid = invoke(&[
-        "plugin",
-        "disconnect",
-        "instance-1",
-        "3",
-        "operation-1",
-        "extra",
-    ]);
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(invalid.stdout.is_empty());
     fs::remove_dir_all(base).unwrap();
 }

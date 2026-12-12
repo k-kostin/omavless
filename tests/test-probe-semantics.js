@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const i18n = require('../plugin/I18n.js');
 const panel = fs.readFileSync(__dirname + '/../plugin/Panel.qml', 'utf8');
-const service = fs.readFileSync(__dirname + '/../plugin/Service.qml', 'utf8');
+const service = fs.readFileSync(__dirname + '/../plugin/NativeDiagnostics.qml', 'utf8');
 const snapshot = vm.createContext({});
 vm.runInContext(fs.readFileSync(__dirname + '/../plugin/NativeSnapshot.js', 'utf8'), snapshot);
 function load(context, source, name) {
@@ -21,7 +21,7 @@ for (const locale of ['en', 'ru']) {
     unresolved: {resolved: false, reachable: false, latencyMs: -1}
   };
   const context = vm.createContext({
-    vless: {probeResult: id => rows[id] || null},
+    vless: {batch:{probeResult: id => rows[id] || null}},
     textFor: (key, args) => i18n.translate(key, locale, args)
   });
   load(context, panel, 'nativeProbeLabel');

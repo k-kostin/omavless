@@ -64,12 +64,19 @@ impl HeldExecution {
         self.available.store(false, Ordering::Release);
         self.engine.revoke_native();
     }
+    pub(super) fn settled_ordinary(&self, lock: &Arc<OnceLock<MigrationLock>>) -> bool {
+        self.activated && self.fenced && self.ordinary_graph_matches(lock)
+    }
+
+    fn ordinary_graph_matches(&self, lock: &Arc<OnceLock<MigrationLock>>) -> bool {
+        Arc::ptr_eq(lock, &self.ordinary_lock)
+            && self.failed_lock.is_none()
+            && self.lock.is_none()
+            && self.engine.ordinary_lease_held()
+    }
+
     pub(super) fn check_ordinary(&mut self, lock: &Arc<OnceLock<MigrationLock>>) -> Result<(), ()> {
-        if !Arc::ptr_eq(lock, &self.ordinary_lock)
-            || self.failed_lock.is_some()
-            || self.lock.is_some()
-            || !self.engine.ordinary_lease_held()
-        {
+        if !self.ordinary_graph_matches(lock) {
             return Err(());
         }
         self.engine.check_ordinary_lease_prefix()
@@ -131,6 +138,27 @@ impl HeldExecutionSlot {
                 .is_ok_and(|held| held.engine.cut_only_unavailable())
         })
     }
+    #[cfg(all(test, not(feature = "product-private-backup")))]
+    pub(super) fn set_test_preview_keeper_fault(&self, fault: &str) {
+        let original = self.original.as_ref().unwrap();
+        match fault {
+            "inactive" => original.lock().unwrap().activated = false,
+            "revoked" => original
+                .lock()
+                .unwrap()
+                .available
+                .store(false, Ordering::Release),
+            "poisoned" => {
+                let poison = std::panic::catch_unwind(|| {
+                    let _held = original.lock().unwrap();
+                    panic!("synthetic Preview keeper poison");
+                });
+                assert!(poison.is_err() && original.is_poisoned());
+            }
+            _ => unreachable!(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn occupied(&self) -> bool {
         self.original.is_some()
@@ -773,6 +801,80 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.invalidate_connection_close();
         // Never take/reinsert or clear the installed holder, even on success.
         result
+    }
+
+    /// Advice only. No ordinary lease borrow, retry, slot release or backend
+    /// mutation can be triggered by an unsuccessful Preview.
+    pub(in crate::native_coordinator) fn settled_restore_reentry(&mut self, revision: u64) -> bool {
+        let Some(fence) = self
+            .required_ownership
+            .filter(|fence| fence.phase == crate::cutover::OwnershipPhase::Rust)
+        else {
+            return false;
+        };
+        let Some(original) = self
+            .held_restore_execution
+            .original
+            .as_ref()
+            .map(Arc::clone)
+        else {
+            return false;
+        };
+        let matches_keeper = |owner: &Self| {
+            owner
+                .transaction
+                .matches_committed_restore(&original, fence.generation)
+        };
+        if self.revision() != revision
+            || !self.coordinator.preview_pair_idle()
+            || self.transaction.blocked()
+            || self.native_completed_origin.is_some()
+            || self.auxiliary_recovery_required
+            || self
+                .batch
+                .as_ref()
+                .is_some_and(|batch| batch.stopped || batch.active.is_some())
+            || self.actual() != crate::lifecycle::ActualState::Disconnected
+            || self
+                .transaction
+                .host()
+                .auxiliary_slot()
+                .is_none_or(|slot| !slot.mutation_safe())
+            || !matches_keeper(self)
+        {
+            return false;
+        }
+        let Ok(desired) = self.transaction.desired_for_status() else {
+            return false;
+        };
+        if desired.connected {
+            return false;
+        }
+        let Ok(raw) = omavless_store::read_private_utf8(self.transaction.store_path(), self.uid())
+        else {
+            return false;
+        };
+        let Ok(store) = omavless_domain::private_store::parse_private_store(&raw) else {
+            return false;
+        };
+        if !store.startup_is_configured() || store.startup_preferences().enabled {
+            return false;
+        }
+        self.transaction
+            .host_mut()
+            .fresh_observation(&desired)
+            .is_ok_and(|observed| {
+                !observed.owned_core_running
+                    && observed.owned_auxiliary_mihomo_count == 0
+                    && observed.managed_tun_count == 0
+                    && !observed.owned_controller_config_verified
+                    && !observed.desired_profile_matches_owned
+            })
+            && self
+                .transaction
+                .desired_for_status()
+                .is_ok_and(|now| now == desired)
+            && matches_keeper(self)
     }
 
     pub(crate) fn current_intent_paused(&self) -> bool {

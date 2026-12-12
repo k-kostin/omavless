@@ -14,11 +14,14 @@ use crate::lifecycle::{
     ConnectionPreflightError, HostStepError, LifecycleHost, NativeLocalObservation,
 };
 use crate::managed_pair::ManagedPair;
+use crate::managed_stop_fence::ManagedStopFence;
+use crate::route_policy_readback::Snapshot as RoutePolicySnapshot;
 use omavless_domain::config::MAX_TEMPLATE_BYTES;
 use omavless_domain::private_store::parse_private_store;
 use omavless_mihomo::observation::{processes_named_strict, tun_interface_count_strict};
 use omavless_mihomo::validate_config;
 use omavless_store::{atomic_replace_private, read_private_utf8};
+use sha2::{Digest, Sha256};
 use std::env;
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
@@ -28,6 +31,7 @@ use std::time::{Duration, Instant};
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(20);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const OBSERVATION_TIMEOUT: Duration = Duration::from_millis(250);
+const ROUTE_BASELINE_TIMEOUT: Duration = Duration::from_millis(750);
 const MAX_PATH_BYTES: usize = 4096;
 
 /// Captured only from the actual parent-owned host. All controller reads and
@@ -493,10 +497,15 @@ pub struct NativeLifecycleHost {
     // Retained across stop until disappearance is proved. A replacement at
     // the same configured name cannot silently become our connected device.
     tun_identity: Option<(String, u64)>,
+    last_stop_outcome: Option<crate::core::StopOutcome>,
+    stop_cleanup_pending: bool,
+    staged_builtin_route_config: Option<[u8; 32]>,
+    route_baseline: Option<RoutePolicySnapshot>,
+    managed_stop_fence: Option<ManagedStopFence>,
+    #[cfg(test)]
+    route_observation_fixture: Option<fn(Instant) -> Option<RoutePolicySnapshot>>,
     #[cfg(test)]
     close_fixture: Option<CloseFixture>,
-    #[cfg(test)]
-    close_stop_outcome: Option<crate::core::StopOutcome>,
     #[cfg(all(test, feature = "developer-image-witness"))]
     prepared_image: Option<PreparedImageObservation>,
     #[cfg(all(test, feature = "developer-image-witness"))]
@@ -515,25 +524,48 @@ pub struct NativeLifecycleHost {
 /// This snapshot has no lifecycle effect or caller-selected observation target.
 #[derive(Clone)]
 pub struct StatsOffContext {
-    proc_root: PathBuf,
+    config_directory: PathBuf,
     sys_net: PathBuf,
     controller: PathBuf,
+    retained_tun: Option<String>,
+    uid: u32,
 }
 impl StatsOffContext {
     pub(crate) fn settled(&self) -> bool {
-        processes_named_strict(&self.proc_root, "mihomo").is_ok_and(|pids| pids.is_empty())
-            && crate::tun_scope::inventory(&self.sys_net).is_ok_and(|tuns| tuns.is_empty())
-            && std::fs::symlink_metadata(&self.controller)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        let Ok(inventory) = crate::tun_scope::inventory(&self.sys_net) else {
+            return false;
+        };
+        let no_managed_tuns =
+            match crate::tun_scope::configured_devices(&self.config_directory, self.uid) {
+                Ok(Some(devices)) => inventory.is_disjoint(&devices),
+                Ok(None) => inventory.is_empty(),
+                Err(_) => false,
+            };
+        no_managed_tuns
+            && self
+                .retained_tun
+                .as_ref()
+                .is_none_or(|name| missing_path(&self.sys_net.join(name)))
+            && missing_path(&self.controller)
     }
     #[cfg(test)]
-    pub(crate) fn fixture(proc_root: PathBuf, sys_net: PathBuf, controller: PathBuf) -> Self {
+    pub(crate) fn fixture(
+        config_directory: PathBuf,
+        sys_net: PathBuf,
+        controller: PathBuf,
+    ) -> Self {
         Self {
-            proc_root,
+            config_directory,
             sys_net,
             controller,
+            retained_tun: None,
+            uid: nix::unistd::Uid::current().as_raw(),
         }
     }
+}
+
+fn missing_path(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Detached, read-only observation of a child retained by this runtime. No
@@ -551,32 +583,24 @@ pub struct StatsReadContext {
     lifetime: std::sync::Arc<crate::core::ReadLifetime>,
 }
 impl StatsReadContext {
+    fn owned_topology_matches(&self) -> bool {
+        self.lifetime.live()
+            && self.auxiliary.statistics_idle()
+            && processes_named_strict(&self.proc_root, "mihomo")
+                .is_ok_and(|pids| pids.contains(&self.pid))
+            && crate::tun_scope::inventory(&self.sys_net)
+                .is_ok_and(|devices| devices.contains(&self.tun.0))
+            && crate::tun_scope::device_index(&self.sys_net, &self.tun.0) == Ok(self.tun.1)
+    }
+
     /// Runs exclusively outside the dispatcher/lifecycle mutex. Its complete
     /// controller work shares one deadline; failed acquisition is a gap.
     pub(crate) fn collect(&self) -> Option<crate::traffic::TrafficCounters> {
         use omavless_mihomo::ReadOnlyEndpoint;
         let deadline = Instant::now() + Duration::from_millis(500);
-        let topology = || {
-            if !self.lifetime.live() {
-                return None;
-            }
-            let named = processes_named_strict(&self.proc_root, "mihomo").ok()?;
-            if !self.auxiliary.statistics_idle() {
-                return None;
-            }
-            if !named.contains(&self.pid) || named.len() != 1 {
-                return None;
-            }
-            let inventory = crate::tun_scope::inventory(&self.sys_net).ok()?;
-            if inventory.len() != 1
-                || !inventory.contains(&self.tun.0)
-                || crate::tun_scope::device_index(&self.sys_net, &self.tun.0).ok()? != self.tun.1
-            {
-                return None;
-            }
-            Some((named, inventory))
-        };
-        let before = topology()?;
+        if !self.owned_topology_matches() {
+            return None;
+        }
         let read = |endpoint| {
             crate::core_selector::read_retained(
                 &self.controller,
@@ -605,8 +629,7 @@ impl StatsReadContext {
             crate::traffic::read_device(&self.sys_net, self.pid, self.generation, &self.tun.0)?;
         let after = read(ReadOnlyEndpoint::Configs)?;
         if crate::traffic::controller_device(&after)? != self.tun.0
-            || topology()? != before
-            || !self.lifetime.live()
+            || !self.owned_topology_matches()
             || Instant::now() >= deadline
         {
             return None;
@@ -681,15 +704,18 @@ impl LifecycleHost for ObservationOnlyNativeHost {
 impl NativeLifecycleHost {
     fn stats_off_current(&self) -> bool {
         self.core.is_none()
+            && !self.stop_unverified()
             && self.profile_id.is_none()
             && self.readiness.is_none()
             && self.auxiliary.statistics_idle()
     }
     fn stats_off_context(&self) -> Option<StatsOffContext> {
         self.stats_off_current().then(|| StatsOffContext {
-            proc_root: self.paths.proc_root.clone(),
+            config_directory: self.paths.config_directory.clone(),
             sys_net: self.paths.sys_class_net.clone(),
             controller: self.paths.controller_socket.clone(),
+            retained_tun: self.tun_identity.as_ref().map(|(name, _)| name.clone()),
+            uid: self.uid,
         })
     }
 
@@ -777,7 +803,7 @@ impl NativeLifecycleHost {
     }
     #[cfg(test)]
     pub(crate) fn close_stop_outcome(&self) -> Option<crate::core::StopOutcome> {
-        self.close_stop_outcome
+        self.last_stop_outcome
     }
 
     #[cfg(test)]
@@ -1036,8 +1062,13 @@ impl NativeLifecycleHost {
             tun_identity: None,
             #[cfg(test)]
             close_fixture: None,
+            last_stop_outcome: None,
+            stop_cleanup_pending: false,
+            staged_builtin_route_config: None,
+            route_baseline: None,
+            managed_stop_fence: None,
             #[cfg(test)]
-            close_stop_outcome: None,
+            route_observation_fixture: None,
             #[cfg(all(test, feature = "developer-image-witness"))]
             prepared_image: None,
             #[cfg(all(test, feature = "developer-image-witness"))]
@@ -1342,6 +1373,145 @@ impl NativeLifecycleHost {
             None => inventory.len(),
         };
         u8::try_from(count).map_err(|_| HostStepError::Observation)
+    }
+
+    fn wait_for_managed_tun_release(&self, deadline: Instant) -> Result<(), HostStepError> {
+        while Instant::now() < deadline {
+            let remaining = self.managed_tuns().map_err(|_| HostStepError::Stop)?;
+            let time_left = deadline.saturating_duration_since(Instant::now());
+            if time_left.is_zero() {
+                break;
+            }
+            if remaining == 0 {
+                return Ok(());
+            }
+            std::thread::sleep(crate::core::POLL_INTERVAL.min(time_left));
+        }
+        Err(HostStepError::Stop)
+    }
+
+    fn inherited_stop(&self) -> bool {
+        self.paths.require_managed_pair
+            && self.managed_stop_fence.is_none()
+            && ManagedStopFence::inherited(
+                &self.paths.config_directory,
+                &self.paths.proc_root,
+                self.uid,
+            )
+    }
+
+    pub(crate) fn has_proven_inherited_stop(&self) -> bool {
+        self.paths.require_managed_pair
+            && self.managed_stop_fence.is_none()
+            && ManagedStopFence::proves_current_boot(
+                &self.paths.config_directory,
+                &self.paths.proc_root,
+                self.uid,
+            )
+    }
+
+    fn stop_unverified(&self) -> bool {
+        self.stop_cleanup_pending
+            || (self.core.is_none() && self.managed_stop_fence.is_some())
+            || self.inherited_stop()
+    }
+
+    fn clear_managed_stop_fence(&mut self) -> Result<(), ()> {
+        if let Some(fence) = &self.managed_stop_fence {
+            fence.clear()?;
+            self.managed_stop_fence = None;
+        }
+        Ok(())
+    }
+
+    fn verify_spawn_boundary(
+        &mut self,
+        stop_requested: &dyn Fn() -> bool,
+    ) -> Result<(), HostStepError> {
+        // Check after the bounded route readback and durable fence write, so
+        // neither widens the device check-to-spawn interval.
+        if self.managed_tuns()? != 0 {
+            return Err(HostStepError::Start);
+        }
+        if let Some(names) = self.configured_devices()? {
+            for name in names {
+                match fs::symlink_metadata(self.paths.sys_class_net.join(name)) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => return Err(HostStepError::Start),
+                }
+            }
+        }
+        if stop_requested() {
+            return Err(HostStepError::Start);
+        }
+        self.tun_identity = None;
+        self.remove_controller()?;
+        if stop_requested() {
+            return Err(HostStepError::Start);
+        }
+        Ok(())
+    }
+
+    fn route_observation(&self, deadline: Instant) -> Option<RoutePolicySnapshot> {
+        #[cfg(test)]
+        if let Some(observe) = self.route_observation_fixture {
+            return observe(deadline);
+        }
+        RoutePolicySnapshot::read(deadline)
+    }
+
+    fn route_baseline_before_spawn(&self) -> Option<RoutePolicySnapshot> {
+        let expected = self.staged_builtin_route_config?;
+        let staged = read_private_utf8(&self.paths.staged_config, self.uid).ok()?;
+        if <[u8; 32]>::from(Sha256::digest(staged.as_bytes())) != expected {
+            return None;
+        }
+        self.route_observation(Instant::now() + ROUTE_BASELINE_TIMEOUT)?
+            .clean()
+    }
+
+    fn route_cleanup_verified(&self, deadline: Instant) -> bool {
+        // The fixed device is independent of templates edited since spawn.
+        // The original baseline is held by this same child-owning host.
+        let meta = self.paths.sys_class_net.join("Meta");
+        let index = self
+            .tun_identity
+            .as_ref()
+            .filter(|(name, _)| name == "Meta")
+            .and_then(|(_, index)| u32::try_from(*index).ok());
+        self.route_baseline.as_ref().is_some_and(|before| {
+            Instant::now() < deadline
+                && missing_path(&meta)
+                && self
+                    .route_observation(deadline)
+                    .is_some_and(|after| before.confirms_cleanup(&after, index))
+                && index.is_none_or(|index| self.former_tun_index_absent(index, deadline))
+                && missing_path(&meta)
+                && Instant::now() < deadline
+        })
+    }
+
+    fn former_tun_index_absent(&self, index: u32, deadline: Instant) -> bool {
+        let root = &self.paths.sys_class_net;
+        let Ok(entries) = fs::read_dir(root) else {
+            return false;
+        };
+        // Same local sysfs and bound as the existing TUN inventory. A name
+        // change cannot make a reused index look like the released Meta.
+        for (count, entry) in entries.enumerate() {
+            if count >= 512 || Instant::now() >= deadline {
+                return false;
+            }
+            let Ok(entry) = entry else {
+                return false;
+            };
+            if !crate::tun_scope::enumerated_device_index(&entry)
+                .is_ok_and(|candidate| candidate != u64::from(index))
+            {
+                return false;
+            }
+        }
+        true
     }
 
     fn verify_tun(&mut self, pid: u32) -> Result<bool, HostStepError> {
@@ -1682,6 +1852,9 @@ impl LifecycleHost for NativeLifecycleHost {
         &mut self,
         desired: &DesiredState,
     ) -> Result<NativeLocalObservation, HostStepError> {
+        if self.stop_unverified() {
+            return Err(HostStepError::Observation);
+        }
         desired.validate().map_err(|_| HostStepError::Observation)?;
         let named = processes_named_strict(&self.paths.proc_root, "mihomo")
             .map_err(|_| HostStepError::Observation)?;
@@ -1698,6 +1871,9 @@ impl LifecycleHost for NativeLifecycleHost {
             ),
             None => (None, false),
         };
+        if !running && self.managed_stop_fence.is_some() {
+            return Err(HostStepError::Observation);
+        }
         let profile_matches = running
             && desired.connected
             && self.profile_id.as_deref() == Some(desired.profile_id.as_str());
@@ -1815,9 +1991,15 @@ impl LifecycleHost for NativeLifecycleHost {
             .verify()
     }
     fn observe(&mut self, desired: &DesiredState) -> Result<OwnedObservation, HostStepError> {
+        if self.stop_unverified() {
+            return Err(HostStepError::Observation);
+        }
         let (own_pid, own_running, controller_ready) = match self.core.as_mut() {
             Some(core) => {
                 let running = core.running().map_err(|_| HostStepError::Observation)?;
+                if !running && self.managed_stop_fence.is_some() {
+                    return Err(HostStepError::Observation);
+                }
                 let ready = if running {
                     self.readiness.as_ref().is_some_and(|expected| {
                         expected.mode == desired.mode
@@ -1868,7 +2050,7 @@ impl LifecycleHost for NativeLifecycleHost {
         if !self.auxiliary.mutation_safe() {
             return Err(HostStepError::Prepare);
         }
-        if self.core.is_some() || self.profile_id.is_some() {
+        if self.core.is_some() || self.profile_id.is_some() || self.stop_unverified() {
             return Err(HostStepError::Prepare);
         }
         remove_owned_file(&self.paths.staged_config, self.uid, false)?;
@@ -1879,6 +2061,13 @@ impl LifecycleHost for NativeLifecycleHost {
         if template.len() > MAX_TEMPLATE_BYTES {
             return Err(HostStepError::Prepare);
         }
+        let builtin_route_policy = self.paths.require_managed_pair
+            && self
+                .paths
+                .managed_pair
+                .as_ref()
+                .is_some_and(ManagedPair::supports_bundled_route_policy)
+            && crate::managed_template::bundled_dns_source(&template).is_some();
         let profile_name = store
             .list_projection()
             .profiles()
@@ -1930,12 +2119,21 @@ impl LifecycleHost for NativeLifecycleHost {
             let _ = remove_owned_file(&self.paths.staged_config, self.uid, false);
             return Err(HostStepError::Prepare);
         }
+        self.staged_builtin_route_config =
+            builtin_route_policy.then(|| Sha256::digest(config.as_bytes()).into());
         self.profile_id = Some(desired.profile_id.clone());
         self.readiness = Some(readiness);
         Ok(())
     }
 
     fn start_prepared(&mut self) -> Result<(), HostStepError> {
+        self.start_prepared_interruptible(&|| false)
+    }
+
+    fn start_prepared_interruptible(
+        &mut self,
+        stop_requested: &dyn Fn() -> bool,
+    ) -> Result<(), HostStepError> {
         let selected = self.profile_id.clone().ok_or(HostStepError::Start)?;
         let target = DesiredState {
             connected: true,
@@ -1954,34 +2152,62 @@ impl LifecycleHost for NativeLifecycleHost {
         if !self.ping_slot.revoke() {
             return Err(HostStepError::Start);
         }
-        if self.core.is_some() || self.profile_id.is_none() {
+        if self.core.is_some() || self.readiness.is_none() || self.stop_unverified() {
             return Err(HostStepError::Start);
         }
-        // Refuse an existing configured device before the child can touch it.
-        // This is a collision, never permission to delete or adopt a foreign TUN.
-        if self.managed_tuns()? != 0 {
-            return Err(HostStepError::Start);
+        self.last_stop_outcome = None;
+        let route_baseline = if self.paths.require_managed_pair {
+            Some(
+                self.route_baseline_before_spawn()
+                    .ok_or(HostStepError::RouteBaselineUnavailable)?,
+            )
+        } else {
+            None
+        };
+        if self.paths.require_managed_pair {
+            // Publish before the child can install policy. Only this live
+            // owner can prove cleanup using the original child and baseline.
+            self.managed_stop_fence = Some(
+                ManagedStopFence::arm(
+                    &self.paths.config_directory,
+                    &self.paths.proc_root,
+                    self.uid,
+                )
+                .map_err(|_| HostStepError::Start)?,
+            );
         }
-        if let Some(names) = self.configured_devices()? {
-            for name in names {
-                match fs::symlink_metadata(self.paths.sys_class_net.join(name)) {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    _ => return Err(HostStepError::Start),
-                }
-            }
+        if let Err(error) = self.verify_spawn_boundary(stop_requested) {
+            // No child was spawned. A failed removal leaves recovery in place.
+            let _ = self.clear_managed_stop_fence();
+            return Err(error);
         }
-        self.tun_identity = None;
-        self.remove_controller()?;
-        let mut core = OwnedCore::spawn(
+        let expected = self.readiness.as_ref().ok_or(HostStepError::Start)?;
+        let mut core = match OwnedCore::spawn(
             &self.paths.core,
             &self.paths.data_directory,
             &self.paths.staged_config,
             &self.paths.controller_socket,
-        )
-        .map_err(|_| HostStepError::Start)?;
+        ) {
+            Ok(core) => core,
+            Err(error) => {
+                if error == crate::core::CoreError::InvalidArgument {
+                    // Input validation precedes the spawn attempt.
+                    let _ = self.clear_managed_stop_fence();
+                }
+                return Err(HostStepError::Start);
+            }
+        };
+        if self.managed_stop_fence.is_some() {
+            core.require_managed_stop();
+        }
+        self.route_baseline = route_baseline;
         self.core_diagnostics = Some(core.diagnostic_reader());
-        let expected = self.readiness.as_ref().ok_or(HostStepError::Start)?;
-        let ready = core.wait_configured(expected.startup_timeout(), expected);
+        let core = self.core.insert(core);
+        let ready = core.wait_configured_interruptible(
+            expected.startup_timeout(),
+            expected,
+            stop_requested,
+        );
         let private_controller = ready.is_ok()
             && core.pid().is_some_and(|pid| {
                 crate::controller_permissions::secure_owned(
@@ -1991,7 +2217,6 @@ impl LifecycleHost for NativeLifecycleHost {
                 )
             })
             && core.running().unwrap_or(false);
-        self.core = Some(core);
         if private_controller {
             Ok(())
         } else {
@@ -2026,6 +2251,16 @@ impl LifecycleHost for NativeLifecycleHost {
         self.revoke_product_image();
         #[cfg(all(test, feature = "developer-image-witness"))]
         self.revoke_prepared_image();
+        if self.inherited_stop()
+            || (self.managed_stop_fence.is_some()
+                && self.core.is_none()
+                && !self.stop_cleanup_pending)
+        {
+            return Err(HostStepError::Stop);
+        }
+        if !self.stop_cleanup_pending {
+            self.last_stop_outcome = None;
+        }
         if !self.auxiliary.mutation_safe() {
             return Err(HostStepError::Stop);
         }
@@ -2036,23 +2271,74 @@ impl LifecycleHost for NativeLifecycleHost {
             .readiness
             .as_ref()
             .map_or(STOP_TIMEOUT, ConfigReadiness::stop_timeout);
-        if let Some(mut core) = self.core.take()
-            && {
-                let stopped = core.stop(timeout);
-                #[cfg(test)]
-                {
-                    self.close_stop_outcome = stopped.as_ref().ok().copied();
-                }
-                stopped.is_err()
+        let deadline = Instant::now() + timeout;
+        if let Some(mut core) = self.core.take() {
+            if self.managed_stop_fence.is_some() {
+                self.stop_cleanup_pending = true;
             }
-        {
-            self.core = Some(core);
-            return Err(HostStepError::Stop);
+            match core.stop_until(deadline) {
+                Ok(outcome) => {
+                    self.last_stop_outcome = Some(outcome);
+                    self.stop_cleanup_pending = true;
+                }
+                Err(_) => {
+                    self.core = Some(core);
+                    return Err(HostStepError::Stop);
+                }
+            }
+        }
+        if self.stop_cleanup_pending {
+            // The managed broker can still hold the TUN after the core exits.
+            // Its retention is released only past verified per-link cleanup.
+            // Observe disappearance within the same stop budget.
+            self.wait_for_managed_tun_release(deadline)?;
         }
         self.remove_controller().map_err(|_| HostStepError::Stop)?;
+        // Mihomo's shutdown discards TUN Close errors, including failures
+        // to remove routes and rules. Exit 0 still leaves an independent
+        // cleanup obligation for every managed child. An inconclusive
+        // readback leaves the same-boot fence in place.
+        let requires_route_witness = self.managed_stop_fence.is_some()
+            || self
+                .last_stop_outcome
+                .is_some_and(|outcome| !outcome.graceful);
+        if requires_route_witness && !self.route_cleanup_verified(deadline) {
+            return Err(HostStepError::Stop);
+        }
+        if self.managed_stop_fence.is_some()
+            && (self.managed_tuns().map_err(|_| HostStepError::Stop)? != 0
+                || !missing_path(&self.paths.controller_socket)
+                || Instant::now() >= deadline)
+        {
+            return Err(HostStepError::Stop);
+        }
+        self.clear_managed_stop_fence()
+            .map_err(|_| HostStepError::Stop)?;
+        self.route_baseline = None;
         self.profile_id = None;
         self.readiness = None;
+        self.stop_cleanup_pending = false;
         Ok(())
+    }
+
+    fn last_owned_stop(&self) -> Option<crate::core::StopOutcome> {
+        self.last_stop_outcome
+    }
+
+    fn verify_explicit_stop(&mut self, desired: &DesiredState) -> Result<bool, HostStepError> {
+        if self.last_stop_outcome.is_some() {
+            // A reaped process group was bound to this owner. An independent
+            // Mihomo process is not an effect of this Stop.
+            return Ok(!desired.connected
+                && self.core.is_none()
+                && !self.stop_unverified()
+                && self.managed_tuns()? == 0
+                && missing_path(&self.paths.controller_socket));
+        }
+        self.observe(desired).map(|facts| {
+            crate::desired::reconcile(desired, facts)
+                == crate::desired::ReconcileAction::SettledDisconnected
+        })
     }
 
     fn discard_prepared(&mut self) -> Result<(), HostStepError> {
@@ -2067,6 +2353,7 @@ impl LifecycleHost for NativeLifecycleHost {
             self.previous_config = None;
         }
         if self.core.is_none() {
+            self.staged_builtin_route_config = None;
             self.profile_id = None;
             self.readiness = None;
         }
@@ -2077,17 +2364,24 @@ impl LifecycleHost for NativeLifecycleHost {
 impl Drop for NativeLifecycleHost {
     fn drop(&mut self) {
         let _auxiliary_guard = self.auxiliary.quiesce();
-        // Shutdown has no successor TUN. Cleanup is best effort in Drop;
-        // ordinary stop/start instead refuse if synchronous reaping is unproven.
         let _ = self.ping_slot.revoke();
-        if let Some(mut core) = self.core.take() {
+        // The managed owner can make a first Stop attempt in Drop. If it
+        // cannot prove cleanup, the successor only inherits recovery.
+        if self.managed_stop_fence.is_some() {
+            if self.core.is_some() && !self.stop_cleanup_pending {
+                let _ = self.stop_owned();
+            }
+        } else if let Some(mut core) = self.core.take() {
             let timeout = self
                 .readiness
                 .as_ref()
                 .map_or(STOP_TIMEOUT, ConfigReadiness::stop_timeout);
             let _ = core.stop(timeout);
         }
-        if matches!(self.drop_paths, DropPaths::Cleanup) {
+        if matches!(self.drop_paths, DropPaths::Cleanup)
+            && self.managed_stop_fence.is_none()
+            && !self.inherited_stop()
+        {
             let _ = self.remove_controller();
             let _ = remove_owned_file(&self.paths.staged_config, self.uid, false);
         }
@@ -2197,6 +2491,958 @@ mod tests {
         );
         let host = NativeLifecycleHost::new(paths, uid).unwrap();
         (root, host)
+    }
+
+    #[test]
+    fn managed_stop_waits_for_the_owned_link_and_keeps_unverified_forced_outcome() {
+        let (root, mut host) = observation_fixture();
+        let template = "tun:\n  enable: true\n  device: Meta\n  disable-system-dns: true\n  omavless-dns-broker: true\n";
+        fs::write(&host.paths.template, template).unwrap();
+        fs::set_permissions(&host.paths.template, fs::Permissions::from_mode(0o600)).unwrap();
+        for name in ["Meta", "foreign"] {
+            let path = host.paths.sys_class_net.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("tun_flags"), b"0x1001\n").unwrap();
+        }
+        let process = host.paths.proc_root.join("4242");
+        fs::create_dir(&process).unwrap();
+        fs::write(process.join("comm"), b"mihomo\n").unwrap();
+        host.tun_identity = Some(("Meta".into(), 7));
+        host.readiness = Some(
+            ConfigReadiness::from_generated_config(
+                crate::desired::RoutingMode::Rule,
+                "Synthetic".into(),
+                template,
+            )
+            .unwrap(),
+        );
+        let graceful = crate::core::StopOutcome { graceful: true };
+        host.last_stop_outcome = Some(graceful);
+        host.stop_cleanup_pending = true;
+        let desired = DesiredState::default();
+        assert_eq!(
+            host.wait_for_managed_tun_release(Instant::now()),
+            Err(HostStepError::Stop)
+        );
+        assert_eq!(host.observe(&desired), Err(HostStepError::Observation));
+        assert_eq!(
+            host.fresh_observation(&desired),
+            Err(HostStepError::Observation)
+        );
+        assert_eq!(host.verify_explicit_stop(&desired), Ok(false));
+        assert!(host.stats_off_context().is_none());
+
+        fs::remove_dir_all(host.paths.sys_class_net.join("Meta")).unwrap();
+        host.stop_owned().unwrap();
+        assert_eq!(host.last_owned_stop(), Some(graceful));
+        assert_eq!(host.verify_explicit_stop(&desired), Ok(true));
+        let forced = crate::core::StopOutcome { graceful: false };
+        host.last_stop_outcome = Some(forced);
+        host.stop_cleanup_pending = true;
+        assert_eq!(host.stop_owned(), Err(HostStepError::Stop));
+        assert_eq!(host.last_owned_stop(), Some(forced));
+        assert_eq!(host.verify_explicit_stop(&desired), Ok(false));
+        assert!(host.paths.sys_class_net.join("foreign").exists() && process.exists());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn forced_stop_fixture() -> (PathBuf, NativeLifecycleHost) {
+        let (root, mut host) = observation_fixture();
+        let boot = host.paths.proc_root.join("sys/kernel/random");
+        fs::create_dir_all(&boot).unwrap();
+        fs::write(
+            boot.join("boot_id"),
+            b"11111111-2222-3333-4444-555555555555\n",
+        )
+        .unwrap();
+        fs::write(
+            &host.paths.template,
+            b"tun:\n  enable: true\n  device: Meta\n",
+        )
+        .unwrap();
+        fs::set_permissions(&host.paths.template, fs::Permissions::from_mode(0o600)).unwrap();
+        host.paths.require_managed_pair = true;
+        host.managed_stop_fence = Some(
+            ManagedStopFence::arm(
+                &host.paths.config_directory,
+                &host.paths.proc_root,
+                host.uid,
+            )
+            .unwrap(),
+        );
+        host.last_stop_outcome = Some(crate::core::StopOutcome { graceful: false });
+        host.stop_cleanup_pending = true;
+        host.route_baseline = Some(RoutePolicySnapshot::fixture(false));
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        (root, host)
+    }
+
+    fn managed_restart_paths(root: &Path) -> NativeHostPaths {
+        let mut paths = NativeHostPaths::new(
+            root.join("core"),
+            root.join("data"),
+            root.join("config"),
+            root.join("runtime"),
+            root.join("proc"),
+            root.join("sys"),
+        );
+        paths.require_managed_pair = true;
+        paths
+    }
+
+    fn managed_child_fixture(scenario: &str) -> (PathBuf, NativeLifecycleHost, DesiredState) {
+        let (root, mut host) = socket_observation_fixture();
+        let boot = host.paths.proc_root.join("sys/kernel/random");
+        fs::create_dir_all(&boot).unwrap();
+        fs::write(
+            boot.join("boot_id"),
+            b"11111111-2222-3333-4444-555555555555\n",
+        )
+        .unwrap();
+        host.paths.require_managed_pair = true;
+        let pair = root.join("pair");
+        fs::create_dir(&pair).unwrap();
+        host.paths.managed_pair = Some(ManagedPair::test_pair_with_receipt(
+            &pair,
+            Some(crate::managed_traffic_receipt::release_fixture(
+                std::env::consts::ARCH,
+            )),
+        ));
+        assert!(
+            host.paths
+                .managed_pair
+                .as_ref()
+                .unwrap()
+                .supports_bundled_route_policy()
+        );
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        const ID: &str = "00000000-0000-4000-8000-000000000001";
+        let store = serde_json::json!({"version":3,"profiles":[{
+            "id":ID,"name":"Synthetic","protocol":"trojan",
+            "uri":"trojan://synthetic@192.0.2.1:443"
+        }]});
+        for (path, bytes) in [
+            (&host.paths.store, store.to_string().into_bytes()),
+            (
+                &host.paths.template,
+                include_bytes!("../../../templates/default.yaml").to_vec(),
+            ),
+        ] {
+            fs::write(path, bytes).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        fs::write(root.join("scenario"), scenario).unwrap();
+        // This synthetic executable only serves the PID-authenticated Unix
+        // controller and changes the fixture's sysfs-shaped directory.
+        fs::write(
+            &host.paths.core,
+            r#"#!/usr/bin/python3
+import json, os, pathlib, shutil, signal, socket, sys
+if "-t" in sys.argv:
+    sys.exit(0)
+root = pathlib.Path(sys.argv[sys.argv.index("-d") + 1]).parent
+mode = (root / "scenario").read_text()
+fence = root / "config/managed-stop.pending"
+(root / "spawn-fence").write_text("armed" if fence.is_file() else "missing")
+tun = root / "sys/Meta"
+tun.mkdir()
+(tun / "ifindex").write_text("7")
+(tun / "tun_flags").write_text("0x1001")
+def finish(signum, frame):
+    shutil.rmtree(tun)
+    if mode == "reuse-index":
+        foreign = root / "sys/veth+1"
+        foreign.mkdir()
+        (foreign / "ifindex").write_text("7")
+    if mode == "term-signal":
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+    sys.exit(7 if mode == "term-nonzero" else 0)
+signal.signal(signal.SIGTERM, finish)
+signal.alarm(15)
+responses = {
+    b"/configs": {"mode": "rule", "tun": {"enable": True, "device": "Meta",
+        "omavless-dns-broker": True, "disable-system-dns": True, "omavless-dns-ready": True}},
+    b"/configs/traffic-ready": {"abi": 1, "ready": True},
+    b"/rules": {"rules": []},
+    b"/providers/rules": {"providers": {}},
+    b"/proxies": {"proxies": {"Synthetic": {"type": "Trojan"}}},
+}
+controller = root / "runtime/mihomo.sock"
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(str(controller))
+    controller.chmod(0o600)
+    server.listen(8)
+    server.settimeout(0.05)
+    while True:
+        if (root / "exit-now").exists():
+            finish(None, None)
+        try:
+            peer, _ = server.accept()
+        except TimeoutError:
+            continue
+        with peer:
+            request = peer.recv(4096)
+            if request:
+                body = json.dumps(responses[request.split(b" ")[1]]).encode()
+                header = b"HTTP/1.0 200 OK\r\nContent-Length: " + str(len(body)).encode()
+                peer.sendall(header + b"\r\n\r\n" + body)
+"#,
+        )
+        .unwrap();
+        let desired = DesiredState {
+            connected: true,
+            profile_id: ID.into(),
+            ..DesiredState::default()
+        };
+        (root, host, desired)
+    }
+
+    fn fixture_child_exit(root: &Path, host: &mut NativeLifecycleHost) {
+        fs::write(root.join("exit-now"), b"").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while host.core.as_mut().unwrap().running().unwrap() {
+            assert!(Instant::now() < deadline, "synthetic child did not exit");
+            std::thread::sleep(crate::core::POLL_INTERVAL);
+        }
+    }
+
+    #[test]
+    fn managed_spawn_is_armed_and_normal_stop_clears_the_fence() {
+        let (root, mut host, target) = managed_child_fixture("normal");
+        let off = DesiredState::default();
+        assert_eq!(host.verify_explicit_stop(&off), Ok(true));
+        host.prepare(&target).unwrap();
+        // Cancellation after fence publication but before spawn is effect-free.
+        let armed_before_cancel = std::cell::Cell::new(false);
+        let cancel = || {
+            armed_before_cancel.set(root.join("config/managed-stop.pending").is_file());
+            true
+        };
+        assert_eq!(
+            host.start_prepared_interruptible(&cancel),
+            Err(HostStepError::Start)
+        );
+        assert!(armed_before_cancel.get());
+        assert!(!root.join("spawn-fence").exists());
+        assert!(!host.stop_unverified());
+
+        host.start_prepared().unwrap();
+        host.commit_prepared().unwrap();
+        assert_eq!(fs::read(root.join("spawn-fence")).unwrap(), b"armed");
+        assert_eq!(
+            crate::desired::reconcile(&target, host.observe(&target).unwrap()),
+            crate::desired::ReconcileAction::AdoptConnected
+        );
+        assert!(host.fresh_observation(&target).unwrap().owned_core_running);
+        assert!(host.route_baseline.is_some());
+        // The original clean baseline and a clean post-Stop readback permit
+        // the normal TERM handler's exit 0 to settle Off.
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        assert_eq!(host.stop_owned(), Ok(()));
+        assert!(host.route_baseline.is_none());
+        assert_eq!(
+            host.last_owned_stop(),
+            Some(crate::core::StopOutcome { graceful: true })
+        );
+        assert_eq!(host.verify_explicit_stop(&off), Ok(true));
+
+        // A settled Stop must release the same-boot fence for a fresh Connect.
+        // The previously qualified TrafficV1 tuple uses the same witness.
+        let prior_pair = root.join("prior-traffic-pair");
+        fs::create_dir(&prior_pair).unwrap();
+        host.paths.managed_pair = Some(ManagedPair::test_pair_with_receipt(
+            &prior_pair,
+            Some(crate::managed_traffic_receipt::fixture(
+                std::env::consts::ARCH,
+            )),
+        ));
+        host.prepare(&target).unwrap();
+        host.start_prepared().unwrap();
+        host.commit_prepared().unwrap();
+        assert_eq!(
+            crate::desired::reconcile(&target, host.observe(&target).unwrap()),
+            crate::desired::ReconcileAction::AdoptConnected
+        );
+        assert_eq!(host.stop_owned(), Ok(()));
+        assert_eq!(host.verify_explicit_stop(&off), Ok(true));
+        let uid = host.uid;
+        drop(host);
+        let mut next = NativeLifecycleHost::new(managed_restart_paths(&root), uid).unwrap();
+        assert_eq!(next.verify_explicit_stop(&off), Ok(true));
+        drop(next);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn managed_stop_accepts_replaced_foreign_dhcp_default_on_qualified_pairs() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        for historical in [false, true] {
+            let (root, mut host, target) = managed_child_fixture("normal");
+            for (name, index) in [
+                (OsStr::new("veth+1"), "41"),
+                (OsStr::from_bytes(b"veth\xff"), "42"),
+            ] {
+                let foreign = host.paths.sys_class_net.join(name);
+                fs::create_dir(&foreign).unwrap();
+                fs::write(foreign.join("ifindex"), index).unwrap();
+            }
+            if historical {
+                let pair = root.join("historical-pair");
+                fs::create_dir(&pair).unwrap();
+                host.paths.managed_pair = Some(ManagedPair::test_pair_with_receipt(
+                    &pair,
+                    Some(crate::managed_traffic_receipt::fixture(
+                        std::env::consts::ARCH,
+                    )),
+                ));
+            }
+            host.route_observation_fixture =
+                Some(|_| Some(RoutePolicySnapshot::foreign_dhcp_fixture(false)));
+            host.prepare(&target).unwrap();
+            host.start_prepared().unwrap();
+            host.commit_prepared().unwrap();
+            assert_eq!(
+                crate::desired::reconcile(&target, host.observe(&target).unwrap()),
+                crate::desired::ReconcileAction::AdoptConnected
+            );
+            assert_eq!(host.tun_identity, Some(("Meta".into(), 7)));
+            host.route_observation_fixture =
+                Some(|_| Some(RoutePolicySnapshot::foreign_dhcp_fixture(true)));
+
+            let stopped = host.stop_owned();
+            let verified = host.verify_explicit_stop(&DesiredState::default());
+            let retained_fence = root.join("config/managed-stop.pending").exists();
+            drop(host);
+            fs::remove_dir_all(root).unwrap();
+
+            assert_eq!(stopped, Ok(()), "historical pair: {historical}");
+            assert_eq!(verified, Ok(true));
+            assert!(!retained_fence);
+        }
+    }
+
+    #[test]
+    fn managed_stop_refuses_reused_ifindex_even_with_matching_routes() {
+        let (root, mut host, target) = managed_child_fixture("reuse-index");
+        host.prepare(&target).unwrap();
+        host.start_prepared().unwrap();
+        host.commit_prepared().unwrap();
+        assert!(host.observe(&target).unwrap().active_profile_matches);
+        assert_eq!(host.tun_identity, Some(("Meta".into(), 7)));
+        let stopped = host.stop_owned();
+        assert!(host.core_pid().is_none());
+        assert!(missing_path(&host.paths.sys_class_net.join("Meta")));
+        assert_eq!(
+            fs::read_to_string(host.paths.sys_class_net.join("veth+1/ifindex")).unwrap(),
+            "7"
+        );
+        assert!(root.join("config/managed-stop.pending").is_file());
+        assert_eq!(
+            host.verify_explicit_stop(&DesiredState::default()),
+            Ok(false)
+        );
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(stopped, Err(HostStepError::Stop));
+    }
+
+    #[test]
+    fn managed_early_start_cleanup_cannot_allow_dhcp_drift_without_a_verified_tun() {
+        for changed in [false, true] {
+            let (root, mut host, target) = managed_child_fixture("normal");
+            host.route_observation_fixture =
+                Some(|_| Some(RoutePolicySnapshot::foreign_dhcp_fixture(false)));
+            host.prepare(&target).unwrap();
+            let controller = host.paths.controller_socket.clone();
+            assert_eq!(
+                host.start_prepared_interruptible(&|| controller.exists()),
+                Err(HostStepError::Start)
+            );
+            assert!(host.core_pid().is_some());
+            assert!(host.paths.sys_class_net.join("Meta").exists());
+            assert!(host.tun_identity.is_none());
+            assert!(host.route_baseline.is_some());
+            host.route_observation_fixture = if changed {
+                Some(|_| Some(RoutePolicySnapshot::foreign_dhcp_fixture(true)))
+            } else {
+                Some(|_| Some(RoutePolicySnapshot::foreign_dhcp_fixture(false)))
+            };
+            let stopped = host.stop_owned();
+            let pending = root.join("config/managed-stop.pending").exists();
+            assert!(host.core_pid().is_none());
+            assert!(missing_path(&host.paths.sys_class_net.join("Meta")));
+            drop(host);
+            fs::remove_dir_all(root).unwrap();
+            assert_eq!(stopped.is_err(), changed);
+            assert_eq!(pending, changed);
+        }
+    }
+
+    #[test]
+    fn same_managed_host_can_verify_a_settled_child_without_a_second_signal() {
+        let (root, mut host, target) = managed_child_fixture("normal");
+        host.prepare(&target).unwrap();
+        host.start_prepared().unwrap();
+        host.commit_prepared().unwrap();
+        assert!(host.observe(&target).unwrap().active_profile_matches);
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(true)));
+        let refused = host.stop_owned();
+        let pending = root.join("config/managed-stop.pending").is_file();
+        let outcome = host.last_owned_stop();
+        assert!(host.core_pid().is_none());
+        let spawn = fs::metadata(root.join("spawn-fence")).unwrap().ino();
+
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        let recovered = host.stop_owned();
+        assert!(host.core_pid().is_none());
+        assert_eq!(fs::metadata(root.join("spawn-fence")).unwrap().ino(), spawn);
+        assert_eq!(host.last_owned_stop(), outcome);
+        assert_eq!(
+            host.verify_explicit_stop(&DesiredState::default()),
+            Ok(true)
+        );
+        assert!(missing_path(&root.join("config/managed-stop.pending")));
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(refused, Err(HostStepError::Stop));
+        assert!(pending);
+        assert_eq!(recovered, Ok(()));
+    }
+
+    #[test]
+    fn managed_start_refuses_before_fencing_without_a_bound_route_baseline() {
+        for scenario in [
+            "readback-unavailable",
+            "baseline-collision",
+            "custom-policy",
+            "configured-only-pair",
+            "staged-config-changed",
+        ] {
+            let (root, mut host, target) = managed_child_fixture("normal");
+            if scenario == "custom-policy" {
+                let template = include_str!("../../../templates/default.yaml").replacen(
+                    "  device: Meta\n",
+                    "  device: Meta\n  disable-system-dns: true\n  omavless-dns-broker: true\n  iproute2-table-index: 2200\n  iproute2-rule-index: 12000\n",
+                    1,
+                );
+                fs::write(&host.paths.template, template).unwrap();
+            }
+            if scenario == "configured-only-pair" {
+                let old_pair = root.join("old-pair");
+                fs::create_dir(&old_pair).unwrap();
+                host.paths.managed_pair = Some(ManagedPair::test_pair(&old_pair, false));
+            }
+            host.route_observation_fixture = match scenario {
+                "readback-unavailable" => Some(|_| None),
+                "baseline-collision" => Some(|_| Some(RoutePolicySnapshot::fixture(true))),
+                _ => Some(|_| panic!("readback requires a qualified staged config")),
+            };
+            host.prepare(&target).unwrap();
+            if scenario == "staged-config-changed" {
+                fs::write(&host.paths.staged_config, b"changed staged config").unwrap();
+            }
+            assert_eq!(
+                host.start_prepared(),
+                Err(HostStepError::RouteBaselineUnavailable),
+                "{scenario}",
+            );
+            assert!(missing_path(&root.join("spawn-fence")));
+            assert!(missing_path(&root.join("config/managed-stop.pending")));
+            assert!(missing_path(&host.paths.sys_class_net.join("Meta")));
+            assert!(missing_path(&host.paths.controller_socket));
+            assert!(missing_path(&host.paths.active_config));
+            assert!(host.core_pid().is_none());
+            assert!(!host.stop_unverified());
+            host.discard_prepared().unwrap();
+            assert_eq!(
+                host.verify_explicit_stop(&DesiredState::default()),
+                Ok(true)
+            );
+            drop(host);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn managed_baseline_refusal_settles_off_replays_and_allows_explicit_retry() {
+        use crate::connection_transaction::{
+            ConnectionOwnerExecution, ConnectionTransactionError, OfflineConnectionOwner,
+        };
+        use crate::desired::{DesiredPaths, RoutingMode, read_desired, write_desired};
+        use crate::lifecycle::ActualState;
+        use crate::mutation::MutationDigest;
+        use crate::owner::{OwnerAction, OwnerRequest};
+        use omavless_control_protocol::StableErrorCode;
+
+        std::thread_local! {
+            static ALLOW_NEXT_ROUTE_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+
+        let (root, mut host, target) = managed_child_fixture("normal");
+        let uid = host.uid;
+        let store = host.paths.store.clone();
+        let original = fs::read(&store).unwrap();
+        let desired = DesiredPaths::below(&root.join("config"));
+        write_desired(&desired, uid, &DesiredState::default()).unwrap();
+        let cutover =
+            crate::cutover::CutoverPaths::below(&root.join("runtime"), &root.join("config"), uid);
+        host.route_observation_fixture = Some(|_| None);
+        let mut owner = OfflineConnectionOwner::new(host, desired.clone(), &store, cutover, uid);
+        let request = |operation, revision, mode| {
+            OwnerRequest::new(
+                OwnerAction::Connect {
+                    profile_id: target.profile_id.clone(),
+                    mode: Some(mode),
+                },
+                Some(operation),
+                Some(revision),
+                MutationDigest::new([revision as u8; 32]),
+            )
+        };
+        let refusal = owner
+            .execute(request("route-refused", 0, RoutingMode::Rule))
+            .unwrap();
+        let ConnectionOwnerExecution::Applied { cached, outcome } = refusal else {
+            panic!("route baseline refusal was not processed");
+        };
+        assert_eq!(
+            outcome,
+            Err(ConnectionTransactionError::RouteBaselineUnavailable)
+        );
+        assert_eq!(cached.error, Some(StableErrorCode::CapabilityUnavailable));
+        assert_eq!(cached.revision, 0);
+        assert_eq!(fs::read(&store).unwrap(), original);
+        assert_eq!(owner.actual(), ActualState::Disconnected);
+        assert!(!read_desired(&desired, uid).unwrap().connected);
+        assert!(missing_path(&root.join("config/managed-stop.pending")));
+
+        owner.host_mut().route_observation_fixture =
+            Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        assert!(matches!(
+            owner.execute(request("route-refused", 0, RoutingMode::Rule)).unwrap(),
+            ConnectionOwnerExecution::Replay(replay) if replay == cached
+        ));
+        assert!(missing_path(&root.join("spawn-fence")));
+        let retry = owner
+            .execute(request("route-retry", 0, RoutingMode::Rule))
+            .unwrap();
+        assert!(matches!(
+            retry,
+            ConnectionOwnerExecution::Applied { outcome: Ok(_), .. }
+        ));
+        assert_eq!(owner.revision(), 1);
+        assert_eq!(owner.actual(), ActualState::Connected);
+
+        // Exactly the first read proves cleanup of the previous child.
+        // The replacement cannot acquire its own baseline.
+        ALLOW_NEXT_ROUTE_READ.set(true);
+        owner.host_mut().route_observation_fixture = Some(|_| {
+            ALLOW_NEXT_ROUTE_READ
+                .replace(false)
+                .then(|| RoutePolicySnapshot::fixture(false))
+        });
+        fs::remove_file(root.join("spawn-fence")).unwrap();
+        let refusal = owner
+            .execute(request("route-reconnect", 1, RoutingMode::Global))
+            .unwrap();
+        let ConnectionOwnerExecution::Applied { cached, outcome } = refusal else {
+            panic!("reconnect baseline refusal was not processed");
+        };
+        assert_eq!(
+            outcome,
+            Err(ConnectionTransactionError::RouteBaselineUnavailable)
+        );
+        assert_eq!(cached.error, Some(StableErrorCode::CapabilityUnavailable));
+        assert_eq!(cached.revision, 2);
+        assert_eq!(owner.actual(), ActualState::Disconnected);
+        assert!(!read_desired(&desired, uid).unwrap().connected);
+        let stored: serde_json::Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+        assert!(stored["activeId"].as_str().is_none_or(str::is_empty));
+        assert_eq!(stored["lastId"], target.profile_id);
+        assert!(missing_path(&root.join("config/managed-stop.pending")));
+        assert!(missing_path(&owner.host().paths.staged_config));
+        assert!(owner.host().core_pid().is_none());
+
+        owner.host_mut().route_observation_fixture =
+            Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        assert!(matches!(
+            owner.execute(request("route-reconnect", 1, RoutingMode::Global)).unwrap(),
+            ConnectionOwnerExecution::Replay(replay) if replay == cached
+        ));
+        assert!(missing_path(&root.join("spawn-fence")));
+        let retry = owner
+            .execute(request("route-retry-again", 2, RoutingMode::Rule))
+            .unwrap();
+        assert!(matches!(
+            retry,
+            ConnectionOwnerExecution::Applied { outcome: Ok(_), .. }
+        ));
+        assert_eq!(owner.revision(), 3);
+        assert_eq!(owner.actual(), ActualState::Connected);
+        drop(owner);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn managed_orderly_stop_preserves_recovery_without_a_bound_clean_route_witness() {
+        for scenario in ["residual", "readback-unavailable", "baseline-lost"] {
+            let (root, mut host, target) = managed_child_fixture("normal");
+            host.prepare(&target).unwrap();
+            host.start_prepared().unwrap();
+            host.commit_prepared().unwrap();
+            assert!(host.route_baseline.is_some());
+            host.route_observation_fixture = match scenario {
+                "residual" => Some(|_| Some(RoutePolicySnapshot::fixture(true))),
+                "readback-unavailable" => Some(|_| None),
+                _ => {
+                    host.route_baseline = None;
+                    Some(|_| panic!("no stop readback without an original baseline"))
+                }
+            };
+
+            assert_eq!(host.stop_owned(), Err(HostStepError::Stop), "{scenario}");
+            assert!(missing_path(&host.paths.sys_class_net.join("Meta")));
+            assert!(missing_path(&host.paths.controller_socket));
+            assert!(host.core_pid().is_none());
+            assert_eq!(
+                host.last_owned_stop(),
+                Some(crate::core::StopOutcome { graceful: true }),
+            );
+            let off = DesiredState::default();
+            assert_eq!(host.verify_explicit_stop(&off), Ok(false));
+            assert!(root.join("config/managed-stop.pending").is_file());
+            if scenario == "readback-unavailable" {
+                host.route_observation_fixture =
+                    Some(|_| panic!("an expired deadline must refuse before reading"));
+                assert!(!host.route_cleanup_verified(Instant::now()));
+            }
+
+            let uid = host.uid;
+            drop(host);
+            let mut successor =
+                NativeLifecycleHost::new(managed_restart_paths(&root), uid).unwrap();
+            assert_eq!(successor.observe(&off), Err(HostStepError::Observation));
+            assert!(successor.last_owned_stop().is_none());
+            drop(successor);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn managed_abnormal_exit_with_residual_policy_does_not_settle_off() {
+        for scenario in ["already-zero", "term-nonzero", "term-signal"] {
+            let (root, mut host, target) = managed_child_fixture(scenario);
+            host.prepare(&target).unwrap();
+            host.start_prepared().unwrap();
+            assert!(host.route_baseline.is_some());
+            host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(true)));
+            if scenario == "already-zero" {
+                fixture_child_exit(&root, &mut host);
+                assert_eq!(
+                    host.observe(&DesiredState::default()),
+                    Err(HostStepError::Observation),
+                );
+            }
+            assert_eq!(host.stop_owned(), Err(HostStepError::Stop), "{scenario}");
+            assert!(missing_path(&host.paths.sys_class_net.join("Meta")));
+            assert!(host.core_pid().is_none());
+            assert_eq!(
+                host.last_owned_stop(),
+                Some(crate::core::StopOutcome { graceful: false }),
+            );
+            assert_eq!(
+                host.verify_explicit_stop(&DesiredState::default()),
+                Ok(false)
+            );
+            assert!(root.join("config/managed-stop.pending").is_file());
+            drop(host);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn managed_owner_loss_before_explicit_stop_fences_the_same_boot_successor() {
+        let (root, mut owner, target) = managed_child_fixture("normal");
+        owner.prepare(&target).unwrap();
+        owner.start_prepared().unwrap();
+        owner.commit_prepared().unwrap();
+        assert_eq!(fs::read(root.join("spawn-fence")).unwrap(), b"armed");
+        let mut paths = managed_restart_paths(&root);
+        paths.managed_pair = owner.paths.managed_pair.take();
+        let mut successor = NativeLifecycleHost::new(paths, owner.uid).unwrap();
+        assert_eq!(successor.connection_preflight_for(&target), Ok(()));
+        assert!(successor.inherited_stop());
+        assert!(successor.has_proven_inherited_stop());
+        // The old instance has never received explicit Stop. Its child exits
+        // and Drop cannot obtain the witness needed to clear the fence.
+        fixture_child_exit(&root, &mut owner);
+        owner.route_observation_fixture = Some(|_| None);
+        drop(owner);
+
+        assert!(missing_path(&successor.paths.sys_class_net.join("Meta")));
+        assert_eq!(
+            successor.observe(&DesiredState::default()),
+            Err(HostStepError::Observation),
+        );
+        assert_eq!(successor.prepare(&target), Err(HostStepError::Prepare));
+        assert_eq!(successor.stop_owned(), Err(HostStepError::Stop));
+        assert!(successor.last_owned_stop().is_none());
+        assert!(root.join("config/managed-stop.pending").is_file());
+        drop(successor);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_safe_inherited_fence_for_the_current_boot_proves_a_startup_blocker() {
+        let (root, owner) = forced_stop_fixture();
+        let fence = root.join("config/managed-stop.pending");
+        let boot = root.join("proc/sys/kernel/random/boot_id");
+        let original_boot = fs::read(&boot).unwrap();
+        let mut successor =
+            NativeLifecycleHost::new(managed_restart_paths(&root), owner.uid).unwrap();
+        assert!(!owner.has_proven_inherited_stop());
+        assert!(successor.has_proven_inherited_stop());
+
+        successor.paths.require_managed_pair = false;
+        assert!(!successor.has_proven_inherited_stop());
+        successor.paths.require_managed_pair = true;
+
+        fs::write(&boot, b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n").unwrap();
+        assert!(!successor.has_proven_inherited_stop());
+        fs::remove_file(&boot).unwrap();
+        assert!(successor.inherited_stop());
+        assert!(!successor.has_proven_inherited_stop());
+
+        fs::write(&boot, original_boot).unwrap();
+        fs::set_permissions(&fence, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(successor.inherited_stop());
+        assert!(!successor.has_proven_inherited_stop());
+        fs::remove_file(&fence).unwrap();
+        assert!(!successor.has_proven_inherited_stop());
+        drop((successor, owner));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn route_baseline_requires_the_original_staged_bytes_and_an_unoccupied_policy_scope() {
+        let (root, mut host) = observation_fixture();
+        let staged = b"synthetic staged config";
+        fs::write(&host.paths.staged_config, staged).unwrap();
+        fs::set_permissions(&host.paths.staged_config, fs::Permissions::from_mode(0o600)).unwrap();
+        host.staged_builtin_route_config = Some(Sha256::digest(staged).into());
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        assert!(host.route_baseline_before_spawn().is_some());
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(true)));
+        assert!(host.route_baseline_before_spawn().is_none());
+        host.route_observation_fixture = Some(|_| Some(RoutePolicySnapshot::fixture(false)));
+        fs::write(&host.paths.staged_config, b"changed staged config").unwrap();
+        assert!(host.route_baseline_before_spawn().is_none());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn forced_stop_with_bound_clean_readback_settles_and_leaves_foreign_tun_alone() {
+        let (root, mut host) = forced_stop_fixture();
+        let foreign = host.paths.sys_class_net.join("foreign");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("tun_flags"), b"0x1001\n").unwrap();
+        assert_eq!(host.stop_owned(), Ok(()));
+        assert_eq!(
+            host.last_owned_stop(),
+            Some(crate::core::StopOutcome { graceful: false })
+        );
+        assert_eq!(
+            host.verify_explicit_stop(&DesiredState::default()),
+            Ok(true)
+        );
+        assert!(foreign.exists());
+        assert!(!ManagedStopFence::inherited(
+            &host.paths.config_directory,
+            &host.paths.proc_root,
+            host.uid
+        ));
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn forced_stop_with_leftover_unavailable_or_missing_baseline_stays_in_recovery() {
+        for scenario in [
+            "leftover",
+            "unavailable",
+            "collision",
+            "inconclusive restart",
+        ] {
+            let (root, mut host) = forced_stop_fixture();
+            match scenario {
+                "leftover" => {
+                    host.route_observation_fixture =
+                        Some(|_| Some(RoutePolicySnapshot::fixture(true)))
+                }
+                "unavailable" => host.route_observation_fixture = Some(|_| None),
+                "collision" => host.route_baseline = Some(RoutePolicySnapshot::fixture(true)),
+                _ => host.route_baseline = None,
+            }
+            assert_eq!(host.stop_owned(), Err(HostStepError::Stop), "{scenario}");
+            assert_eq!(
+                host.last_owned_stop(),
+                Some(crate::core::StopOutcome { graceful: false })
+            );
+            assert_eq!(
+                host.verify_explicit_stop(&DesiredState::default()),
+                Ok(false)
+            );
+            let uid = host.uid;
+            drop(host);
+            let mut successor =
+                NativeLifecycleHost::new(managed_restart_paths(&root), uid).unwrap();
+            assert_eq!(
+                successor.observe(&DesiredState::default()),
+                Err(HostStepError::Observation)
+            );
+            assert_eq!(successor.stop_owned(), Err(HostStepError::Stop));
+            assert!(successor.last_owned_stop().is_none());
+            drop(successor);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn statistics_off_keeps_configured_and_retained_tun_collision_checks() {
+        let (root, mut host) = observation_fixture();
+        let tun = |name| {
+            let path = host.paths.sys_class_net.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("tun_flags"), b"0x1001\n").unwrap();
+            path
+        };
+        fs::write(
+            &host.paths.template,
+            b"tun:\n  enable: true\n  device: Meta\n",
+        )
+        .unwrap();
+        fs::set_permissions(&host.paths.template, fs::Permissions::from_mode(0o600)).unwrap();
+        let foreign = tun("foreign");
+        let process = host.paths.proc_root.join("4242");
+        fs::create_dir(&process).unwrap();
+        fs::write(process.join("comm"), b"mihomo\n").unwrap();
+        assert!(host.stats_off_context().unwrap().settled());
+        let collision = tun("Meta");
+        assert!(!host.stats_off_context().unwrap().settled());
+        fs::remove_dir_all(collision).unwrap();
+        host.tun_identity = Some(("foreign".into(), 7));
+        assert!(!host.stats_off_context().unwrap().settled());
+        host.tun_identity = None;
+        fs::write(&host.paths.controller_socket, b"unconfirmed").unwrap();
+        assert!(!host.stats_off_context().unwrap().settled());
+        assert!(foreign.exists() && process.exists());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn statistics_connected_reads_only_authenticated_core_and_pinned_tun_with_foreign_present() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let (root, host) = socket_observation_fixture();
+        let sys = &host.paths.sys_class_net;
+        for (index, name) in [(7, "Meta"), (8, "foreign")] {
+            let path = sys.join(name);
+            fs::create_dir_all(path.join("statistics")).unwrap();
+            fs::write(path.join("tun_flags"), b"0x1001\n").unwrap();
+            fs::write(path.join("ifindex"), index.to_string()).unwrap();
+            fs::write(path.join("statistics/rx_bytes"), (index * 10).to_string()).unwrap();
+            fs::write(path.join("statistics/tx_bytes"), (index * 20).to_string()).unwrap();
+        }
+        let pid = std::process::id();
+        for named in [pid, if pid == 4242 { 4243 } else { 4242 }] {
+            let path = host.paths.proc_root.join(named.to_string());
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("comm"), b"mihomo\n").unwrap();
+        }
+        let mut context = StatsReadContext {
+            pid,
+            generation: 1,
+            profile: "synthetic".into(),
+            readiness: ConfigReadiness::from_generated_config(
+                crate::desired::RoutingMode::Direct,
+                "Synthetic".into(),
+                "tun:\n  enable: true\n  disable-system-dns: true\n  omavless-dns-broker: true\n",
+            )
+            .unwrap(),
+            controller: host.paths.controller_socket.clone(),
+            proc_root: host.paths.proc_root.clone(),
+            sys_net: sys.clone(),
+            tun: ("Meta".into(), 7),
+            auxiliary: std::sync::Arc::default(),
+            lifetime: std::sync::Arc::default(),
+        };
+        assert!(context.owned_topology_matches());
+        context.tun.1 = 8;
+        assert!(context.collect().is_none());
+        context.tun.1 = 7;
+        let listener = UnixListener::bind(&context.controller).unwrap();
+        fs::set_permissions(&context.controller, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(context.collect().is_none());
+        fs::set_permissions(&context.controller, fs::Permissions::from_mode(0o600)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            let config = r#"{"mode":"direct","tun":{"enable":true,"device":"Meta","omavless-dns-broker":true,"disable-system-dns":true,"omavless-dns-ready":true}}"#;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            for (endpoint, payload) in [
+                ("/configs", config),
+                ("/rules", r#"{"rules":[]}"#),
+                ("/providers/rules", r#"{"providers":{}}"#),
+                ("/proxies", r#"{"proxies":{"Synthetic":{}}}"#),
+                ("/configs", config),
+                ("/configs", config),
+            ] {
+                let mut peer = loop {
+                    match listener.accept() {
+                        Ok((peer, _)) => break peer,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                Instant::now() < deadline,
+                                "missing statistics controller read"
+                            );
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        Err(error) => panic!("test controller failed: {error}"),
+                    }
+                };
+                peer.set_nonblocking(false).unwrap();
+                peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                let mut reader = BufReader::new(&peer);
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                assert_eq!(line.split_whitespace().nth(1), Some(endpoint));
+                while line != "\r\n" {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                }
+                write!(
+                    peer,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                )
+                .unwrap();
+            }
+        });
+        let sample = context.collect();
+        let served = worker.join();
+        fs::remove_dir_all(host.paths.proc_root.join(pid.to_string())).unwrap();
+        let wrong_pid = context.owned_topology_matches();
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+        served.unwrap();
+        let sample = sample.unwrap();
+        assert_eq!((sample.rx_bytes, sample.tx_bytes), (70, 140));
+        assert!(!wrong_pid);
     }
 
     #[cfg(feature = "developer-image-witness")]
@@ -2581,11 +3827,23 @@ mod tests {
         );
         assert_eq!(host.managed_tuns().unwrap(), 1);
         fs::write(managed.join("ifindex"), b"8\n").unwrap();
-        assert!(host.managed_tuns().is_err());
-        host.stop_owned().unwrap();
+        assert_eq!(host.managed_tuns(), Err(HostStepError::Observation));
+        assert_eq!(host.stop_owned(), Err(HostStepError::Stop));
+        assert!(host.core.is_none(), "owned child must still be reaped");
+        assert!(host.last_owned_stop().is_some() && host.stop_unverified());
+        assert_eq!(
+            host.verify_explicit_stop(&DesiredState::default()),
+            Ok(false)
+        );
+        assert_eq!(fs::read(managed.join("ifindex")).unwrap(), b"8\n");
+        assert_eq!(fs::read(managed.join("tun_flags")).unwrap(), b"0x1001\n");
         assert_eq!(host.managed_tuns().unwrap(), 1);
         fs::remove_dir_all(managed).unwrap();
         assert_eq!(host.managed_tuns().unwrap(), 0);
+        assert_eq!(
+            host.verify_explicit_stop(&DesiredState::default()),
+            Ok(false)
+        );
         drop(host);
         fs::remove_dir_all(root).unwrap();
     }

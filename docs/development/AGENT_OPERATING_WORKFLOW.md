@@ -352,6 +352,15 @@ inputs. This does not waive final exact-source CI, affected installed checks or
 independent merged distribution admission. Prepared proposals are not delivered
 features and extra agents cannot parallelize a serial acceptance dependency.
 
+Run affected local checks and review, then use automatic exact-head Test on
+the Draft PR. Freeze the reviewed native source when packages are needed, then
+dispatch only the required architectures using the [native producer
+procedure](../../packaging/release/README.md#native-architecture-builds-without-a-personal-omarchy-host). Inspect the
+actual archives and matching pair, then run the applicable installed checks.
+Both architectures from the same frozen producer are required for delivery.
+Budget the native jobs actually requested, and keep final PR Test, independent
+development-push Test, source CI and FIRST as separate gates.
+
 Discover each exact-head CI dependency once; retain run/event/attempt/job IDs.
 Follow only that running dependency to all required terminal jobs/steps. Stop
 polling a completed gate. Reopen only gates affected by new inputs or a declared
@@ -379,7 +388,10 @@ command, elapsed seconds and original exit status without echoing arguments.
 Use these command wall times with Cargo's build/test output; a command duration
 alone does not distinguish compilation, fixture setup and test execution.
 Preserve the complete recipe and serial deadline-sensitive fixtures when changing
-scheduling. Inert recipe tests prove command preservation and fail-fast behavior,
+scheduling. When changing a `#[cfg]` predicate or a gated test helper, compare
+its predicate with each caller's predicate. Run focused lint on the selected
+product tuple and the smallest applicable CI feature combination that omits
+the caller. Inert recipe tests prove command preservation and fail-fast behavior,
 not a hosted speedup. Measure total CI time on the next ordinary candidate;
 start a separate profiling experiment only for a remaining specific question.
 

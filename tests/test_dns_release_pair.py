@@ -48,19 +48,67 @@ class SelectedDeliveryTests(unittest.TestCase):
 
     def test_selected_frontend_tuple_is_closed_and_not_a_compiled_self_hash(self):
         app, dns, update = self.selected()
-        self.assertEqual(update['sourceCommit'], '81b6de529ee30954232c18bff5c2379292775300')
+        self.assertEqual(update['sourceCommit'], 'cfebf57f218c3851e49c6ed144551587c7172229')
         self.assertEqual(app['version'], '0.9.9')
         for arch, app_sha, dns_sha in (
-            ('x86_64', '5ab459fd587b6829b4c817cb462f360c24bc58c551da346ccb6af65129fc15a8',
-             '15747c9f004e92932c9e1a6bbdcfd3729e6094404dae2e585cacbbe3528835d4'),
-            ('aarch64', '7a74ad4f93f9d05afdbc569eb7d0a76ab8e3651043cdd8a76665a675b19ae8fc',
-             'd6533333b979972998a2c8f98587ab07e954f13f14d4ee9cc343fb3d0dd4047a'),
+            ('x86_64', 'c05366f045bfd305767fb3ff6366d8ce082f16637632a85200b344befbbce9b3',
+             'f62e04eaaeb3353fcb8794edc8593c3c705ce4485d2ee0f2f170bcae1c0732cd'),
+            ('aarch64', '8bf0b8bc8998471efb5b1642a270015fe440e9454194a722098ac6d860429d39',
+             'f85830ec02b5000e1ec1b6126a694452a5091c5d9e4b856ccc834ed7cc3b0c28'),
         ):
             self.assertEqual(app['packages'][arch]['sha256'], app_sha)
             self.assertEqual(dns['packages'][arch]['sha256'], dns_sha)
         published = PAIR.metadata((ROOT / 'plugin/published-pairs.json').read_bytes())
         self.assertFalse(any(p['sourceCommit'] == update['sourceCommit']
                              for p in published['pairs']))
+
+    def test_dns_inspector_separates_new_producer_and_historical_receipts(self):
+        class PayloadReached(Exception):
+            pass
+
+        stage = PAIR.stage
+        source = "a" * 40
+        arch = "x86_64"
+        package = b"pkgname = omavless-dns\npkgver = 0.9.9-1\narch = x86_64\n"
+        manifest = {"schema": 3, "package": "omavless-dns", "architecture": arch,
+                    "source_revision": source, "sha256": dict.fromkeys(PAIR.DNS_MEMBER, "b" * 64)}
+        receipt = dict.fromkeys(stage.TRAFFIC_RECEIPT_KEYS, "")
+        receipt.update(schema=stage.TRAFFIC_SCHEMA, architecture=arch, omavless_commit=source,
+                       package_flavor="release", broker_feature="release-package", traffic_ready_abi=1,
+                       go_build_tags="with_gvisor", go_dependency_mode="vendor",
+                       go_binary_sha256="b" * 64, cargo_lock_sha256="c" * 64,
+                       sha256=dict.fromkeys(stage.PAIR_FILES, "d" * 64))
+        pin_keys = ("mihomo_commit", "mihomo_tag", "sing_tun_commit", "sing_tun_tag")
+
+        def member(_path, name, *_args, **_kwargs):
+            if name == ".PKGINFO":
+                return package
+            if name == PAIR.REVIEWED:
+                return json.dumps(manifest).encode()
+            if name == PAIR.DNS_MEMBER["source-receipt.json"]:
+                return json.dumps(receipt).encode()
+            raise PayloadReached
+
+        listing = ("\n".join(sorted(PAIR.expected_members())) + "\n").encode()
+        with patch.object(PAIR.inspection, "capture", return_value=listing), \
+             patch.object(PAIR.inspection, "validate_listing"), \
+             patch.object(PAIR, "member", side_effect=member):
+            args = (Path("/reviewed/dns.pkg.tar.zst"), "0.9.9", arch, source)
+            receipt.update(zip(pin_keys, stage.pair_upstream("release")))
+            receipt["patch_sha256"] = stage.TRAFFIC_PATCHES
+            with self.assertRaises(PayloadReached):
+                PAIR.inspect_dns_archive(*args)
+            with self.assertRaisesRegex(ValueError, "DNS receipt"):
+                PAIR.inspect_dns_archive(*args, historical=True)
+            receipt["sing_tun_commit"] = stage.PINNED_SING_TUN
+            with self.assertRaisesRegex(ValueError, "DNS receipt"):
+                PAIR.inspect_dns_archive(*args)
+            receipt.update(zip(pin_keys, stage.pair_upstream("experimental")))
+            receipt["patch_sha256"] = stage.LEGACY_TRAFFIC_PATCHES
+            with self.assertRaisesRegex(ValueError, "DNS receipt"):
+                PAIR.inspect_dns_archive(*args)
+            with self.assertRaises(PayloadReached):
+                PAIR.inspect_dns_archive(*args, historical=True)
 
     @unittest.skipUnless(any(os.environ.get(name) for names in ARTIFACT_ENV.values()
                              for name in names), 'explicit reviewed app/DNS archive paths required')

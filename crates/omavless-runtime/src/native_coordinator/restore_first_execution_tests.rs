@@ -60,6 +60,11 @@ fn native_new_ticket_real_cut_and_always_ok_publisher_never_complete_or_handoff(
         );
         assert!(f.owner.retained_restore_busy() && f.owner.transaction.independently_blocked());
         assert!(f.owner.held_restore_execution.test_ticket_cut_unavailable());
+        assert_eq!(
+            f.owner
+                .preview_current_pair(&f.root.join("missing.ovb"), PASSWORD, 0, true),
+            Err(omavless_control_protocol::PrivatePreviewRefusal::Recovery)
+        );
         assert_eq!(f.owner.revision(), 0);
         assert_eq!(original.metadata().unwrap().nlink(), 0);
         assert_eq!(fs::read(&f.store).unwrap(), expected.as_slice());
@@ -1493,7 +1498,7 @@ fn previewed_pair_same_count_replacement_denied_before_slot_then_matching_real_c
         let preview_request = client.begin_preview().unwrap();
         let (profiles, subscriptions, confirmed_digest) = f
             .owner
-            .preview_current_pair(&f.backup, PASSWORD, 0)
+            .preview_current_pair(&f.backup, PASSWORD, 0, false)
             .unwrap();
         assert_eq!(confirmed_digest, actual);
         client.accept(preview_request.settle(Ok(
@@ -2043,6 +2048,7 @@ fn native_retained_fences_reject_real_stage_name_content_absence_and_catalogue_d
 
 struct OffHost {
     idle: bool,
+    allow_startup_observation: bool,
     observations: usize,
     auxiliary: Arc<crate::auxiliary_core::AuxiliarySlot>,
 }
@@ -2066,7 +2072,14 @@ impl LifecycleHost for OffHost {
         })
     }
     fn observe(&mut self, _: &DesiredState) -> Result<OwnedObservation, HostStepError> {
-        panic!("no lifecycle effect")
+        assert!(self.allow_startup_observation && self.idle);
+        Ok(OwnedObservation {
+            service_active: false,
+            controller_ready: false,
+            core_count: 0,
+            tun_count: 0,
+            active_profile_matches: false,
+        })
     }
     fn prepare(&mut self, _: &DesiredState) -> Result<(), HostStepError> {
         panic!("no lifecycle effect")
@@ -2136,6 +2149,7 @@ impl Fixture {
         let owner = OfflineNativeCoordinator::new_ownership_gated(
             OffHost {
                 idle: true,
+                allow_startup_observation: false,
                 observations: 0,
                 auxiliary: Arc::default(),
             },
@@ -2180,6 +2194,372 @@ fn assert_fenced(f: &mut Fixture) {
     assert!(
         crate::login_transaction::check_startup_receipt(&paths, f.owner.uid(), &lock, Some(2))
             .is_err()
+    );
+}
+
+#[cfg(all(
+    feature = "t4-manager-actor-service",
+    not(feature = "product-private-backup")
+))]
+#[test]
+fn preview_restart_advice_requires_the_exact_settled_off_restore_keeper() {
+    use crate::private_pair_api::{PreviewedRestoreRequest, ciphertext_hex};
+    use omavless_control_protocol::PrivatePreviewRefusal;
+    use serde_json::json;
+
+    const PROFILE: &str = "00000000-0000-4000-8000-000000000001";
+    for fault in [
+        "inactive",
+        "revoked",
+        "poisoned",
+        "generation",
+        "pending",
+        "autoconnect",
+        "desired",
+        "actual",
+        "observed",
+    ] {
+        let mut f = Fixture::new();
+        let (_, _, digest) = f
+            .owner
+            .preview_current_pair(&f.backup, PASSWORD, 0, true)
+            .unwrap();
+        let input = PreviewedRestoreRequest::parse(&json!({
+            "schema":1,"archive":f.backup,"passphrase":std::str::from_utf8(PASSWORD).unwrap(),
+            "instanceId":"synthetic-reentry","expectedRevision":0,"operationId":"same-restore",
+            "confirmation":"replace-previewed-current-private-pair","expectedCiphertextDigest":ciphertext_hex(&digest)
+        })).unwrap();
+        assert_eq!(f.owner.execute_previewed_pair(&input).unwrap().error, None);
+        let missing = f.root.join("missing.ovb");
+        assert_eq!(
+            f.owner.preview_current_pair(&missing, PASSWORD, 1, true),
+            Err(PrivatePreviewRefusal::ReentryRequired),
+        );
+        let original = f
+            .owner
+            .held_restore_execution
+            .test_original_identity()
+            .unwrap();
+        let paths = f.owner.transaction.cutover_paths().clone();
+        let uid = f.owner.uid();
+        match fault {
+            "inactive" | "revoked" | "poisoned" => {
+                f.owner
+                    .held_restore_execution
+                    .set_test_preview_keeper_fault(fault);
+            }
+            "generation" => private(
+                &paths.ownership_marker,
+                br#"{"schemaVersion":1,"generation":3,"phase":"rust"}"#,
+            ),
+            "pending" => fs::create_dir(f.stage()).unwrap(),
+            "autoconnect" => {
+                let mut changed: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&f.store).unwrap()).unwrap();
+                changed["profiles"] = json!([{"id":PROFILE,"name":"Synthetic","protocol":"trojan","uri":"trojan://synthetic@192.0.2.1:443"}]);
+                changed["lastId"] = PROFILE.into();
+                changed["startup"]["enabled"] = true.into();
+                let changed = serde_json::to_string(&changed).unwrap();
+                assert!(
+                    omavless_domain::private_store::parse_private_store(&changed)
+                        .unwrap()
+                        .startup_preferences()
+                        .enabled
+                );
+                private(&f.store, changed.as_bytes());
+            }
+            "desired" => write_desired(
+                f.owner.transaction.desired_paths(),
+                uid,
+                &DesiredState {
+                    connected: true,
+                    profile_id: PROFILE.into(),
+                    ..f.owner.desired().unwrap()
+                },
+            )
+            .unwrap(),
+            "actual" => {
+                assert!(
+                    f.owner
+                        .transaction
+                        .lifecycle_mut()
+                        .quiesce_profile_preserving_desired(PROFILE)
+                        .is_err()
+                );
+                assert_eq!(
+                    f.owner.actual(),
+                    crate::lifecycle::ActualState::ManualRecoveryRequired
+                );
+            }
+            "observed" => f.owner.transaction.host_mut().idle = false,
+            _ => unreachable!(),
+        }
+        let store = fs::read(&f.store).unwrap();
+        let desired = fs::read(&f.owner.transaction.desired_paths().file).unwrap();
+        let result = f.owner.preview_current_pair(&missing, PASSWORD, 1, true);
+        assert!(
+            matches!(
+                result,
+                Err(PrivatePreviewRefusal::Unavailable | PrivatePreviewRefusal::Recovery)
+            ),
+            "{fault}"
+        );
+        assert_eq!(f.owner.revision(), 1);
+        assert_eq!(
+            f.owner.held_restore_execution.test_original_identity(),
+            Some(original)
+        );
+        assert!(!f.owner.transaction.original_lease_vacant());
+        assert!(MigrationLock::acquire_existing(&paths, uid).is_err());
+        assert_eq!(fs::read(&f.store).unwrap(), store);
+        assert_eq!(
+            fs::read(&f.owner.transaction.desired_paths().file).unwrap(),
+            desired
+        );
+    }
+}
+
+#[cfg(all(
+    feature = "product-private-restore",
+    not(feature = "product-private-backup")
+))]
+#[test]
+fn normal_preview_reentry_after_settled_restore_in_two_synthetic_processes() {
+    use crate::login_transaction::{LoginHostError, LoginPaths, LoginReadiness, consume_login};
+    use crate::{RuntimePaths, RuntimeServer, call};
+    use omavless_domain::private_store::PrivateStore;
+    use serde_json::{Value, json};
+    use zeroize::Zeroizing;
+
+    const CHILD: &str = "OMAVLESS_B2_PREVIEW_FIXTURE";
+    const EPOCH: &str = "synthetic-b2-off-epoch";
+    let uid = nix::unistd::Uid::current().as_raw();
+    let child_root = std::env::var_os(CHILD);
+    let root = child_root.as_ref().map(PathBuf::from).unwrap_or_else(|| {
+        crate::test_temp::directory_under(&crate::test_temp::home_parent().unwrap(), "b2p").unwrap()
+    });
+    let runtime = root.join("run");
+    let state = root.join("state");
+    let home = root.join("home");
+    let config = home.join(".config/omavless");
+    let paths = RuntimePaths::below(&runtime);
+    let desired = DesiredPaths::below(&state);
+    let cutover = crate::cutover::CutoverPaths::below(&runtime, &state, uid);
+    let store = config.join("profiles.json");
+    let archive = root.join("synthetic.ovb");
+    let original_instance = root.join("original-instance");
+
+    if child_root.is_none() {
+        for dir in [
+            &runtime,
+            &paths.directory,
+            &state,
+            &desired.directory,
+            &config,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        private(
+            &cutover.ownership_marker,
+            br#"{"schemaVersion":1,"generation":2,"phase":"rust"}"#,
+        );
+        write_desired(&desired, uid, &DesiredState::default()).unwrap();
+        let mut initial: Value = serde_json::from_slice(PORTABLE).unwrap();
+        initial["onboardingComplete"] = true.into();
+        private(&store, &serde_json::to_vec(&initial).unwrap());
+        let template = include_bytes!("../../../../templates/default.yaml");
+        private(&config.join("route-template.yaml"), template);
+        private(
+            &archive,
+            &omavless_domain::private_backup::seal(PORTABLE, template, PASSWORD).unwrap(),
+        );
+        struct EmptyLogin;
+        impl LoginReadiness for EmptyLogin {
+            fn verify_empty(&mut self) -> Result<(), LoginHostError> {
+                Ok(())
+            }
+            fn validate_candidate(
+                &mut self,
+                _: &DesiredState,
+                _: &PrivateStore,
+                _: &str,
+            ) -> Result<(), LoginHostError> {
+                panic!("test login must remain Off");
+            }
+        }
+        let login = LoginPaths::below(&home, &runtime, &state, uid).unwrap();
+        let original_login = consume_login(&login, 2, EPOCH, &mut EmptyLogin).unwrap();
+        assert_eq!(
+            original_login,
+            crate::login_transaction::LoginTransactionOutcome::Consumed {
+                desired_changed: false
+            }
+        );
+        let receipt = runtime.join("omavless-login.receipt");
+        let receipt_bytes = fs::read(&receipt).unwrap();
+        let before_store = fs::read(&store).unwrap();
+        let desired_bytes = fs::read(&desired.file).unwrap();
+        let archive_bytes = fs::read(&archive).unwrap();
+        let restored = open_existing(&archive, uid, PASSWORD)
+            .unwrap()
+            .restore_store_off()
+            .unwrap();
+        assert_ne!(before_store, restored.as_slice());
+        let test_name = format!(
+            "{}::normal_preview_reentry_after_settled_restore_in_two_synthetic_processes",
+            module_path!().split_once("::").unwrap().1,
+        );
+        for phase in ["restore", "reentry"] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &test_name, "--test-threads", "1"])
+                .env(CHILD, &root)
+                .env("XDG_RUNTIME_DIR", &runtime)
+                .output()
+                .unwrap();
+            if !child.status.success() {
+                // Forward only the source line, never private assertion values.
+                let output = String::from_utf8_lossy(&child.stdout);
+                let line = output.lines().find_map(|line| {
+                    line.split_once("panicked at ")?
+                        .1
+                        .split_once("restore_first_execution_tests.rs:")?
+                        .1
+                        .split(':')
+                        .next()?
+                        .parse::<u32>()
+                        .ok()
+                });
+                panic!(
+                    "synthetic {phase} failed with {}, test line {line:?}",
+                    child.status
+                );
+            }
+            assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed; 0 failed"));
+            // Independently show the normal exit settled the original owner.
+            drop(MigrationLock::acquire_existing(&cutover, uid).unwrap());
+            assert_eq!(fs::read(&receipt).unwrap(), receipt_bytes);
+            assert_eq!(fs::read(&store).unwrap(), restored.as_slice());
+            assert_eq!(fs::read(&desired.file).unwrap(), desired_bytes);
+            assert_eq!(fs::read(&archive).unwrap(), archive_bytes);
+            assert_eq!(
+                fs::read(config.join("route-template.yaml")).unwrap(),
+                template
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+
+    let successor = original_instance.exists();
+    let server = RuntimeServer::bind_with_owner_factory(paths.clone(), |_| {
+        crate::production_owner::ProductionNativeOwner::initialize_current_fixture(
+            OffHost {
+                idle: true,
+                allow_startup_observation: true,
+                observations: 0,
+                auxiliary: Arc::default(),
+            },
+            desired.clone(),
+            &store,
+            cutover.clone(),
+            uid,
+            EPOCH,
+        )
+    })
+    .unwrap();
+    let requests = if successor { 3 } else { 12 };
+    let worker = std::thread::spawn(move || server.serve(Some(requests)).unwrap());
+    let hello = call(&paths, "system.hello", json!({"versions":[1]})).unwrap();
+    let instance = hello["result"]["instanceId"].as_str().unwrap();
+    let password = std::str::from_utf8(PASSWORD).unwrap();
+    let input = |schema, revision| {
+        json!({"schema":schema,"instanceId":instance,
+        "expectedRevision":revision,"archive":archive,"passphrase":password})
+    };
+    // Match private_pair_api's KDF-bearing calls. Hello keeps its ordinary deadline.
+    let pair_call = |method: &str, params| {
+        crate::call_with_timeout(&paths, method, params, std::time::Duration::from_secs(120))
+    };
+    let preview = |schema, revision| pair_call("backup.preview", input(schema, revision)).unwrap();
+    let before = preview(2, 0);
+    assert_eq!(before["ok"], true);
+    assert_eq!(before["result"]["scope"], "privatePair");
+
+    if successor {
+        assert!(instance.as_bytes() != fs::read(&original_instance).unwrap());
+        assert_eq!(before["result"]["profiles"], 0);
+    } else {
+        let mut wrong = input(2, 0);
+        wrong["passphrase"] = "wrong synthetic passphrase".into();
+        let denied = pair_call("backup.preview", wrong.clone()).unwrap();
+        assert_eq!(
+            denied["error"]["details"],
+            json!({"previewReason":"archive_unreadable"})
+        );
+        wrong["schema"] = 1.into();
+        let legacy = pair_call("backup.preview", wrong).unwrap();
+        assert_eq!(legacy["error"]["code"], "invalid_argument");
+        assert!(legacy["error"].get("details").is_none());
+        let mut missing = input(2, 0);
+        missing["archive"] = json!(root.join("missing.ovb"));
+        let missing = pair_call("backup.preview", missing).unwrap();
+        assert_eq!(
+            missing["error"]["details"],
+            json!({"previewReason":"archive_source_unavailable"})
+        );
+        let restore = pair_call("backup.restore_previewed", json!({"schema":1,"instanceId":instance,
+            "expectedRevision":0,"archive":archive,"passphrase":password,"operationId":"synthetic-complete",
+            "confirmation":"replace-previewed-current-private-pair","expectedCiphertextDigest":before["result"]["ciphertextDigest"]})).unwrap();
+        assert_eq!(restore["ok"], true, "{}", restore["error"]["code"]);
+        assert_eq!(restore["revision"], 1);
+        let installed = fs::read(&store).unwrap();
+        let retained = preview(2, 1);
+        assert_eq!(retained["error"]["code"], "capability_unavailable");
+        assert_eq!(
+            retained["error"]["details"],
+            json!({"previewReason":"reentry_required"})
+        );
+        assert_eq!(retained["revision"], 1);
+        let stale = preview(2, 0);
+        assert_eq!(stale["error"]["code"], "conflict");
+        assert!(stale["error"].get("details").is_none());
+        let legacy = preview(1, 1);
+        assert_eq!(legacy["error"]["code"], "capability_unavailable");
+        assert!(legacy["error"].get("details").is_none());
+        let opts = ["backup".into(), "preview".into()];
+        let body = Zeroizing::new(serde_json::to_vec(&input(1, 1)).unwrap());
+        let cli = crate::private_pair_api::preview_from_private_input(&opts, body.as_slice());
+        assert!(
+            cli.is_err_and(|e| e.starts_with("private_pair_preview_reentry_required.")
+                && e.contains("systemctl --user restart omavless-runtime.service"))
+        );
+        assert_eq!(fs::read(&store).unwrap(), installed);
+        assert!(MigrationLock::acquire_existing(&cutover, uid).is_err());
+        private(&original_instance, instance.as_bytes());
+        for response in [denied, missing, retained, stale] {
+            let wire = response.to_string();
+            assert!(!wire.contains(password));
+            assert!(!wire.contains(archive.to_str().unwrap()));
+        }
+    }
+    // End the bounded ordinary listener only after all meaningful replies.
+    assert_eq!(
+        call(&paths, "system.hello", json!({"versions":[1]})).unwrap()["ok"],
+        true
+    );
+    worker.join().unwrap();
+    assert!(
+        !crate::desired::read_desired_snapshot(&desired, uid)
+            .unwrap()
+            .connected
+    );
+    let store = fs::read_to_string(store).unwrap();
+    assert!(
+        !omavless_domain::private_store::parse_private_store(&store)
+            .unwrap()
+            .startup_preferences()
+            .enabled
     );
 }
 

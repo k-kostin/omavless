@@ -16,7 +16,14 @@ import "I18n.js" as I18n
 Item {
   id: page
 
-  property var service: null
+  required property bool loading
+  required property string errorCode
+  required property var loadedRules
+  required property int loadedRuleTotal
+  required property bool loadedRulesTruncated
+  required property var loadedRuleProviders
+  required property int loadedRuleProviderTotal
+  required property bool loadedRuleProvidersTruncated
   property color foreground: Commons.Color.foreground
   property color dim: Qt.darker(foreground, 1.55)
   property color urgent: Commons.Color.urgent
@@ -26,21 +33,16 @@ Item {
   property string nativeSetupSummary: ""
   readonly property real controlHeight: Style.space(32)
   readonly property int visibleRuleLimit: 300
-  readonly property bool readOnlyNative: service && service.nativeOwner === true
-  readonly property var focusTargets: readOnlyNative
-    ? [backButton, refreshButton, searchField]
-    : [backButton, refreshButton, searchField, providersRefreshButton]
+  readonly property var focusTargets: [backButton, refreshButton, searchField]
   property alias flickable: diagnosticsFlick
   readonly property bool searchActive: searchField.activeFocus
   readonly property bool keyboardControlActive: backButton.activeFocus
     || refreshButton.activeFocus || searchField.activeFocus
-    || providersRefreshButton.activeFocus
   readonly property var filteredRules: filterRules()
   readonly property int filteredRuleTotal: countFilteredRules()
 
   signal backRequested()
   signal refreshRequested()
-  signal refreshProvidersRequested()
 
   focus: visible
   implicitHeight: content.implicitHeight
@@ -59,13 +61,6 @@ Item {
     return I18n.plural(baseKey, count, locale)
   }
 
-  function diagnosticsErrorText() {
-    if (!service) return ""
-    if (service.advancedDiagnosticsErrorCode === "unavailable")
-      return textFor("diagnostics.error.unavailable")
-    return service.advancedDiagnosticsError
-  }
-
   function normalizedQuery() {
     return String(searchField.text || "").trim().toLowerCase()
   }
@@ -78,7 +73,7 @@ Item {
   }
 
   function filterRules() {
-    var source = service ? service.loadedRules : []
+    var source = loadedRules
     var query = normalizedQuery()
     var result = []
     for (var i = 0; i < source.length && result.length < visibleRuleLimit; i++) {
@@ -88,7 +83,7 @@ Item {
   }
 
   function countFilteredRules() {
-    var source = service ? service.loadedRules : []
+    var source = loadedRules
     var query = normalizedQuery()
     var count = 0
     for (var i = 0; i < source.length; i++) if (ruleMatches(source[i], query)) count++
@@ -101,7 +96,7 @@ Item {
     parts.push(provider.ruleCount >= 0
       ? localizedCount("rule", provider.ruleCount)
       : textFor("diagnostics.count_unavailable"))
-    parts.push(readOnlyNative ? textFor("native.diagnostics.provider." + provider.status) : provider.status)
+    parts.push(textFor("native.diagnostics.provider." + provider.status))
     return parts.join(" · ")
   }
 
@@ -112,14 +107,13 @@ Item {
   }
 
   function ruleSummary() {
-    if (!service) return ""
     var parts = [textFor("diagnostics.rules_summary", {
       matching: filteredRuleTotal,
-      loaded: service.loadedRuleTotal
+      loaded: page.loadedRuleTotal
     })]
     if (filteredRuleTotal > visibleRuleLimit)
       parts.push(textFor("diagnostics.showing_first", { count: visibleRuleLimit }))
-    if (service.loadedRulesTruncated)
+    if (page.loadedRulesTruncated)
       parts.push(textFor("diagnostics.controller_bounded"))
     return parts.join(" · ")
   }
@@ -153,7 +147,7 @@ Item {
           Layout.preferredHeight: page.controlHeight
           focusable: true
           KeyNavigation.tab: refreshButton
-          KeyNavigation.backtab: page.readOnlyNative ? searchField : providersRefreshButton
+          KeyNavigation.backtab: searchField
           Keys.onEscapePressed: page.backRequested()
           onClicked: page.backRequested()
         }
@@ -181,10 +175,10 @@ Item {
 
         Button {
           id: refreshButton
-          text: service && service.advancedDiagnosticsLoading
+          text: page.loading
             ? page.textFor("common.loading") : page.textFor("common.refresh")
           bordered: true
-          enabled: service && !service.advancedDiagnosticsLoading
+          enabled: !page.loading
           foreground: enabled ? page.foreground : page.dim
           fontFamily: page.fontFamily
           Layout.preferredHeight: page.controlHeight
@@ -197,7 +191,6 @@ Item {
       }
 
       PlainText {
-        visible: page.readOnlyNative
         width: parent.width
         text: page.textFor("native.diagnostics.scope")
         color: page.dim
@@ -208,7 +201,6 @@ Item {
 
       // Installation and local-health detail belongs here, not in Settings.
       PlainText {
-        visible: page.readOnlyNative
         width: parent.width
         text: [page.nativeLocalSummary, page.nativeSetupSummary,
           page.textFor("native.settings.healthScope")].filter(function(value) { return value !== "" }).join("\n\n")
@@ -219,9 +211,9 @@ Item {
       }
 
       PlainText {
-        visible: service && service.advancedDiagnosticsError !== ""
+        visible: page.errorCode !== ""
         width: parent.width
-        text: page.diagnosticsErrorText()
+        text: page.textFor("diagnostics.error.unavailable")
         color: page.dim
         font.family: page.fontFamily
         font.pixelSize: Style.font.bodySmall
@@ -229,8 +221,8 @@ Item {
       }
 
       PlainText {
-        visible: service && service.advancedDiagnosticsLoading
-          && service.loadedRules.length === 0
+        visible: page.loading
+          && page.loadedRules.length === 0
         width: parent.width
         text: page.textFor("diagnostics.reading")
         color: page.dim
@@ -258,13 +250,13 @@ Item {
         placeholderText: page.textFor("diagnostics.search_placeholder")
         foreground: page.foreground
         font.family: page.fontFamily
-        KeyNavigation.tab: page.readOnlyNative ? backButton : providersRefreshButton
+        KeyNavigation.tab: backButton
         KeyNavigation.backtab: refreshButton
         Keys.onEscapePressed: page.backRequested()
       }
 
       PlainText {
-        visible: service && service.loadedRules.length > 0
+        visible: page.loadedRules.length > 0
         width: parent.width
         text: page.ruleSummary()
         color: page.dim
@@ -274,10 +266,10 @@ Item {
       }
 
       PlainText {
-        visible: service && !service.advancedDiagnosticsLoading
-          && service.advancedDiagnosticsError === "" && filteredRuleTotal === 0
+        visible: !page.loading
+          && page.errorCode === "" && filteredRuleTotal === 0
         width: parent.width
-        text: service && service.loadedRules.length === 0
+        text: page.loadedRules.length === 0
           ? page.textFor("diagnostics.no_loaded_rules")
           : page.textFor("diagnostics.no_rule_match")
         color: page.dim
@@ -361,49 +353,18 @@ Item {
           }
           PlainText {
             Layout.fillWidth: true
-            text: service
-              ? page.textFor("diagnostics.providers_loaded",
-                  { count: service.loadedRuleProviderTotal })
-              : ""
+            text: page.textFor("diagnostics.providers_loaded", {count:page.loadedRuleProviderTotal})
             color: page.dim
             font.family: page.fontFamily
             font.pixelSize: Style.font.caption
           }
         }
-        Button {
-          id: providersRefreshButton
-          visible: !page.readOnlyNative
-          text: service && service.busy
-            ? page.textFor("common.updating") : page.textFor("diagnostics.update_all")
-          bordered: true
-          enabled: !page.readOnlyNative && service && service.loadedRefreshableProviderCount > 0 && !service.busy
-          foreground: enabled ? page.foreground : page.dim
-          fontFamily: page.fontFamily
-          Layout.preferredHeight: page.controlHeight
-          focusable: true
-          KeyNavigation.tab: backButton
-          KeyNavigation.backtab: searchField
-          Keys.onEscapePressed: page.backRequested()
-          onClicked: page.refreshProvidersRequested()
-        }
       }
 
       PlainText {
-        visible: service && (service.routingToolStatus !== ""
-          || service.routingToolError !== "")
-        width: parent.width
-        text: service.routingToolError !== ""
-          ? service.routingToolError : service.routingToolStatus
-        color: service.routingToolError !== "" ? page.urgent : page.dim
-        font.family: page.fontFamily
-        font.pixelSize: Style.font.bodySmall
-        wrapMode: Text.WordWrap
-      }
-
-      PlainText {
-        visible: service && !service.advancedDiagnosticsLoading
-          && service.advancedDiagnosticsError === ""
-          && service.loadedRuleProviders.length === 0
+        visible: !page.loading
+          && page.errorCode === ""
+          && page.loadedRuleProviders.length === 0
         width: parent.width
         text: page.textFor("diagnostics.no_loaded_providers")
         color: page.dim
@@ -412,7 +373,7 @@ Item {
       }
 
       Repeater {
-        model: service ? service.loadedRuleProviders : []
+        model: page.loadedRuleProviders
 
         BorderSurface {
           required property var modelData
@@ -462,7 +423,7 @@ Item {
       }
 
       PlainText {
-        visible: service && service.loadedRuleProvidersTruncated
+        visible: page.loadedRuleProvidersTruncated
         width: parent.width
         text: page.textFor("diagnostics.provider_output_bounded")
         color: page.dim

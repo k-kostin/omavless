@@ -31,6 +31,7 @@ pub enum HostStepError {
     Observation,
     Prepare,
     Start,
+    RouteBaselineUnavailable,
     Commit,
     Stop,
     Cleanup,
@@ -61,6 +62,7 @@ impl fmt::Display for HostStepError {
             Self::Observation => "Runtime ownership observation failed",
             Self::Prepare => "Connection preparation failed",
             Self::Start => "Mihomo startup failed",
+            Self::RouteBaselineUnavailable => "The managed routing baseline is unavailable",
             Self::Commit => "Prepared connection commit failed",
             Self::Stop => "Mihomo cleanup failed",
             Self::Cleanup => "Prepared connection cleanup failed",
@@ -282,8 +284,24 @@ pub trait LifecycleHost {
     fn observe(&mut self, desired: &DesiredState) -> Result<OwnedObservation, HostStepError>;
     fn prepare(&mut self, desired: &DesiredState) -> Result<(), HostStepError>;
     fn start_prepared(&mut self) -> Result<(), HostStepError>;
+    fn start_prepared_interruptible(
+        &mut self,
+        stop_requested: &dyn Fn() -> bool,
+    ) -> Result<(), HostStepError> {
+        if stop_requested() {
+            return Err(HostStepError::Start);
+        }
+        self.start_prepared()
+    }
     fn commit_prepared(&mut self) -> Result<(), HostStepError>;
     fn stop_owned(&mut self) -> Result<(), HostStepError>;
+    fn last_owned_stop(&self) -> Option<crate::core::StopOutcome> {
+        None
+    }
+    fn verify_explicit_stop(&mut self, desired: &DesiredState) -> Result<bool, HostStepError> {
+        self.observe(desired)
+            .map(|facts| reconcile(desired, facts) == ReconcileAction::SettledDisconnected)
+    }
     fn discard_prepared(&mut self) -> Result<(), HostStepError>;
 }
 
@@ -294,8 +312,11 @@ pub enum LifecycleError {
     UnsupportedProfile,
     State,
     TransitionFailedRestored,
+    // A refused explicit transition has already verified the Off outcome.
+    RouteBaselineUnavailable(LifecycleOutcome),
     RecoveryFailed,
     ManualRecoveryRequired,
+    StopCleanupUnverified(crate::core::StopOutcome),
 }
 
 impl LifecycleError {
@@ -307,8 +328,11 @@ impl LifecycleError {
             Self::UnsupportedProfile => StableErrorCode::CoreRejected,
             Self::State => StableErrorCode::InternalError,
             Self::TransitionFailedRestored => StableErrorCode::TransitionFailedRestored,
+            Self::RouteBaselineUnavailable(_) => StableErrorCode::CapabilityUnavailable,
             Self::RecoveryFailed => StableErrorCode::CoreRejected,
-            Self::ManualRecoveryRequired => StableErrorCode::ManualRecoveryRequired,
+            Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
+                StableErrorCode::ManualRecoveryRequired
+            }
         }
     }
 }
@@ -321,8 +345,11 @@ impl fmt::Display for LifecycleError {
             Self::UnsupportedProfile => "This profile is not available for connection",
             Self::State => "Connection state could not be updated",
             Self::TransitionFailedRestored => "Connection transition failed and was restored",
+            Self::RouteBaselineUnavailable(_) => "The managed routing baseline is unavailable",
             Self::RecoveryFailed => "Connection recovery failed",
-            Self::ManualRecoveryRequired => "Manual recovery is required",
+            Self::ManualRecoveryRequired | Self::StopCleanupUnverified(_) => {
+                "Manual recovery is required"
+            }
         })
     }
 }
@@ -371,6 +398,7 @@ pub struct LifecycleOutcome {
     pub actual: ActualState,
     pub generation: u64,
     pub changed: bool,
+    pub stop_outcome: Option<crate::core::StopOutcome>,
 }
 
 /// Trusted owner observation for one profile-store target. This contains no
@@ -450,6 +478,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             actual: self.actual,
             generation: state.generation,
             changed,
+            stop_outcome: None,
         }
     }
 
@@ -499,7 +528,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             .is_err()
         {
             self.actual = ActualState::ManualRecoveryRequired;
-            return Err(LifecycleError::ManualRecoveryRequired);
+            return Err(self.unverified_stop());
         }
         self.connection_discard(admission)?;
         // Keep desired connected until owned runtime cleanup is proven. This
@@ -529,48 +558,69 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
         attempted: &DesiredState,
         rollback: &DesiredState,
         admission: &mut ConnectionAdmission<'_, '_>,
+        cancellation: Option<&crate::connect_cancellation::Running<'_>>,
     ) -> Result<LifecycleOutcome, LifecycleError> {
+        if cancellation.is_some_and(|attempt| attempt.requested()) {
+            return self.cancel_connect(admission, None);
+        }
         self.actual = ActualState::Stopping;
-        if self
-            .connection_host(admission, |host| host.stop_owned())?
-            .is_err()
-        {
+        let stopped = self.connection_host(admission, |host| host.stop_owned())?;
+        if cancellation.is_some_and(|attempt| {
+            attempt.requested() || (stopped.is_err() && attempt.cancellation_won())
+        }) {
+            return self.cancel_connect(admission, Some(stopped));
+        }
+        if stopped.is_err() {
+            self.actual = ActualState::ManualRecoveryRequired;
+            return Err(self.unverified_stop());
+        }
+        let discarded = self.connection_discard(admission);
+        let empty = discarded
+            .and_then(|()| self.connection_observe(attempted, admission))
+            .is_ok_and(|facts| {
+                !facts.service_active
+                    && !facts.controller_ready
+                    && facts.core_count == 0
+                    && facts.tun_count == 0
+            });
+        if !empty {
+            if cancellation.is_some_and(|attempt| attempt.cancellation_won()) {
+                return self.cancel_connect(admission, Some(Err(HostStepError::Cleanup)));
+            }
             self.actual = ActualState::ManualRecoveryRequired;
             return Err(LifecycleError::ManualRecoveryRequired);
         }
-        self.connection_discard(admission)?;
-        let empty = self.connection_observe(attempted, admission)?;
-        if empty.service_active
-            || empty.controller_ready
-            || empty.core_count != 0
-            || empty.tun_count != 0
-        {
-            self.actual = ActualState::ManualRecoveryRequired;
-            return Err(LifecycleError::ManualRecoveryRequired);
+        if cancellation.is_some_and(|attempt| attempt.requested()) {
+            return self.cancel_connect(admission, Some(stopped));
         }
-        if self
-            .connection_host(admission, |host| host.prepare(rollback))?
-            .is_err()
-            || admission
+        let prepared = self.connection_host(admission, |host| host.prepare(rollback))?;
+        if cancellation.is_some_and(|attempt| {
+            attempt.requested() || (prepared.is_err() && attempt.cancellation_won())
+        }) {
+            return self.cancel_connect(admission, Some(stopped));
+        }
+        let armed = prepared.is_ok()
+            && admission
                 .write_desired(&self.paths, self.uid, rollback)
-                .is_err()
-        {
+                .is_ok();
+        if !armed {
+            if cancellation.is_some_and(|attempt| attempt.cancellation_won()) {
+                return self.cancel_connect(admission, Some(stopped));
+            }
             let _ = self.connection_host(admission, |host| host.discard_prepared());
             self.actual = ActualState::ManualRecoveryRequired;
             return Err(LifecycleError::ManualRecoveryRequired);
         }
         self.actual = ActualState::Reconnecting;
-        let started = self
-            .connection_host(admission, |host| host.start_prepared())?
-            .is_ok();
-        let verified = started && self.connection_verify(rollback, admission).is_ok();
-        let committed = verified
-            && self
-                .connection_host(admission, |host| host.commit_prepared())?
-                .is_ok();
-        if committed {
-            self.actual = ActualState::Connected;
-            return Err(LifecycleError::TransitionFailedRestored);
+        if let Some(outcome) = self.start_and_commit(rollback, admission, cancellation)? {
+            return if outcome.actual == ActualState::Disconnected {
+                Ok(outcome)
+            } else {
+                Err(LifecycleError::TransitionFailedRestored)
+            };
+        }
+        if cancellation.is_some_and(|attempt| attempt.cancellation_won()) {
+            return self.cancel_connect(admission, None);
         }
         self.actual = ActualState::ManualRecoveryRequired;
         Err(LifecycleError::ManualRecoveryRequired)
@@ -581,6 +631,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
         current: &DesiredState,
         target: DesiredState,
         admission: &mut ConnectionAdmission<'_, '_>,
+        registration: Option<crate::connect_cancellation::Registration<'_>>,
     ) -> Result<LifecycleOutcome, LifecycleError> {
         self.connection_host(admission, |host| host.connection_preflight_for(&target))?
             .map_err(ConnectionPreflightError::lifecycle_error)?;
@@ -592,38 +643,56 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             generation: Self::next_generation(current.generation, 2)?,
             ..current.clone()
         };
+        // A refused start during restoration can require one final Off intent
+        // after both attempted and rollback generations have been used.
+        Self::next_generation(current.generation, 3)?;
+        let cancellation = registration
+            .map(|entry| entry.enter().ok_or(LifecycleError::ManualRecoveryRequired))
+            .transpose()?;
+        let cancellation = cancellation.as_ref();
 
         // Persist the requested target before stopping the old owner. A crash
         // can therefore reconcile toward the user's latest intent instead of
         // silently resurrecting an obsolete profile or mode.
-        admission.write_desired(&self.paths, self.uid, &attempted)?;
+        if cancellation.is_some_and(|attempt| attempt.requested()) {
+            return self.cancel_connect(admission, None);
+        }
+        if let Err(error) = admission.write_desired(&self.paths, self.uid, &attempted) {
+            if cancellation.is_some_and(|attempt| attempt.cancellation_won()) {
+                return self.cancel_connect(admission, None);
+            }
+            return Err(error);
+        }
         self.actual = ActualState::Reconnecting;
-        if self
-            .connection_host(admission, |host| host.stop_owned())?
-            .is_err()
-        {
+        if cancellation.is_some_and(|attempt| attempt.requested()) {
+            return self.cancel_connect(admission, None);
+        }
+        let stopped = self.connection_host(admission, |host| host.stop_owned())?;
+        if cancellation.is_some_and(|attempt| {
+            attempt.requested() || (stopped.is_err() && attempt.cancellation_won())
+        }) {
+            return self.cancel_connect(admission, Some(stopped));
+        }
+        if stopped.is_err() {
             self.actual = ActualState::ManualRecoveryRequired;
-            return Err(LifecycleError::ManualRecoveryRequired);
+            return Err(self.unverified_stop());
         }
         if self
             .connection_host(admission, |host| host.prepare(&attempted))?
             .is_err()
         {
-            return self.restore_previous_connected(&attempted, &rollback, admission);
+            if cancellation.is_some_and(|attempt| attempt.requested()) {
+                return self.cancel_connect(admission, Some(stopped));
+            }
+            return self.restore_previous_connected(&attempted, &rollback, admission, cancellation);
         }
-        let started = self
-            .connection_host(admission, |host| host.start_prepared())?
-            .is_ok();
-        let verified = started && self.connection_verify(&attempted, admission).is_ok();
-        let committed = verified
-            && self
-                .connection_host(admission, |host| host.commit_prepared())?
-                .is_ok();
-        if committed {
-            self.actual = ActualState::Connected;
-            return Ok(self.outcome(&attempted, true));
+        if cancellation.is_some_and(|attempt| attempt.requested()) {
+            return self.cancel_connect(admission, Some(stopped));
         }
-        self.restore_previous_connected(&attempted, &rollback, admission)
+        if let Some(outcome) = self.start_and_commit(&attempted, admission, cancellation)? {
+            return Ok(outcome);
+        }
+        self.restore_previous_connected(&attempted, &rollback, admission, cancellation)
     }
 
     pub fn connect(
@@ -697,6 +766,16 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
         mode: Option<RoutingMode>,
         admission: &mut ConnectionAdmission<'_, '_>,
     ) -> Result<LifecycleOutcome, LifecycleError> {
+        self.connect_with_cancellation(profile_id, mode, admission, None)
+    }
+
+    pub(crate) fn connect_with_cancellation(
+        &mut self,
+        profile_id: &str,
+        mode: Option<RoutingMode>,
+        admission: &mut ConnectionAdmission<'_, '_>,
+        registration: Option<crate::connect_cancellation::Registration<'_>>,
+    ) -> Result<LifecycleOutcome, LifecycleError> {
         admission.recheck()?;
         let current = self.read()?;
         let mode = mode.unwrap_or(current.mode);
@@ -722,7 +801,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             }
             ReconcileAction::SettledDisconnected => {}
             ReconcileAction::AdoptConnected => {
-                return self.replace_connected(&current, target, admission);
+                return self.replace_connected(&current, target, admission, registration);
             }
             _ => {
                 self.actual = ActualState::ManualRecoveryRequired;
@@ -745,34 +824,98 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
 
         self.connection_host(admission, |host| host.connection_preflight_for(&armed))?
             .map_err(ConnectionPreflightError::lifecycle_error)?;
+        let cancellation = registration
+            .map(|entry| entry.enter().ok_or(LifecycleError::ManualRecoveryRequired))
+            .transpose()?;
+        let cancellation = cancellation.as_ref();
         self.actual = ActualState::Starting;
+        if cancellation.is_some_and(|attempt| attempt.requested()) {
+            return self.cancel_connect(admission, None);
+        }
         if self
             .connection_host(admission, |host| host.prepare(&armed))?
             .is_err()
         {
+            if cancellation.is_some_and(|attempt| attempt.cancellation_won()) {
+                return self.cancel_connect(admission, None);
+            }
             self.connection_discard(admission)?;
             self.actual = ActualState::Disconnected;
             return Err(LifecycleError::TransitionFailedRestored);
         }
+        if cancellation.is_some_and(|attempt| attempt.requested()) {
+            return self.cancel_connect(admission, None);
+        }
         if let Err(error) = admission.write_desired(&self.paths, self.uid, &armed) {
+            if cancellation.is_some_and(|attempt| attempt.cancellation_won()) {
+                return self.cancel_connect(admission, None);
+            }
             self.connection_discard(admission)?;
             self.actual = ActualState::Disconnected;
             return Err(error);
         }
-        let started = self
-            .connection_host(admission, |host| host.start_prepared())?
-            .is_ok();
-        let verified = started && self.connection_verify(&armed, admission).is_ok();
-        let committed = verified
-            && self
-                .connection_host(admission, |host| host.commit_prepared())?
-                .is_ok();
-        if committed {
-            self.actual = ActualState::Connected;
-            return Ok(self.outcome(&armed, true));
+        if let Some(outcome) = self.start_and_commit(&armed, admission, cancellation)? {
+            return Ok(outcome);
+        }
+        if cancellation.is_some_and(|attempt| attempt.cancellation_won()) {
+            return self.cancel_connect(admission, None);
         }
         self.cleanup_failed_connect(&armed, &rollback, admission)?;
         Err(LifecycleError::TransitionFailedRestored)
+    }
+
+    fn start_and_commit(
+        &mut self,
+        desired: &DesiredState,
+        admission: &mut ConnectionAdmission<'_, '_>,
+        cancellation: Option<&crate::connect_cancellation::Running<'_>>,
+    ) -> Result<Option<LifecycleOutcome>, LifecycleError> {
+        let requested = || cancellation.is_some_and(|attempt| attempt.requested());
+        let started = self.connection_host(admission, |host| {
+            host.start_prepared_interruptible(&requested)
+        })?;
+        if started == Err(HostStepError::RouteBaselineUnavailable) {
+            let cancelled = cancellation.is_some_and(|attempt| attempt.cancellation_won());
+            // The host refused before arming or spawning. Discard its staged
+            // config and verify Off without trying to start a rollback child.
+            let off = self.cancel_connect(admission, Some(Ok(())))?;
+            return if cancelled {
+                Ok(Some(off))
+            } else {
+                Err(LifecycleError::RouteBaselineUnavailable(off))
+            };
+        }
+        if started.is_err()
+            || requested()
+            || self.connection_verify(desired, admission).is_err()
+            || cancellation.is_some_and(|attempt| attempt.cancellation_won())
+            || self
+                .connection_host(admission, |host| host.commit_prepared())?
+                .is_err()
+        {
+            return Ok(None);
+        }
+        self.actual = ActualState::Connected;
+        Ok(Some(self.outcome(desired, true)))
+    }
+
+    fn cancel_connect(
+        &mut self,
+        admission: &mut ConnectionAdmission<'_, '_>,
+        previous_stop: Option<Result<(), HostStepError>>,
+    ) -> Result<LifecycleOutcome, LifecycleError> {
+        // A Stop or cleanup already attempted by this transition is evidence
+        // for its Off outcome. An unverified attempt is not retried here.
+        let outcome = self
+            .read()
+            .and_then(|current| self.disconnect_current(current, admission, previous_stop));
+        outcome.map_err(|error| {
+            self.actual = ActualState::ManualRecoveryRequired;
+            match error {
+                LifecycleError::StopCleanupUnverified(_) => error,
+                _ => LifecycleError::ManualRecoveryRequired,
+            }
+        })
     }
 
     pub fn set_mode(&mut self, mode: RoutingMode) -> Result<LifecycleOutcome, LifecycleError> {
@@ -804,7 +947,7 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
                     mode,
                     ..current.clone()
                 };
-                self.replace_connected(&current, target, &mut ConnectionAdmission::ordinary())
+                self.replace_connected(&current, target, &mut ConnectionAdmission::ordinary(), None)
             }
             ReconcileAction::RecoverConnected
             | ReconcileAction::StopOwned
@@ -836,7 +979,15 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             self.actual = ActualState::Disconnected;
             return Ok(self.outcome(&current, false));
         }
+        self.disconnect_current(current, admission, None)
+    }
 
+    fn disconnect_current(
+        &mut self,
+        current: DesiredState,
+        admission: &mut ConnectionAdmission<'_, '_>,
+        previous_stop: Option<Result<(), HostStepError>>,
+    ) -> Result<LifecycleOutcome, LifecycleError> {
         let disconnected = DesiredState {
             generation: Self::next_generation(current.generation, 1)?,
             connected: false,
@@ -850,34 +1001,44 @@ impl<H: LifecycleHost> LifecycleExecutor<H> {
             DisconnectPhase::WriteIntent,
         )?;
         self.actual = ActualState::Stopping;
-        if self
-            .connection_host(admission, |host| host.stop_owned())?
-            .is_err()
-        {
+        let stopped = match previous_stop {
+            Some(result) => result,
+            None => self.connection_host(admission, |host| host.stop_owned())?,
+        };
+        if stopped.is_err() {
             self.actual = ActualState::ManualRecoveryRequired;
+            return disconnect_step(Err(self.unverified_stop()), DisconnectPhase::StopOwned);
+        }
+        if self.connection_discard(admission).is_err() {
             return disconnect_step(
-                Err(LifecycleError::ManualRecoveryRequired),
-                DisconnectPhase::StopOwned,
+                Err(self.unverified_stop()),
+                DisconnectPhase::DiscardPrepared,
             );
         }
         disconnect_step(
-            self.connection_discard(admission),
-            DisconnectPhase::DiscardPrepared,
-        )?;
-        disconnect_step(
-            self.connection_observe(&disconnected, admission)
-                .and_then(|facts| {
-                    if reconcile(&disconnected, facts) != ReconcileAction::SettledDisconnected {
-                        self.actual = ActualState::ManualRecoveryRequired;
-                        Err(LifecycleError::ManualRecoveryRequired)
-                    } else {
+            self.connection_host(admission, |host| host.verify_explicit_stop(&disconnected))
+                .and_then(|verified| {
+                    if verified == Ok(true) {
                         Ok(())
+                    } else {
+                        self.actual = ActualState::ManualRecoveryRequired;
+                        Err(self.unverified_stop())
                     }
                 }),
             DisconnectPhase::VerifyEmpty,
         )?;
         self.actual = ActualState::Disconnected;
-        Ok(self.outcome(&disconnected, true))
+        Ok(LifecycleOutcome {
+            stop_outcome: self.host.last_owned_stop(),
+            ..self.outcome(&disconnected, true)
+        })
+    }
+
+    fn unverified_stop(&self) -> LifecycleError {
+        self.host.last_owned_stop().map_or(
+            LifecycleError::ManualRecoveryRequired,
+            LifecycleError::StopCleanupUnverified,
+        )
     }
 
     /// Classify a profile target from the canonical desired state and a fresh
@@ -1122,6 +1283,7 @@ mod tests {
         fail_observe_once: bool,
         fail_start: bool,
         remaining_start_failures: usize,
+        refuse_route_baseline: bool,
         fail_commit: bool,
         fail_stop: bool,
         fail_discard: bool,
@@ -1142,6 +1304,7 @@ mod tests {
                 fail_observe_once: false,
                 fail_start: false,
                 remaining_start_failures: 0,
+                refuse_route_baseline: false,
                 fail_commit: false,
                 fail_stop: false,
                 fail_discard: false,
@@ -1208,6 +1371,9 @@ mod tests {
                 // Readiness can fail after a child was spawned.
                 self.observation = healthy();
                 return Err(HostStepError::Start);
+            }
+            if self.refuse_route_baseline {
+                return Err(HostStepError::RouteBaselineUnavailable);
             }
             self.observation = healthy();
             Ok(())
@@ -1649,6 +1815,79 @@ mod tests {
         assert_eq!(
             executor.host().calls,
             ["observe", "stop", "prepare", "start", "observe", "commit"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_route_baseline_refusal_preserves_intent_without_manual_recovery() {
+        let (root, mut executor) = executor(
+            "startup-without-route-baseline",
+            FakeHost {
+                refuse_route_baseline: true,
+                ..FakeHost::default()
+            },
+        );
+        let intent = DesiredState {
+            generation: 7,
+            connected: true,
+            profile_id: "opaque-id".to_owned(),
+            ..DesiredState::default()
+        };
+        executor.write(&intent).unwrap();
+        assert_eq!(
+            executor.reconcile_startup(),
+            Err(LifecycleError::RecoveryFailed)
+        );
+        assert_eq!(executor.actual(), ActualState::Failed);
+        assert_eq!(desired(&executor), intent);
+        assert_eq!(
+            executor.host().calls,
+            ["observe", "prepare", "start", "stop", "discard", "observe"],
+        );
+        assert_eq!(
+            executor.disconnect().unwrap().actual,
+            ActualState::Disconnected
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_route_baseline_during_mode_rollback_settles_off() {
+        let (root, mut executor) = executor(
+            "mode-restore-without-route-baseline",
+            FakeHost {
+                observation: healthy(),
+                remaining_start_failures: 1,
+                refuse_route_baseline: true,
+                ..FakeHost::default()
+            },
+        );
+        executor
+            .write(&DesiredState {
+                generation: 10,
+                connected: true,
+                profile_id: "opaque-id".to_owned(),
+                mode: RoutingMode::Rule,
+                ..DesiredState::default()
+            })
+            .unwrap();
+        assert!(matches!(
+            executor.set_mode(RoutingMode::Global),
+            Err(LifecycleError::RouteBaselineUnavailable(LifecycleOutcome {
+                actual: ActualState::Disconnected,
+                generation: 13,
+                ..
+            }))
+        ));
+        assert_eq!(executor.actual(), ActualState::Disconnected);
+        assert!(!desired(&executor).connected);
+        assert_eq!(
+            executor.host().calls,
+            [
+                "observe", "stop", "prepare", "start", "stop", "discard", "observe", "prepare",
+                "start", "discard", "observe"
+            ],
         );
         fs::remove_dir_all(root).unwrap();
     }

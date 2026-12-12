@@ -492,12 +492,13 @@ mod tests {
     #[test]
     fn ping_rtt_matches_original_qml_awk_oracle() {
         use std::io::Write;
-        let source = include_str!("../../../plugin/Service.qml");
+        // Frozen from 001d33c7:plugin/Service.qml (pingScript). The native
+        // panel no longer runs ping. Keep the executable reference here.
         let oracle = "/^rtt|^round-trip/ {print $5; exit}";
-        assert!(source.contains(oracle));
         for prefix in ["rtt min/avg/max/mdev", "round-trip min/avg/max/stddev"] {
             for number in ["0.000", "0.125", "12.500", "1999.900", "3000.000"] {
-                let fixture = format!("{prefix} = {number}/{number}/{number}/0.000 ms\n");
+                // Distinct extrema catch accidentally returning min or max.
+                let fixture = format!("{prefix} = 0.000/{number}/3000.000/0.000 ms\n");
                 let mut child = Command::new("awk")
                     .args(["-F/", oracle])
                     .env("LC_ALL", "C")

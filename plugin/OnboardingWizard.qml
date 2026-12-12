@@ -16,15 +16,13 @@ import "SetupState.js" as SetupState
 Item {
   id: wizard
 
-  property var coreSetup: ({ installed: false, tunReady: false, path: "" })
-  property bool nativeContext: false
   property bool firstRun: false
   property var nativeCoreFacts: null
   property var nativeDesktopFacts: null
   property bool nativeDesktopLoading: false
-  readonly property bool clipboardReady: !nativeContext || (nativeDesktopFacts !== null && nativeDesktopFacts.clipboardReadAvailable === true)
-  readonly property bool pickerReady: nativeContext ? nativeDesktopFacts !== null && !!nativeDesktopFacts.filePicker : filePicker.available
-  readonly property bool commandCopyReady: !nativeContext || (nativeDesktopFacts !== null && nativeDesktopFacts.clipboardWriteAvailable === true)
+  readonly property bool clipboardReady: nativeDesktopFacts !== null && nativeDesktopFacts.clipboardReadAvailable === true
+  readonly property bool pickerReady: nativeDesktopFacts !== null && !!nativeDesktopFacts.filePicker
+  readonly property bool commandCopyReady: nativeDesktopFacts !== null && nativeDesktopFacts.clipboardWriteAvailable === true
   property string nativeCoreDescription: ""
   property var nativeSetupFacts: ({state:"checking", coreInstalled:null})
   property bool nativeSetupBusy: false
@@ -32,8 +30,7 @@ Item {
   property bool nativeSetupTerminalOpened: false
   readonly property string nativeCoreState: SetupState.coreReview(nativeCoreFacts, nativeSetupFacts, busy || nativeSetupBusy, nativeCoreFailed, nativeSetupTerminalOpened)
   property string nativeStatus: ""
-  property bool nativeCanContinue: true
-  property var filePicker: ({ available: false, provider: "" })
+  property bool nativeCanContinue: false
   property var presets: []
   property var profiles: []
   property string routingPreset: ""
@@ -41,9 +38,6 @@ Item {
   property bool routingSavePending: false
   property bool routingSaveUnknown: false
   property bool completionPending: false
-  property string installCommand: ""
-  property string capabilityCommand: ""
-  property string verifyCommand: ""
   property color foreground: Commons.Color.foreground
   property color dim: Qt.darker(foreground, 1.55)
   property color urgent: Commons.Color.urgent
@@ -221,7 +215,7 @@ Item {
 
           PlainText {
             width: parent.width
-            visible: wizard.nativeContext && wizard.nativeStatus !== ""
+            visible: wizard.nativeStatus !== ""
             text: wizard.nativeStatus
             color: wizard.urgent
             font.family: wizard.fontFamily
@@ -236,7 +230,7 @@ Item {
 
             PlainText {
               objectName: "onboardingOtherVpnAdvice"
-              visible: wizard.nativeContext && wizard.firstRun && wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
+              visible: wizard.firstRun && wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
               width: parent.width
               text: wizard.textFor("setup.other_vpn_advice")
               color: wizard.dim
@@ -247,7 +241,7 @@ Item {
 
             PlainText {
               objectName: "onboardingDnsHelperIntro"
-              visible: wizard.nativeContext && wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
+              visible: wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
               width: parent.width
               text: wizard.textFor("setup.dns_helper_intro")
               color: wizard.dim
@@ -259,7 +253,6 @@ Item {
             PlainText {
               objectName: "onboardingCoreState"
               width: parent.width
-              visible: wizard.nativeContext
               text: wizard.textFor("native.onboarding.core_" + wizard.nativeCoreState)
               color: wizard.nativeCoreState === "ready" ? wizard.foreground : wizard.dim
               font.family: wizard.fontFamily
@@ -269,45 +262,16 @@ Item {
 
             PlainText {
               width: parent.width
-              visible: !wizard.nativeContext || (wizard.nativeCoreFacts !== null && wizard.nativeCoreFacts.installed && wizard.nativeCoreFacts.version)
-              text: wizard.nativeContext ? wizard.textFor("native.core.version", {version:wizard.nativeCoreFacts ? wizard.nativeCoreFacts.version : ""}) : wizard.textFor(!wizard.coreSetup.installed
-                ? "onboarding.core.missing" : (wizard.coreSetup.tunReady
-                  ? "onboarding.core.ready" : "onboarding.core.tun_missing"))
+              visible: wizard.nativeCoreFacts !== null && wizard.nativeCoreFacts.installed && wizard.nativeCoreFacts.version
+              text: wizard.textFor("native.core.version", {version:wizard.nativeCoreFacts ? wizard.nativeCoreFacts.version : ""})
               color: wizard.dim
               font.family: wizard.fontFamily
               font.pixelSize: Style.font.bodySmall
               wrapMode: Text.WordWrap
             }
 
-            CommandRow {
-              visible: !wizard.nativeContext && !wizard.coreSetup.installed
-              label: wizard.textFor("onboarding.install_mihomo")
-              command: wizard.installCommand
-            }
-
-            CommandRow {
-              visible: !wizard.nativeContext && wizard.coreSetup.installed && !wizard.coreSetup.tunReady
-              label: wizard.textFor("onboarding.grant_tun")
-              command: wizard.capabilityCommand
-            }
-
-            CommandRow {
-              visible: !wizard.nativeContext && wizard.coreSetup.installed
-              label: wizard.textFor("onboarding.verify_installation")
-              command: wizard.verifyCommand
-            }
-
             PlainText {
-              visible: !wizard.nativeContext && wizard.coreSetup.path !== ""
-              width: parent.width
-              text: wizard.coreSetup.path
-              color: wizard.dim
-              font.family: wizard.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideMiddle
-            }
-            PlainText {
-              visible: wizard.nativeContext && wizard.nativeCoreState !== "checking"
+              visible: wizard.nativeCoreState !== "checking"
               width: parent.width
               text: wizard.textFor(wizard.nativeCoreState === "ready" ? "native.onboarding.core_ready_scope"
                 : wizard.nativeCoreState === "terminal" ? "native.onboarding.terminal_help"
@@ -319,7 +283,7 @@ Item {
             }
             WizardButton {
               objectName: "onboardingComponentSetup"
-              visible: wizard.nativeContext && wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
+              visible: wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
               text: wizard.textFor(wizard.nativeCoreState === "update" || SetupState.hasUpdate(wizard.nativeSetupFacts) ? "native.onboarding.review_update"
                 : wizard.nativeCoreState === "missing" ? "native.onboarding.review_install" : "native.onboarding.review_setup")
               enabled: !wizard.busy && !wizard.nativeSetupBusy
@@ -331,7 +295,7 @@ Item {
             }
             WizardButton {
               objectName: "onboardingCoreRefresh"
-              visible: !wizard.nativeContext || (wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking")
+              visible: wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
               text: wizard.textFor("common.check_again")
               bordered: false
               enabled: !wizard.busy && !wizard.nativeSetupBusy
@@ -342,7 +306,7 @@ Item {
             WizardButton {
               id: setupGuideButton
               objectName: "onboardingSetupGuide"
-              visible: wizard.nativeContext && wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
+              visible: wizard.nativeCoreState !== "ready" && wizard.nativeCoreState !== "checking"
               text: wizard.textFor("native.onboarding.setup_guide")
               bordered: false
               foreground: wizard.dim
@@ -410,7 +374,7 @@ Item {
                     text: presetCard.selected
                       ? wizard.textFor("common.selected") : wizard.textFor("common.choose")
                     bordered: true
-                    enabled: !presetCard.selected && !wizard.busy && (!wizard.nativeContext || wizard.nativeCanContinue)
+                    enabled: !presetCard.selected && !wizard.busy && wizard.nativeCanContinue
                     foreground: enabled ? wizard.foreground : wizard.dim
                     fontFamily: wizard.fontFamily
                     onClicked: wizard.presetChosen(presetCard.modelData.id)
@@ -427,12 +391,9 @@ Item {
 
             PlainText {
               width: parent.width
-              text: wizard.nativeContext && wizard.profiles.length > 0
-                ? wizard.textFor("native.onboarding.profiles", {count:wizard.localizedCount("connection", wizard.profiles.length)}) : wizard.profiles.length > 0
-                ? wizard.textFor("onboarding.connections_ready", {
-                    count: wizard.localizedCount("connection", wizard.profiles.length)
-                  })
-                : wizard.textFor(wizard.nativeContext ? "native.onboarding.import_help" : "onboarding.import_help")
+              text: wizard.profiles.length > 0
+                ? wizard.textFor("native.onboarding.profiles", {count:wizard.localizedCount("connection", wizard.profiles.length)})
+                : wizard.textFor("native.onboarding.import_help")
               color: wizard.profiles.length > 0 ? Commons.Color.accent : wizard.dim
               font.family: wizard.fontFamily
               font.pixelSize: Style.font.bodySmall
@@ -440,9 +401,9 @@ Item {
             }
 
             PlainText {
-              visible: wizard.nativeContext ? wizard.nativeDesktopFacts !== null && !wizard.pickerReady : !wizard.filePicker.available
+              visible: wizard.nativeDesktopFacts !== null && !wizard.pickerReady
               width: parent.width
-              text: wizard.textFor(wizard.nativeContext ? "native.onboarding.picker_missing" : "onboarding.file_picker_missing")
+              text: wizard.textFor("native.onboarding.picker_missing")
               color: wizard.urgent
               font.family: wizard.fontFamily
               font.pixelSize: Style.font.bodySmall
@@ -450,14 +411,14 @@ Item {
             }
 
             CommandRow {
-              visible: wizard.nativeContext ? wizard.nativeDesktopFacts !== null && !wizard.pickerReady : !wizard.filePicker.available
+              visible: wizard.nativeDesktopFacts !== null && !wizard.pickerReady
               width: parent.width
               label: wizard.textFor("onboarding.install_file_picker")
               command: "omarchy pkg add zenity"
             }
 
             PlainText {
-              visible: wizard.nativeContext && wizard.nativeDesktopFacts !== null && !wizard.clipboardReady
+              visible: wizard.nativeDesktopFacts !== null && !wizard.clipboardReady
               width: parent.width
               text: wizard.textFor("native.onboarding.clipboard_missing")
               color: wizard.urgent
@@ -466,12 +427,12 @@ Item {
               wrapMode: Text.WordWrap
             }
             CommandRow {
-              visible: wizard.nativeContext && wizard.nativeDesktopFacts !== null && !wizard.clipboardReady
+              visible: wizard.nativeDesktopFacts !== null && !wizard.clipboardReady
               label: wizard.textFor("native.onboarding.install_clipboard")
               command: "omarchy pkg add wl-clipboard"
             }
             PlainText {
-              visible: wizard.nativeContext && wizard.nativeDesktopFacts !== null && !wizard.commandCopyReady && (!wizard.clipboardReady || !wizard.pickerReady)
+              visible: wizard.nativeDesktopFacts !== null && !wizard.commandCopyReady && (!wizard.clipboardReady || !wizard.pickerReady)
               width: parent.width
               text: wizard.textFor("native.onboarding.copy_unavailable")
               color: wizard.dim
@@ -480,7 +441,7 @@ Item {
               wrapMode: Text.WordWrap
             }
             PlainText {
-              visible: wizard.nativeContext && wizard.nativeDesktopFacts === null
+              visible: wizard.nativeDesktopFacts === null
               width: parent.width
               text: wizard.textFor(wizard.nativeDesktopLoading ? "common.loading" : "native.onboarding.helpers_unknown")
               color: wizard.dim
@@ -490,7 +451,7 @@ Item {
             }
             WizardButton {
               objectName: "onboardingHelpersRefresh"
-              visible: wizard.nativeContext && (!wizard.clipboardReady || !wizard.pickerReady)
+              visible: (!wizard.clipboardReady || !wizard.pickerReady)
               text: wizard.textFor("common.check_again")
               bordered: true
               enabled: !wizard.busy && !wizard.nativeDesktopLoading
@@ -511,7 +472,7 @@ Item {
                 primary: wizard.profiles.length === 0
                 text: wizard.textFor("onboarding.paste_link")
                 bordered: true
-                enabled: wizard.clipboardReady && !wizard.busy && (!wizard.nativeContext || wizard.nativeCanContinue)
+                enabled: wizard.clipboardReady && !wizard.busy && wizard.nativeCanContinue
                 foreground: enabled && primary ? Commons.Color.accent : enabled ? wizard.foreground : wizard.dim
                 fontFamily: wizard.fontFamily
                 onClicked: wizard.pasteRequested()
@@ -523,7 +484,7 @@ Item {
                 primary: wizard.profiles.length === 0 && !wizard.clipboardReady
                 text: wizard.textFor("onboarding.choose_file")
                 bordered: true
-                enabled: wizard.pickerReady && (!wizard.nativeContext || wizard.nativeCanContinue) && !wizard.busy
+                enabled: wizard.pickerReady && wizard.nativeCanContinue && !wizard.busy
                 foreground: enabled && primary ? Commons.Color.accent : enabled ? wizard.foreground : wizard.dim
                 fontFamily: wizard.fontFamily
                 onClicked: wizard.fileRequested()
@@ -532,7 +493,7 @@ Item {
           }
 
           PlainText {
-            visible: wizard.nativeContext && wizard.step === 3
+            visible: wizard.step === 3
             width: parent.width
             text: wizard.textFor(wizard.profiles.length > 0 ? "native.onboarding.ready_next" : "native.onboarding.empty_next")
             color: wizard.dim
@@ -555,7 +516,6 @@ Item {
           WizardButton {
             id: onboardingRemoveButton
             objectName: "onboardingRemove"
-            visible: wizard.nativeContext
             width: parent.width
             text: wizard.textFor("remove.entry")
             bordered: true
@@ -602,7 +562,7 @@ Item {
                 objectName: "onboardingCoreContinue"
                 primary: true
                 bordered: true
-                enabled: (wizard.nativeContext ? wizard.nativeCoreState === "ready" && wizard.nativeCanContinue : wizard.coreSetup.tunReady) && !wizard.busy
+                enabled: wizard.nativeCoreState === "ready" && wizard.nativeCanContinue && !wizard.busy
                 foreground: enabled ? Commons.Color.accent : wizard.dim
                 fontFamily: wizard.fontFamily
                 onClicked: wizard.step = 2
@@ -632,7 +592,7 @@ Item {
                 text: wizard.completionPending ? wizard.textFor("onboarding.finishing") : wizard.profiles.length > 0
                   ? wizard.textFor("onboarding.finish") : wizard.textFor("onboarding.finish_later")
                 bordered: true
-                enabled: !wizard.busy && !wizard.completionPending && (!wizard.nativeContext || wizard.nativeCanContinue)
+                enabled: !wizard.busy && !wizard.completionPending && wizard.nativeCanContinue
                 foreground: enabled && primary ? Commons.Color.accent : enabled ? wizard.foreground : wizard.dim
                 fontFamily: wizard.fontFamily
                 onClicked: wizard.finishRequested()

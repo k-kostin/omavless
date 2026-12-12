@@ -28,9 +28,118 @@ const SUCCESS_RESPONSE_FIELDS: &[&str] = &["api", "version", "id", "ok", "revisi
 const ERROR_RESPONSE_FIELDS: &[&str] = &["api", "version", "id", "ok", "revision", "error"];
 const ERROR_FIELDS: &[&str] = &["code", "message", "retryable", "details"];
 
+/// Closed negative outcomes of a local private Backup Preview. Restore
+/// execution and its uncertain-outcome rules do not use this projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrivatePreviewRefusal {
+    Input,
+    Busy,
+    Conflict,
+    Restarting,
+    Recovery,
+    Unavailable,
+    ReentryRequired,
+    ArchiveSourceUnavailable,
+    ArchiveUnreadable,
+}
+
+impl PrivatePreviewRefusal {
+    pub const fn code(self) -> StableErrorCode {
+        match self {
+            Self::Input | Self::ArchiveSourceUnavailable | Self::ArchiveUnreadable => {
+                StableErrorCode::InvalidArgument
+            }
+            Self::Busy => StableErrorCode::Busy,
+            Self::Conflict => StableErrorCode::Conflict,
+            Self::Restarting => StableErrorCode::DaemonRestarting,
+            Self::Recovery => StableErrorCode::ManualRecoveryRequired,
+            Self::Unavailable | Self::ReentryRequired => StableErrorCode::CapabilityUnavailable,
+        }
+    }
+
+    pub fn details(self) -> Option<Value> {
+        let reason = match self {
+            Self::ReentryRequired => "reentry_required",
+            Self::ArchiveSourceUnavailable => "archive_source_unavailable",
+            Self::ArchiveUnreadable => "archive_unreadable",
+            _ => return None,
+        };
+        Some(json!({"previewReason": reason}))
+    }
+
+    fn from_details(code: StableErrorCode, details: &Value) -> Option<Self> {
+        let details = details.as_object().filter(|o| o.len() == 1)?;
+        match (code, details.get("previewReason")?.as_str()?) {
+            (StableErrorCode::CapabilityUnavailable, "reentry_required") => {
+                Some(Self::ReentryRequired)
+            }
+            (StableErrorCode::InvalidArgument, "archive_source_unavailable") => {
+                Some(Self::ArchiveSourceUnavailable)
+            }
+            (StableErrorCode::InvalidArgument, "archive_unreadable") => {
+                Some(Self::ArchiveUnreadable)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn from_error(error: &Value) -> Option<Self> {
+        let code = StableErrorCode::parse(error["code"].as_str()?)?;
+        if let Some(details) = error.get("details") {
+            return Self::from_details(code, details);
+        }
+        match code {
+            StableErrorCode::InvalidArgument | StableErrorCode::InvalidRequest => Some(Self::Input),
+            StableErrorCode::Busy => Some(Self::Busy),
+            StableErrorCode::Conflict => Some(Self::Conflict),
+            StableErrorCode::DaemonRestarting => Some(Self::Restarting),
+            StableErrorCode::ManualRecoveryRequired => Some(Self::Recovery),
+            StableErrorCode::CapabilityUnavailable | StableErrorCode::UnknownMethod => {
+                Some(Self::Unavailable)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn quit_not_admitted(details: &Value) -> bool {
+    details == &json!({"quitAdmission":"not_admitted"})
+}
+
+/// The runtime did not enter the Quit write gate or submit its Disconnect.
+pub fn quit_admission_busy_response(request_id: &str) -> Result<Value> {
+    error_response(
+        request_id,
+        0,
+        StableErrorCode::Busy,
+        true,
+        Some(json!({"quitAdmission":"not_admitted"})),
+    )
+}
+
+pub fn is_quit_admission_busy(error: &Value) -> bool {
+    error["code"] == StableErrorCode::Busy.as_str()
+        && error["retryable"] == true
+        && error.get("details").is_some_and(quit_not_admitted)
+}
+
 fn safe_error_details(code: StableErrorCode, details: &Value) -> bool {
+    if PrivatePreviewRefusal::from_details(code, details).is_some() {
+        return true;
+    }
+    if code == StableErrorCode::Busy {
+        return quit_not_admitted(details);
+    }
     if code == StableErrorCode::UnsupportedVersion {
         return details == &json!({"supported": [1]});
+    }
+    if matches!(
+        code,
+        StableErrorCode::ManualRecoveryRequired | StableErrorCode::Cancelled
+    ) {
+        return details.as_object().is_some_and(|object| {
+            object.len() == 1 && object.get("stopGraceful").is_some_and(Value::is_boolean)
+        });
     }
     if code != StableErrorCode::InvalidArgument {
         return false;
@@ -80,13 +189,14 @@ pub enum StableErrorCode {
     CoreRejected,
     SubscriptionUnavailable,
     TransitionFailedRestored,
+    Cancelled,
     ManualRecoveryRequired,
     DaemonRestarting,
     InternalError,
 }
 
 impl StableErrorCode {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::InvalidRequest,
         Self::UnsupportedVersion,
         Self::UnknownMethod,
@@ -100,6 +210,7 @@ impl StableErrorCode {
         Self::CoreRejected,
         Self::SubscriptionUnavailable,
         Self::TransitionFailedRestored,
+        Self::Cancelled,
         Self::ManualRecoveryRequired,
         Self::DaemonRestarting,
         Self::InternalError,
@@ -121,6 +232,7 @@ impl StableErrorCode {
             Self::CoreRejected => "core_rejected",
             Self::SubscriptionUnavailable => "subscription_unavailable",
             Self::TransitionFailedRestored => "transition_failed_restored",
+            Self::Cancelled => "cancelled",
             Self::ManualRecoveryRequired => "manual_recovery_required",
             Self::DaemonRestarting => "daemon_restarting",
             Self::InternalError => "internal_error",
@@ -143,6 +255,7 @@ impl StableErrorCode {
             Self::CoreRejected => "The proxy core rejected the operation",
             Self::SubscriptionUnavailable => "The subscription could not be downloaded",
             Self::TransitionFailedRestored => "The transition failed and prior state was restored",
+            Self::Cancelled => "The connection attempt was cancelled and stopped",
             Self::ManualRecoveryRequired => "Manual recovery is required",
             Self::DaemonRestarting => "The OmaVLESS runtime is restarting",
             Self::InternalError => "The OmaVLESS runtime encountered an internal error",
@@ -725,6 +838,35 @@ mod tests {
 
     fn request() -> Value {
         make_request("request-1", "status.get", json!({})).expect("valid request")
+    }
+
+    #[test]
+    fn private_preview_details_round_trip_and_reject_wrong_code_or_extra_fields() {
+        for reason in [
+            PrivatePreviewRefusal::ReentryRequired,
+            PrivatePreviewRefusal::ArchiveSourceUnavailable,
+            PrivatePreviewRefusal::ArchiveUnreadable,
+        ] {
+            let response =
+                error_response("preview-1", 7, reason.code(), false, reason.details()).unwrap();
+            let wire = encode_response(&response).unwrap();
+            let checked = decode_response(&wire).unwrap();
+            assert_eq!(
+                PrivatePreviewRefusal::from_error(&checked["error"]),
+                Some(reason)
+            );
+
+            let mut wrong_code = response.clone();
+            wrong_code["error"]["code"] = json!("busy");
+            let mut extra = response;
+            extra["error"]["details"]["unexpected"] = json!("synthetic-only-secret");
+            for invalid in [wrong_code, extra] {
+                assert!(encode_response(&invalid).is_err());
+                let mut frame = serde_json::to_vec(&invalid).unwrap();
+                frame.push(b'\n');
+                assert!(decode_response(&frame).is_err());
+            }
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync(__dirname+'/../plugin/Service.qml','utf8');
+const source=fs.readFileSync(__dirname+'/../plugin/NativePingMonitor.qml','utf8');
 const panel=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8');
 const parser=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/../plugin/NativeSnapshot.js','utf8'),parser);
 const fence={instanceId:'instance',revision:4,generation:0,host:'1.1.1.1'};
@@ -11,7 +11,7 @@ function context(){
  const c=vm.createContext({NativeSnapshot:parser,nativePingEligible:true,nativePingSamples:[],nativePingStatus:'',_nativePingRead:null,
   _nativePingFence:null,_nativePingGeneration:0,_nativePingReceivedAt:0,_nativePingClock:1000,now:1000,pingHost:'1.1.1.1',
   nativeSnapshot:{instanceId:'instance',revision:4},backendPath:'/synthetic/backend.sh',nativePingComponent:{createObject:(_,p)=>({...p,running:false})}});
- c.Date={now:()=>c.now};c.root=c;
+ c.Date={now:()=>c.now};c.root=c;c.pingMonitor=c;
  for(const name of ['clearNativePing','nativePingCurrent','sampleNativePing','testNativePing','finishNativePing']){
   const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;assert(start>=0);vm.runInContext(source.slice(start,end),c)
  }return c;
@@ -30,17 +30,13 @@ test('strict envelope, finite reply, loss and unavailable',()=>{
  assert.equal(parser.parsePing('https://private.invalid/password=synthetic',fence),null);
  assert.equal(parser.parsePing('x'.repeat(2049),fence),null);
 });
-test('ten-sample mean and rounded loss match actual legacy getters',()=>{
- const c=vm.createContext({pingSamples:[]});
- for(const [name,next] of [['pingLatency','pingLoss'],['pingLoss','function']]){
-  const start=source.indexOf('readonly property real '+name+': {')>=0?source.indexOf('readonly property real '+name+': {'):source.indexOf('readonly property int '+name+': {');
-  assert(start>=0,name);const brace=source.indexOf('{',start),end=source.indexOf('\n  }',brace)+4;
-  vm.runInContext('function '+name+'() '+source.slice(brace,end),c)
- }
- for(const samples of [[],[3],[1,2,-1],[-1,-1],[0,0.5,100,3000,-1],[1,2,3,4,5,6,7,8,9,-1]]){
-  c.pingSamples=samples;const actual=parser.pingWindow(samples);
-  assert.equal(actual.loss,samples.length?c.pingLoss():null);
-  const successes=samples.filter(x=>x>=0);assert.equal(actual.latency,successes.length?c.pingLatency():null)
+test('ten-sample mean and rounded loss preserve the selected ICMP behavior',()=>{
+ for(const [samples,latency,loss] of [
+  [[],null,null],[[3],3,0],[[1,2,-1],1.5,33],[[-1,-1],null,100],
+  [[0,0.5,100,3000,-1],775.125,20],[[1,2,3,4,5,6,7,8,9,-1],5,10]
+ ]) {
+  const actual=parser.pingWindow(samples);
+  assert.equal(actual.latency,latency);assert.equal(actual.loss,loss);
  }
  assert.equal(parser.pingWindow(new Array(11).fill(1)),null);
  assert.equal(parser.pingWindow([NaN]),null);assert.equal(parser.pingWindow([-2]),null);
@@ -64,7 +60,7 @@ test('manual test clears window but joins same in-flight request',()=>{
  c._nativePingRead=null;assert(c.testNativePing());assert.notEqual(c._nativePingRead,active);
 });
 test('late close, owner, revision, host and generation results discarded',()=>{
- for(const mutate of [c=>c.nativePingEligible=false,c=>c.nativeSnapshot.instanceId='other',c=>c.nativeSnapshot.revision++,c=>c.pingHost='8.8.8.8',c=>c.clearNativePing()]){
+ for(const mutate of [c=>c.nativePingEligible=false,c=>c.nativeSnapshot=null,c=>c.nativeSnapshot.instanceId='other',c=>c.nativeSnapshot.revision++,c=>c.pingHost='8.8.8.8',c=>c.clearNativePing()]){
   const c=context();mutate(c);c.finishNativePing(fence,0,frame());assert.equal(c.nativePingSamples.length,0)
  }
 });

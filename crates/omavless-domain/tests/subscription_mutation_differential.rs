@@ -161,7 +161,10 @@ fn rust_result(store: &Value, mutation: &Value, active_service: bool) -> Value {
         "delete" => SubscriptionMutation::Delete { subscription_id },
         _ => unreachable!(),
     };
-    let context = SubscriptionMutationContext { active_service };
+    let context = SubscriptionMutationContext {
+        active_service,
+        incomplete_feed: false,
+    };
     match apply_subscription_mutation(&serde_json::to_string(store).unwrap(), action, context) {
         Ok(result) => {
             let normalized: Value = serde_json::from_slice(result.payload()).unwrap();

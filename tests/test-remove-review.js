@@ -107,10 +107,9 @@ test('the same review is reachable from setup, every native wizard step and Sett
   const begin = wizard.indexOf('id: onboardingRemoveButton');
   assert(begin >= 0);
   const button = wizard.slice(begin, wizard.indexOf('\n          }', begin));
-  const visible = button.match(/visible: ([^\n]+)/)[1];
-  for (const step of [1, 2, 3]) for (const nativeCoreState of ['ready', 'checking', 'missing', 'attention', 'terminal']) {
-    assert(vm.runInNewContext(visible, {wizard: {nativeContext: true, step, nativeCoreState}}));
-  }
+  assert(!/\bvisible:/.test(button));
+  assert(begin > wizard.indexOf('"native.onboarding.ready_next"'));
+  assert(begin < wizard.indexOf('id: navigation'));
   assert(wizard.includes('wizard.removeRequested(onboardingRemoveButton)'));
   assert(panel.includes('id: nativeRemoveSetting'));
   assert.equal((panel.match(/onRemoveRequested: function\(control\) \{ root.openRemoval\(control\) \}/g) || []).length, 2);
@@ -160,11 +159,14 @@ test('fixed local terminal entry and native/setup fences have no arbitrary argum
   assert(source.includes('command: ["omarchy", "launch", "terminal", "/usr/bin/env", "OMAVLESS_LOCALE=" + (removal.locale === "ru" ? "ru" : "en"), "/bin/bash", removal.script]'));
   assert(!/sudo|curl|wget|vless\.|clipboard|stdinEnabled|execDetached/.test(source));
   const binding = panel.slice(panel.indexOf('      RemoveReview {')).match(/nativeEffectBlocked: ([\s\S]*?)\n        setupBusy:/)[1];
-  const flags = ['nativeActionRunning', 'nativeOutcomeUnknown', 'nativeQuitting', 'nativeImportBusy',
-    'nativeBatchBusy', 'nativeBatchUnknown', 'nativeBatchRequestRunning', 'nativeEditorRunning'];
+  const flags = ['nativeActionRunning', 'nativeOutcomeUnknown', 'nativeQuitting', 'nativeEditorRunning'];
   const blank = () => Object.assign(Object.fromEntries(flags.map(k => [k, false])),
-    {nativePending: null, nativeFileExportProcess: null, nativeQrExportProcess: null});
+    {nativePending: null, nativeFileExportProcess: null, nativeQrExportProcess: null, imports:{busy:false}, batch:{blocksRemoval:false}});
   assert(!vm.runInNewContext(binding, {vless: blank()}));
+  for (const [name,flag] of [['imports','busy'],['batch','blocksRemoval']]) {
+    const vless = blank();vless[name][flag]=true;
+    assert(vm.runInNewContext(binding,{vless}),name);
+  }
   for (const flag of flags.concat(['nativePending', 'nativeFileExportProcess', 'nativeQrExportProcess'])) {
     const vless = blank(); vless[flag] = flags.includes(flag) ? true : {};
     assert(vm.runInNewContext(binding, {vless}), flag);

@@ -73,6 +73,7 @@ pub(crate) struct Action {
     pub operation: String,
     pub action: String,
     pub canonical: Value,
+    pub target_operation: Option<String>,
 }
 
 #[cfg(all(test, feature = "tui"))]
@@ -283,7 +284,24 @@ pub(crate) fn parse(request: &Value) -> Result<Action, MutationProtocolError> {
         ],
         _ => return Err(InvalidArgument),
     };
-    if !exact_fields(params, fields, fields) {
+    let target_operation = params
+        .get("targetOperationId")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|target| {
+                    action == "disconnect"
+                        && !target.is_empty()
+                        && target.len() <= omavless_control_protocol::MAX_ID_LENGTH
+                        && target.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+                        && params.get("operationId").and_then(Value::as_str) != Some(*target)
+                })
+                .ok_or(InvalidArgument)
+                .map(str::to_owned)
+        })
+        .transpose()?;
+    let allowed = [fields, &["targetOperationId"]].concat();
+    if !exact_fields(params, &allowed, fields) {
         return Err(InvalidArgument);
     }
     let instance = params["instanceId"]
@@ -320,6 +338,7 @@ pub(crate) fn parse(request: &Value) -> Result<Action, MutationProtocolError> {
     let mapped = canonical["params"].as_object_mut().ok_or(InvalidArgument)?;
     mapped.remove("instanceId");
     mapped.remove("action");
+    mapped.remove("targetOperationId");
     if action == "custom-rule-add" {
         let policy = mapped.remove("routeAction").ok_or(InvalidArgument)?;
         mapped.insert("action".into(), policy);
@@ -355,6 +374,7 @@ pub(crate) fn parse(request: &Value) -> Result<Action, MutationProtocolError> {
             .to_owned(),
         action: action.to_owned(),
         canonical,
+        target_operation,
     })
 }
 
@@ -427,7 +447,11 @@ pub fn cli_params(
         .iter()
         .map(|arg| arg.to_str().ok_or(InvalidArgument))
         .collect::<Result<_, _>>()?;
-    let (action, instance, revision, operation, profile, mode) = match args.as_slice() {
+    let (args, target_operation) = match args.as_slice() {
+        ["plugin", "disconnect", _, _, _, target] => (&args[..5], Some(*target)),
+        args => (args, None),
+    };
+    let (action, instance, revision, operation, profile, mode) = match args {
         [
             "plugin",
             "connect",
@@ -482,6 +506,9 @@ pub fn cli_params(
     }
     let revision = revision.parse::<u64>().map_err(|_| InvalidArgument)?;
     let mut params = json!({"action":action,"instanceId":instance,"expectedRevision":revision,"operationId":operation});
+    if let Some(target) = target_operation {
+        params["targetOperationId"] = json!(target);
+    }
     if let Some(profile) = profile {
         params["profileId"] = json!(profile);
     }
@@ -1012,12 +1039,34 @@ mod tests {
                 None
             )
             .unwrap(),
-            Some(valid)
+            Some(valid.clone())
         );
+        let mut addressed = valid;
+        addressed["targetOperationId"] = json!("connect-1");
+        assert_eq!(
+            cli_params(
+                &args(&[
+                    "plugin",
+                    "disconnect",
+                    "instance-1",
+                    "0",
+                    "op-1",
+                    "connect-1"
+                ]),
+                None,
+            )
+            .unwrap(),
+            Some(addressed)
+        );
+        let oversized_target = "x".repeat(omavless_control_protocol::MAX_ID_LENGTH + 1);
         for command in [
             vec!["plugin", "disconnect"],
             vec!["plugin", "disconnect", "i", "+1", "o"],
-            vec!["plugin", "disconnect", "i", "0", "o", "extra"],
+            vec!["plugin", "disconnect", "i", "0", "o", "target", "extra"],
+            vec!["plugin", "disconnect", "i", "0", "o", ""],
+            vec!["plugin", "disconnect", "i", "0", "o", "bad\ntarget"],
+            vec!["plugin", "disconnect", "i", "0", "o", &oversized_target],
+            vec!["plugin", "disconnect", "i", "0", "o", "o"],
             vec!["plugin", "mode", "i", "0", "o", "bad"],
         ] {
             assert!(cli_params(&args(&command), None).is_err());

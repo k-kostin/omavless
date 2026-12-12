@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Explicit terminal removal, independent of the widget/native setup UI.
+# Standalone terminal removal.
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin LC_ALL=C
@@ -197,8 +197,8 @@ take_setup_lock() {
       || fail 'A setup may still be running. Finish or cancel its terminal and authorization prompts. If no setup is running and all prompts are closed, save your work and restart the computer, then run this command again. Do not delete the setup lock.'
     [[ -z $(find "$setup_lock" -mindepth 1 -maxdepth 1 -print -quit) ]] \
       || fail 'The earlier setup directory is not empty. Nothing in it was deleted.'
-    # The original parent is gone and the root barrier already reconciled its
-    # critical section/pending authorization. Reuse its exact empty directory.
+    # Parent gone. The root barrier settled pending authorization.
+    # Reuse its exact empty directory.
     return
   fi
   if [[ -n "$lock_token" ]]; then
@@ -214,8 +214,8 @@ take_setup_lock() {
   temporary="$runtime/.omavless-uninstall-$lock_token"
   mkdir -- "$temporary" || fail 'Cannot create a private removal exclusion.'
   recorded_lock=$(stat -c '%d:%i:%u:%a' -- "$temporary")
-  # Record identity BEFORE atomic publication; an earlier crash can leave only
-  # an unpublished private directory, never an unrecorded shared setup lock.
+  # Record identity before publication. A crash can leave only
+  # a private directory without a shared setup lock.
   save_progress "$phase"
   mv -T --no-clobber -- "$temporary" "$setup_lock"
   [[ -d "$setup_lock" && ! -L "$setup_lock" && $(stat -c '%d:%i:%u:%a' -- "$setup_lock") == "$recorded_lock" ]] \
@@ -476,8 +476,7 @@ hello_fence() {
   local hello
   hello=$(timeout 8 /usr/bin/omavless hello) || return 1
   [[ ${#hello} -le 65536 ]] || return 1
-  # Only non-secret protocol fence fields reach argv. Full Quit independently
-  # authenticates the service peer and verifies this exact original revision.
+  # Full Quit authenticates the peer and checks this revision.
   printf '%s' "$hello" | jq -er '
     select(.ok == true and .result.version == 1 and .result.runtimeOwnership == true
       and (.result.instanceId | type == "string" and length > 0 and length <= 128
@@ -486,8 +485,7 @@ hello_fence() {
     | [.result.instanceId, (.revision | tostring)] | @tsv'
 }
 native_shutdown() {
-  # Native Quit also calls Omarchy to disable/verify the widget; the existing
-  # installed binary inherits this child-only locale for those subprocesses.
+  # Use a UTF-8 locale for Native Quit's Omarchy calls.
   if [[ ${guided:-false} != true || ! -t 2 ]]; then LC_ALL=C.UTF-8 /usr/bin/omavless "$@"; return; fi
   local output child result frame=0
   output=$(mktemp "$stage_directory/.shutdown.XXXXXXXX") || return 1
@@ -565,10 +563,14 @@ check_supported_installation() {
       || fail 'The registered application file is missing or changed. Restore its official package before continuing.'
     digest=$(sha256sum /usr/bin/omavless) || fail 'Cannot identify the application.'
     if [[ "$app" == 'omavless 0.9.9-1' ]]; then
-      # Exact inspected NONPUBLIC producers, including retained installed pairs;
-      # never a generic version
-      # allowance or a public predecessor ELF relabelled as the new package.
+      # Exact inspected 0.9.9 ELFs.
       case "${digest%% *}" in
+        b0cb0d7dfdcb34bbf4b7c073ed92adb51c9214e4b7d5081f2a23707bc13ef80d|777af31a3f7299ae788a1d65d91757279b679e9c2db42be16b1523c9c9047028) ;;
+        268c5395cb88bb863b1020e6b2e84e4eb386b89d6111441f0593107e1c54a95e|4fda8d5a08547be80d283303bb4c60c38b9c40c41e4f61bffd1ce8f5ac62f29d) ;;
+        164d310cd4a4e1701bae4c6a3688f9a9bafdd116b1faf48ba71ee04c925d9940|7fdea50ce33eb96f08f22894924a198e6c4e50959121e2740b260f0e34636157) ;;
+        5f30258f9c7e9195000ef820649a37407408c1ddff90d4389c3bca9052f225bd|250a7ef8c3d7e3c920dcef67547440651ec05037d2b984e35bfb110b2fe5f27c) ;;
+        024b898c958e4cc0e4f102723c1316a611d424b671ea04c89733dfba067c32cd|1dca7d937a9a13e3dc8d9b34ddb1b07bc02345e4ff7f98b041204129b053fad5) ;;
+        c85f1c49a15d0a5cfb706433f1fbeccabbff4ae20e9c5f4d45c19921767859a7|a0cae778e46e8638b1f4888374b57bb288f29862865d0e8dcb5e6f2638b0e515) ;;
         70cf15ae577e688f3ef9ac4ea585d32fe44a3771c9ee34852b67c637829770e5|a970aecae0a0ec67b3b36e305b04c8b22a6407fae30c235fdca4ae979b1160ed) ;;
         4edc71132dc5d44ee81ad1b4a17343ba7b4d27e05a1b1b59d6e6ef57137abba2|6165211a41a65d5e55de210bc44ab01a765821de31059559dbcd53a7df1ed9b5) ;;
         bd6d82e5a9fefaff47e62e44ce65b6768aa1ef752bf6e8702d295c11112e1913|f23826c3bb603afdeac28b322c06c5050a72ac1d8b7f3cc83f05d38062c76463) ;;
@@ -603,8 +605,7 @@ check_supported_installation() {
         *) fail 'The application is a development or modified build. Restore its official package before continuing; no development checkout was deleted.' ;;
       esac
     else
-    # Exact selected ELF identities, not a development build's package label.
-    # Public predecessors/fix.8 and the inspected nonpublic developer pair.
+    # Exact inspected public and developer ELFs.
     case "${digest%% *}" in
       3ff795316aa331463aff4e26571546433bdfd9317f348712d135be2f0a8d28a1|62874def77df9e4f099baf74c57420a7ab1dab7b83935676828f6d445a5f357f|219479595f4b59e07a9639d703e939125d464165f7a5f426ec523ce5d952600b|42a0f2550567c21cf8201a13d8797124237edfb71f1ee67a93d33fb6852753ee|3e5e8a5aca3d48d1bada328471b5078eb96a5796a1c44a6ba03a289def050141|5930244698e7fb1c6fe7518af2b093e7c2f5dcb5c4400dd845588553e0c7e2fd|118a12989f737e7c5f7ee167d10f6487ab6ca16ba4ed34f8dae71e813a384bd4|bf7787ee90bdbb0e2de03ecdd8bebb4b01810ad9607eaaecbfbf5ff7eeeaa2b4|b8cc106248953abcc3b3475efa7cec362778b5ae918b6866c1e8febdd3c44ff9|897710505a8fae9783bb8130c0e0d98133144e2b8e9ae68d169ad7a413999990|e1d320dc3347e2bdb4f45a576c34c42098a73e54e00f698010e5424cf97808b6|07295f1694bffb0ce234a8ce4164e03b3ddad2e88ef25a98f36a9e3fd6be6b73|7c7b0f0c350b8903353d2fed3c8effb693aaaca0c271279b85efa51dfebb8881|6949d9473a714e36824e93437c61aff1064c619b9960e8a9b31bb49834176004) ;;
       d9e1c1a5cc455fe1bd84f4bf405b5cf8a0d03280a2fa2a134a26d914a40ab51e|172dcc1abf5ceaca1d816941cc8662e7199c5d4d994df0a4687116f9ae02681a) ;;
@@ -699,9 +700,10 @@ check_dns_programs() {
   [[ $(sha256sum /usr/lib/omavless-dns/package-guard) == '624c08b458afd1dd48f6a16ef36e80d97027ee1062e0a7c8fa4ef0239fa89b03  /usr/lib/omavless-dns/package-guard' ]] || refuse
   hash=$(sha256sum /usr/lib/omavless-dns/omavless-dns-broker)
   if [[ "$dns_identity" == 'omavless-dns 0.9.9-1' ]]; then
-    # The inspected a128524e, 5281e02f and 6dac9b82 pairs retain these exact ee209338 broker bytes.
-    # Its changed source receipt does not broaden executable admission.
+    # Exact inspected 0.9.9 brokers.
     case "${hash%% *}" in
+      e8ffd8a24a2d37b2d1dcad51a529537c2aa23f0053287346e5cff4a87acd0718|2aefed33a4e76b345d2f0b6c2ff38b69573d69967e29e38896859760abb2bdb9) ;;
+      fe5922b7d89beb298a2853fd3690e00c0038ff5b18bcbc6167f8f1e14c870007|d1bc7e9e15e7b6eb97dad8d84970366edffc5934098148eaf4e89b4f351367b0) ;;
       7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a|4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8) ;;
       50f4a046677ca8fe2cb7af58af2b536caba7dfc04ddebc1dbc23a3ac30f7d0c5|62a5f8ab13c8fcdce56a8290147dce4ebfe911cf3572e656c45d10785d5778b9) ;;
       *) refuse ;;

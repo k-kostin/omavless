@@ -58,9 +58,30 @@ shape!(ProfileV4Shape {
     _favorite: Option<bool> => "favorite", _subscription: Option<String> => "subscriptionId",
     _key: Option<String> => "subscriptionKey", _missing: Option<bool> => "missing",
 });
+shape!(StoreV5Shape {
+    _version: u8 => "version",
+    _profiles: Vec<ProfileV5Shape> => "profiles",
+    _subscriptions: Vec<SubscriptionV5Shape> => "subscriptions",
+    _active: String => "activeId", _last: String => "lastId",
+    _preset: String => "routingPreset", _rules: Vec<RuleShape> => "customRules",
+    _dns_preset: Option<String> => "dnsPreset",
+    _rules_updated: Option<u64> => "rulesUpdatedAt", _startup: StartupShape => "startup",
+    _configured: Option<bool> => "startupConfigured", _onboarding: Option<bool> => "onboardingComplete",
+});
+shape!(ProfileV5Shape {
+    _id: String => "id", _name: String => "name", _protocol: String => "protocol",
+    _uri: Option<String> => "uri", _wireguard: Option<Value> => "wireguard",
+    _favorite: Option<bool> => "favorite", _subscription: Option<String> => "subscriptionId",
+    _key: Option<String> => "subscriptionKey", _missing: Option<bool> => "missing",
+    _blocked: Option<String> => "blockedReason",
+});
 shape!(SubscriptionShape {
     _id: String => "id", _name: String => "name", _url: String => "url",
     _updated: u64 => "updatedAt",
+});
+shape!(SubscriptionV5Shape {
+    _id: String => "id", _name: String => "name", _url: String => "url",
+    _updated: Option<u64> => "updatedAt", _schedule: Option<Value> => "refreshSchedule",
 });
 shape!(RuleShape {
     _id: String => "id", _kind: String => "kind", _value: String => "value",
@@ -100,6 +121,9 @@ pub(crate) fn validate(input: &[u8]) -> Result<ValidatedBackupStore<'_>, Invalid
         Some(4) => {
             let _: StoreV4Shape = serde_json::from_str(text).map_err(|_| InvalidBackupStore)?;
         }
+        Some(5) => {
+            let _: StoreV5Shape = serde_json::from_str(text).map_err(|_| InvalidBackupStore)?;
+        }
         _ => return Err(InvalidBackupStore),
     }
     let validated = parse_private_store(text).map_err(|_| InvalidBackupStore)?;
@@ -109,6 +133,14 @@ pub(crate) fn validate(input: &[u8]) -> Result<ValidatedBackupStore<'_>, Invalid
         return Err(InvalidBackupStore);
     }
     let projection = validated.projection();
+    // V5 ordinary reads preserve saved intent. Archive admission still
+    // refuses a saved enabled preference that lacks an executable target.
+    let startup = validated.startup_preferences();
+    if projection.version == 5 && startup.enabled {
+        validated
+            .resolve_startup_selection(&startup)
+            .map_err(|_| InvalidBackupStore)?;
+    }
     Ok(ValidatedBackupStore {
         bytes: input,
         profiles: projection.profile_count,
@@ -337,7 +369,7 @@ mod tests {
 
     #[test]
     fn strict_store_refuses_migration_defaults_and_pointer_repair() {
-        for version in [1, 2, 5] {
+        for version in [1, 2, 6] {
             let mut input = fixture();
             input["version"] = version.into();
             assert!(validate(input.to_string().as_bytes()).is_err());

@@ -149,7 +149,7 @@ test('projection has no effects and returned values cannot mutate source or next
   const r=read(f); r.diagnostics.state='changed';
   assert.equal(JSON.stringify(f),before); assert.equal(read(f).diagnostics.state,'connected');
 });
-test('real QML handler wiring preserves legacy branches and never starts work', () => {
+test('real public QML handlers stay cache-only before and after ownership discovery', () => {
   const source=fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
   const r=read(fixture());
   const c=vm.createContext({root:{nativeIpc:r},vless:{nativeOwner:true,
@@ -165,8 +165,8 @@ test('real QML handler wiring preserves legacy branches and never starts work', 
   vm.runInContext(source.slice(start,end).replace('(): string','()'),c);
   assert.deepEqual(JSON.parse(c.diagnostics()),JSON.parse(JSON.stringify(r.diagnostics)));
   c.vless.nativeOwner=false;
-  assert.equal(c.status(),'legacy status'); assert.equal(c.routing(),'legacy routing · summary');
-  assert.equal(c.details(),'legacy details');
+  assert.equal(c.status(),r.status);assert.equal(c.routing(),r.routing);assert.equal(c.details(),r.details);
+  assert.deepEqual(JSON.parse(c.diagnostics()),JSON.parse(JSON.stringify(r.diagnostics)));
   assert.match(source,/readonly property var nativeIpc: NativePresentation\.ipc/);
 });
 console.log('native IPC cached reads: '+passed+' passed');

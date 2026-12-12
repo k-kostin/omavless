@@ -164,7 +164,7 @@ test('busy clipboard and report refusal',()=>{
  for(const name of ['copying','nativeSupportBusy']) { const c=context(); c[name]=true; assert(!c.copyNativeConfigurationReport()); }
 });
 test('native clipboard and UI bounded lifecycle contract',()=>{
- assert(source.includes('"native-clipboard-copy"] : ["wl-copy"]'));
+ assert(source.includes('command: ["bash", root.backendPath, "native-clipboard-copy"]'));
  assert(source.includes('if (_nativeSupportRead) _nativeSupportRead.running = false'));
  assert(source.includes('interval: 15000; running: process.running'));
  const panel=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8');

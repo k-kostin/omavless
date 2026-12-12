@@ -58,8 +58,8 @@ pub(crate) fn qualify_then_recheck_cut(
 }
 #[cfg(feature = "t4-manager-actor-service")]
 pub(crate) use restore_candidate::{
-    NativeLeaseError, NativeMigrationBorrow, NativeMutationLease, NativeOrdinaryLease,
-    NativeSteadyCompletion,
+    HeldExecution, NativeLeaseError, NativeMigrationBorrow, NativeMutationLease,
+    NativeOrdinaryLease, NativeSteadyCompletion,
 };
 
 use crate::connection_transaction::{
@@ -92,6 +92,8 @@ use crate::subscription_mutation_protocol::{
 use crate::subscription_read_protocol::parse_subscription_edit_input_request;
 use crate::subscription_refresh_protocol::parse_subscription_refresh_request;
 use crate::subscription_transport::{SubscriptionTransport, SubscriptionTransportError};
+#[cfg(feature = "t4-manager-actor-service")]
+use omavless_control_protocol::PrivatePreviewRefusal;
 use omavless_control_protocol::StableErrorCode;
 use omavless_domain::private_store::{
     PrivateStoreError, SubscriptionEditInput, SubscriptionMutation, SubscriptionMutationContext,
@@ -230,14 +232,15 @@ fn subscription_store_error(
 
 fn subscription_lifecycle_error(error: LifecycleError) -> SubscriptionTransactionError {
     match error {
-        LifecycleError::ManualRecoveryRequired | LifecycleError::RecoveryFailed => {
-            SubscriptionTransactionError::ManualRecoveryRequired
-        }
+        LifecycleError::ManualRecoveryRequired
+        | LifecycleError::StopCleanupUnverified(_)
+        | LifecycleError::RecoveryFailed => SubscriptionTransactionError::ManualRecoveryRequired,
         LifecycleError::InvalidRequest
         | LifecycleError::DnsPairRequired
         | LifecycleError::UnsupportedProfile
         | LifecycleError::State
-        | LifecycleError::TransitionFailedRestored => SubscriptionTransactionError::Store,
+        | LifecycleError::TransitionFailedRestored
+        | LifecycleError::RouteBaselineUnavailable(_) => SubscriptionTransactionError::Store,
     }
 }
 
@@ -263,8 +266,10 @@ impl NativeTransactionError {
     const fn requires_manual_recovery(self) -> bool {
         matches!(
             self,
-            Self::Connection(ConnectionTransactionError::ManualRecoveryRequired)
-                | Self::Profile(ProfileTransactionError::ManualRecoveryRequired)
+            Self::Connection(
+                ConnectionTransactionError::ManualRecoveryRequired
+                    | ConnectionTransactionError::StopCleanupUnverified(_)
+            ) | Self::Profile(ProfileTransactionError::ManualRecoveryRequired)
                 | Self::Subscription(SubscriptionTransactionError::ManualRecoveryRequired)
         )
     }
@@ -891,8 +896,9 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         source: &Path,
         passphrase: &[u8],
         revision: u64,
-    ) -> Result<(usize, usize, [u8; 32]), NativeOwnerError> {
-        self.preview_current_pair_checked(source, passphrase, revision, |_| {})
+        detailed: bool,
+    ) -> Result<(usize, usize, [u8; 32]), PrivatePreviewRefusal> {
+        self.preview_current_pair_checked(source, passphrase, revision, detailed, |_| {})
     }
     #[cfg(feature = "t4-manager-actor-service")]
     fn preview_current_pair_checked(
@@ -900,21 +906,28 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         source: &Path,
         passphrase: &[u8],
         revision: u64,
+        detailed: bool,
         after_auth: impl FnOnce(&mut Self),
-    ) -> Result<(usize, usize, [u8; 32]), NativeOwnerError> {
-        let before = self.preview_current_readiness(revision)?;
+    ) -> Result<(usize, usize, [u8; 32]), PrivatePreviewRefusal> {
+        use crate::backup_destination_candidate::ReadError;
+        let before = self.preview_current_readiness(revision, detailed)?;
         let instance = self.batch.as_ref().map(|batch| batch.instance.clone());
         let (opened, digest) = crate::backup_destination_candidate::open_existing_with_digest(
             source,
             self.uid(),
             passphrase,
         )
-        .map_err(|_| NativeOwnerError::Protocol(MutationProtocolError::InvalidArgument))?;
+        .map_err(|error| match error {
+            ReadError::UnsafeSource | ReadError::Changed => {
+                PrivatePreviewRefusal::ArchiveSourceUnavailable
+            }
+            ReadError::Unreadable => PrivatePreviewRefusal::ArchiveUnreadable,
+        })?;
         after_auth(self); // Synthetic test seam; production callback is a no-op.
-        let after = self.preview_current_readiness(revision)?;
+        let after = self.preview_current_readiness(revision, detailed)?;
         if before != after || self.batch.as_ref().map(|batch| &batch.instance) != instance.as_ref()
         {
-            return Err(NativeOwnerError::OwnershipUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         Ok((opened.profile_count(), opened.subscription_count(), digest))
     }
@@ -922,36 +935,56 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     fn preview_current_readiness(
         &mut self,
         revision: u64,
+        detailed: bool,
     ) -> Result<
         (
             restore_candidate::RestoreReadiness,
             crate::desired::DesiredState,
         ),
-        NativeOwnerError,
+        PrivatePreviewRefusal,
     > {
-        if !self.transaction.original_lease_vacant() || self.retained_restore_busy() {
-            return Err(NativeOwnerError::OwnershipUnavailable);
+        use restore_candidate::RestoreAdmissionError;
+        if !self.transaction.original_lease_vacant() {
+            if detailed && self.settled_restore_reentry(revision) {
+                return Err(PrivatePreviewRefusal::ReentryRequired);
+            }
+            return Err(if detailed && self.retained_restore_busy() {
+                PrivatePreviewRefusal::Recovery
+            } else {
+                PrivatePreviewRefusal::Unavailable
+            });
+        }
+        if self.retained_restore_busy() {
+            return Err(if detailed {
+                PrivatePreviewRefusal::Recovery
+            } else {
+                PrivatePreviewRefusal::Unavailable
+            });
         }
         if self.coordinator.revision() != revision {
-            return Err(NativeOwnerError::Coordinator(
-                CoordinatorError::RevisionConflict,
-            ));
+            return Err(PrivatePreviewRefusal::Conflict);
         }
         if !self.coordinator.preview_pair_idle() {
-            return Err(NativeOwnerError::Coordinator(CoordinatorError::Busy));
+            return Err(PrivatePreviewRefusal::Busy);
         }
         let desired =
             crate::desired::read_desired_snapshot(self.transaction.desired_paths(), self.uid())
-                .map_err(|_| NativeOwnerError::OwnershipUnavailable)?;
+                .map_err(|_| PrivatePreviewRefusal::Unavailable)?;
         // The existing check owns/drops its short-lived admission lock locally.
-        let readiness = self
-            .restore_readiness_candidate()
-            .map_err(|_| NativeOwnerError::OwnershipUnavailable)?;
+        let readiness =
+            self.restore_readiness_candidate()
+                .map_err(|error| match (detailed, error) {
+                    (true, RestoreAdmissionError::Busy) => PrivatePreviewRefusal::Busy,
+                    (true, RestoreAdmissionError::RecoveryRequired) => {
+                        PrivatePreviewRefusal::Recovery
+                    }
+                    _ => PrivatePreviewRefusal::Unavailable,
+                })?;
         if crate::desired::read_desired_snapshot(self.transaction.desired_paths(), self.uid())
-            .map_err(|_| NativeOwnerError::OwnershipUnavailable)?
+            .map_err(|_| PrivatePreviewRefusal::Unavailable)?
             != desired
         {
-            return Err(NativeOwnerError::OwnershipUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         Ok((readiness, desired))
     }
@@ -1924,9 +1957,19 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             Err(NativeTransactionError::ImportRejected(summary)) => Some(summary),
             _ => None,
         };
-        let cached = self
-            .coordinator
-            .finish_with_import_summary(token, result, import_summary)?;
+        let stop_outcome = match outcome {
+            Ok(NativeMutationOutcome::Connection(value)) => value.stop_outcome,
+            Err(NativeTransactionError::Connection(
+                ConnectionTransactionError::StopCleanupUnverified(stop),
+            )) => Some(stop),
+            Err(NativeTransactionError::Connection(
+                ConnectionTransactionError::ConnectCancelled(stop),
+            )) => stop,
+            _ => None,
+        };
+        let cached =
+            self.coordinator
+                .finish_with_details(token, result, import_summary, stop_outcome)?;
         if cached.error != outcome.as_ref().err().map(|error| error.stable_code()) {
             return Err(NativeOwnerError::Invariant);
         }
@@ -1951,6 +1994,19 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.execute_connection_admitted(
             request,
             &mut connection_admission::ConnectionAdmission::ordinary(),
+            None,
+        )
+    }
+
+    pub(crate) fn execute_socket_connect(
+        &mut self,
+        request: OwnerRequest,
+        cancellation: &crate::connect_cancellation::Slot,
+    ) -> Result<NativeOwnerExecution, NativeOwnerError> {
+        self.execute_connection_admitted(
+            request,
+            &mut connection_admission::ConnectionAdmission::ordinary(),
+            Some(cancellation),
         )
     }
 
@@ -1963,6 +2019,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.execute_connection_admitted(
             request,
             &mut connection_admission::ConnectionAdmission::Historical(context),
+            None,
         )
     }
 
@@ -1970,6 +2027,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         request: OwnerRequest,
         admission_context: &mut connection_admission::ConnectionAdmission<'_, '_>,
+        cancellation: Option<&crate::connect_cancellation::Slot>,
     ) -> Result<NativeOwnerExecution, NativeOwnerError> {
         let (action, operation_id, expected_revision, digest) = request.into_parts();
         // A valid new typed intent revokes close authority even when its
@@ -2005,8 +2063,18 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         };
         let completion = match action {
             OwnerAction::Connect { profile_id, mode } => {
-                self.transaction
-                    .connect_admitted(&lock, profile_id, mode, admission_context)
+                let registration = cancellation
+                    .zip(operation_id.as_deref().zip(expected_revision))
+                    .map(|(slot, (operation, revision))| {
+                        slot.registration(operation, revision, digest, token)
+                    });
+                self.transaction.connect_admitted(
+                    &lock,
+                    profile_id,
+                    mode,
+                    admission_context,
+                    registration,
+                )
             }
             OwnerAction::Disconnect => self
                 .transaction
@@ -2550,7 +2618,10 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             self.transaction.store_path(),
             self.transaction.uid(),
             mutation,
-            SubscriptionMutationContext { active_service },
+            SubscriptionMutationContext {
+                active_service,
+                incomplete_feed: import_summary.is_some_and(|summary| summary.skipped > 0),
+            },
         )
         .map(|mut value| {
             value.import_summary = import_summary;
@@ -2675,7 +2746,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
                 return self.finish(token, Err(rejected), false);
             }
         };
-        let skipped = feed.counts().skipped;
+        let skipped = feed.import_summary().skipped;
         let import_summary = Some(feed.import_summary());
         let entries = feed.into_private_entries(&mut next_record_id);
         let lock = match self.preflight_lock(token, |error| {
@@ -2801,6 +2872,7 @@ mod tests {
         fail_stop: bool,
         fail_starts: usize,
         calls: usize,
+        observation_calls: usize,
         support_observation: Option<crate::lifecycle::NativeLocalObservation>,
         support_read_change: Option<(PathBuf, Vec<u8>)>,
         support_late_read_change: Option<(usize, PathBuf, Vec<u8>)>,
@@ -2845,6 +2917,7 @@ mod tests {
         }
         fn observe(&mut self, _desired: &DesiredState) -> Result<OwnedObservation, HostStepError> {
             self.calls += 1;
+            self.observation_calls += 1;
             Ok(self.observation)
         }
 
@@ -2945,6 +3018,7 @@ mod tests {
                 fail_stop: false,
                 fail_starts: 0,
                 calls: 0,
+                observation_calls: 0,
                 support_observation: None,
                 support_read_change: None,
                 support_late_read_change: None,
@@ -3428,17 +3502,25 @@ mod tests {
         fs::set_permissions(&archive, fs::Permissions::from_mode(0o600)).unwrap();
         let old = fs::read(&store).unwrap();
         // Repeated previews do not reserve any of the eight result slots.
-        let (_, _, digest) = owner.preview_current_pair(&archive, password, 0).unwrap();
+        let (_, _, digest) = owner
+            .preview_current_pair(&archive, password, 0, false)
+            .unwrap();
         assert_eq!(
-            owner.preview_current_pair(&archive, password, 0).unwrap(),
+            owner
+                .preview_current_pair(&archive, password, 0, false)
+                .unwrap(),
             (0, 0, digest)
         );
         assert!(
             owner
-                .preview_current_pair(&archive, b"wrong synthetic password", 0)
+                .preview_current_pair(&archive, b"wrong synthetic password", 0, false)
                 .is_err()
         );
-        assert!(owner.preview_current_pair(&archive, password, 1).is_err());
+        assert!(
+            owner
+                .preview_current_pair(&archive, password, 1, false)
+                .is_err()
+        );
         assert!(owner.transaction.original_lease_vacant());
         assert!(!owner.held_restore_execution.occupied());
         assert_eq!(owner.revision(), 0);
@@ -3463,10 +3545,12 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(
-            owner.preview_current_pair(&archive, password, 0).unwrap(),
+            owner
+                .preview_current_pair(&archive, password, 0, false)
+                .unwrap(),
             (0, 0, digest)
         );
-        let refused = owner.preview_current_pair_checked(&archive, password, 0, |owner| {
+        let refused = owner.preview_current_pair_checked(&archive, password, 0, false, |owner| {
             let mut desired = owner.desired().unwrap();
             desired.mode = crate::desired::RoutingMode::Global;
             // Same generation and disconnected still aren't SAME Desired.
@@ -3480,7 +3564,7 @@ mod tests {
             .unwrap();
         assert!(
             owner
-                .preview_current_pair_checked(&archive, password, 0, |owner| {
+                .preview_current_pair_checked(&archive, password, 0, false, |owner| {
                     owner.batch.as_mut().unwrap().instance = "foreign-preview-instance".into();
                 })
                 .is_err()
@@ -3547,12 +3631,31 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            let result =
-                owner.preview_current_pair(&root.join("ABSENT.ovb"), b"synthetic password", 0);
+            let result = owner.preview_current_pair(
+                &root.join("ABSENT.ovb"),
+                b"synthetic password",
+                0,
+                false,
+            );
             assert!(matches!(
                 result,
-                Err(NativeOwnerError::OwnershipUnavailable | NativeOwnerError::Coordinator(_))
+                Err(PrivatePreviewRefusal::Unavailable | PrivatePreviewRefusal::Busy)
             ));
+            let detailed = owner.preview_current_pair(
+                &root.join("ABSENT.ovb"),
+                b"synthetic password",
+                0,
+                true,
+            );
+            assert_eq!(
+                detailed,
+                Err(match selected {
+                    "pending" | "unknown" => PrivatePreviewRefusal::Recovery,
+                    "running" | "queued" => PrivatePreviewRefusal::Busy,
+                    "connected" => PrivatePreviewRefusal::Unavailable,
+                    _ => unreachable!(),
+                })
+            );
             assert!(!owner.held_restore_execution.occupied());
             assert_eq!(owner.revision(), 0);
             assert!(owner.transaction.original_lease_vacant());
@@ -5376,6 +5479,7 @@ mod tests {
             owner.preflight_subscription_fetch(&request).unwrap(),
             SubscriptionFetchPreflight::Replay(CachedOutcome {
                 import_summary: Some(_),
+                stop_outcome: None,
                 revision: 1,
                 error: None
             })
@@ -5442,6 +5546,7 @@ mod tests {
             owner.preflight_subscription_refresh(&request).unwrap(),
             SubscriptionRefreshPreflight::Replay(CachedOutcome {
                 import_summary: Some(_),
+                stop_outcome: None,
                 revision: 2,
                 error: None
             })
@@ -5450,6 +5555,26 @@ mod tests {
         let rendered = String::from_utf8(written).unwrap();
         assert!(rendered.contains("1800000000001"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    const BLOCKED_SUBSCRIPTION_PROFILE: &str = "30000000-0000-4000-8000-000000000001";
+    const BLOCKED_SUBSCRIPTION_URI: &str =
+        "vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?fm=private-sentinel#Hidden";
+
+    fn assert_blocked_subscription_row(document: &Value) {
+        assert_eq!(document["version"], 5);
+        let blocked = document["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == BLOCKED_SUBSCRIPTION_PROFILE)
+            .expect("blocked row should be retained");
+        assert_eq!(blocked["subscriptionId"], SUBSCRIPTION);
+        assert_eq!(blocked["blockedReason"], "unsupported_field");
+        assert!(
+            blocked["uri"] == BLOCKED_SUBSCRIPTION_URI,
+            "original URI changed"
+        );
     }
 
     #[test]
@@ -5463,18 +5588,41 @@ mod tests {
             "vless://broken"
         ).as_bytes());
         let request = subscription_add("safe-reasons", 0);
-        let mut ids = [SUBSCRIPTION.to_owned(), SUBSCRIPTION_PROFILE.to_owned()].into_iter();
+        let calls = owner.host().calls;
+        let observations = owner.host().observation_calls;
+        let mut ids = [
+            SUBSCRIPTION,
+            SUBSCRIPTION_PROFILE,
+            BLOCKED_SUBSCRIPTION_PROFILE,
+        ]
+        .into_iter();
         let (cached, _) = applied(
             owner
-                .execute_subscription(&request, &transport, || ids.next().unwrap(), || 100)
+                .execute_subscription(
+                    &request,
+                    &transport,
+                    || ids.next().unwrap().to_owned(),
+                    || 100,
+                )
                 .unwrap(),
         );
+        assert!(ids.next().is_none());
         assert_eq!(
             cached.import_summary.unwrap().value(),
-            json!({"accepted":1,"duplicates":1,"skipped":2,
-            "skipReasons":{"duplicate":1,"unsupported_field":1,"invalid_profile":1}})
+            json!({"accepted":2,"duplicates":1,"skipped":1,
+            "skipReasons":{"duplicate":1,"invalid_profile":1}})
         );
+        assert_eq!(cached.revision, 1);
+        assert_eq!(cached.error, None);
         let written = fs::read(&store_path).unwrap();
+        let document: Value = serde_json::from_slice(&written).unwrap();
+        assert_blocked_subscription_row(&document);
+        assert!(document["profiles"].as_array().unwrap().iter().any(|row| {
+            row["id"] == SUBSCRIPTION_PROFILE
+                && row["subscriptionId"] == SUBSCRIPTION
+                && row.get("blockedReason").is_none()
+        }));
+        assert!(!format!("{cached:?}").contains("private-sentinel"));
         assert_eq!(
             owner
                 .execute_subscription(&request, &transport, || unreachable!(), || unreachable!())
@@ -5492,6 +5640,56 @@ mod tests {
                 .is_err()
         );
         assert_eq!(transport.calls.get(), 1);
+        assert_eq!(owner.host().observation_calls, observations + 1);
+        assert_eq!(owner.host().calls, calls + 1);
+        assert!(fs::read(&store_path).unwrap() == written);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn subscription_all_blocked_is_retained_and_replayed_with_original_uri() {
+        let (root, store_path, mut owner) = fixture("import-all-blocked");
+        let before = fs::read(&store_path).unwrap();
+        let calls = owner.host().calls;
+        let observations = owner.host().observation_calls;
+        let mut transport = FakeTransport::success(&owner);
+        transport.body = Some(BLOCKED_SUBSCRIPTION_URI.as_bytes());
+        let request = subscription_add("all-blocked", 0);
+        let mut ids = [SUBSCRIPTION, BLOCKED_SUBSCRIPTION_PROFILE].into_iter();
+        let (cached, outcome) = applied(
+            owner
+                .execute_subscription(
+                    &request,
+                    &transport,
+                    || ids.next().unwrap().to_owned(),
+                    || 100,
+                )
+                .unwrap(),
+        );
+        assert!(ids.next().is_none());
+        assert!(matches!(outcome, NativeMutationOutcome::Subscription(_)));
+        assert_eq!(cached.revision, 1);
+        assert_eq!(cached.error, None);
+        assert_eq!(
+            cached.import_summary.unwrap().value(),
+            json!({"accepted":1,"duplicates":0,"skipped":0,"skipReasons":{}})
+        );
+        let written = fs::read(&store_path).unwrap();
+        assert!(written != before);
+        let document: Value = serde_json::from_slice(&written).unwrap();
+        assert_blocked_subscription_row(&document);
+        assert!(!format!("{cached:?}").contains("private-sentinel"));
+        assert_eq!(
+            owner
+                .execute_subscription(&request, &transport, || unreachable!(), || unreachable!())
+                .unwrap(),
+            NativeOwnerExecution::Replay(cached)
+        );
+        assert_eq!(transport.calls.get(), 1);
+        assert_eq!(owner.revision(), 1);
+        assert_eq!(owner.host().observation_calls, observations + 1);
+        assert_eq!(owner.host().calls, calls + 1);
+        assert!(fs::read(&store_path).unwrap() == written);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -5500,7 +5698,8 @@ mod tests {
         let (root, store_path, mut owner) = fixture("import-all-rejected");
         let before = fs::read(&store_path).unwrap();
         let mut transport = FakeTransport::success(&owner);
-        transport.body = Some(b"vless://22222222-2222-4222-8222-222222222222@192.0.2.2:443?fm=private-sentinel#Hidden");
+        transport.body = Some(b"vless://malformed-private-sentinel");
+        let calls = owner.host().calls;
         let request = subscription_add("all-rejected", 0);
         let NativeOwnerExecution::Applied {
             cached,
@@ -5511,7 +5710,10 @@ mod tests {
         else {
             panic!("expected closed rejection");
         };
-        assert_eq!(summary.reasons.value(), json!({"unsupported_field":1}));
+        assert_eq!(
+            summary.value(),
+            json!({"accepted":0,"duplicates":0,"skipped":1,"skipReasons":{"invalid_profile":1}})
+        );
         assert_eq!(cached.import_summary, Some(summary));
         assert_eq!(cached.error, Some(StableErrorCode::InvalidArgument));
         assert_eq!(owner.revision(), 0);
@@ -5523,7 +5725,9 @@ mod tests {
             NativeOwnerExecution::Replay(cached)
         );
         assert_eq!(transport.calls.get(), 1);
-        assert_eq!(fs::read(&store_path).unwrap(), before);
+        assert_eq!(owner.revision(), 0);
+        assert_eq!(owner.host().calls, calls);
+        assert!(fs::read(&store_path).unwrap() == before);
         assert!(!format!("{cached:?}").contains("private-sentinel"));
         fs::remove_dir_all(root).unwrap();
     }

@@ -21,9 +21,9 @@ pub(crate) use first_execution::FirstError as NativeFirstError;
 #[cfg(feature = "t4-manager-actor-service")]
 pub(crate) use first_execution::FreshRecovery;
 #[cfg(feature = "t4-manager-actor-service")]
-pub(crate) use first_execution::HeldExecutionSlot;
-#[cfg(feature = "t4-manager-actor-service")]
 pub(crate) use first_execution::NativeSessionOrigin;
+#[cfg(feature = "t4-manager-actor-service")]
+pub(crate) use first_execution::{HeldExecution, HeldExecutionSlot};
 #[cfg(feature = "t4-manager-actor-service")]
 pub(crate) use first_execution::{NativeAbortedDisposition, NativeCommittedDisposition};
 #[cfg(feature = "t4-manager-actor-service")]

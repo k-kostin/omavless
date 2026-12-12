@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -131,10 +132,14 @@ class LocalArchPackageTests(unittest.TestCase):
         plain_unit = (plain / "usr/lib/systemd/user/omavless-runtime.service").read_text()
         product_unit = (product / "usr/lib/systemd/user/omavless-runtime.service").read_text()
         self.assertIn("ExecStart=/usr/bin/omavless daemon --product-image-witness\n", product_unit)
-        self.assertIn("Restart=no\n", product_unit)
+        prevention = r"(?m)^[ \t]*RestartPreventExitStatus[ \t]*=[ \t]*(.*)$"
+        self.assertEqual(re.findall(prevention, plain_unit), ["78"])
+        self.assertEqual(re.findall(prevention, product_unit), [])
+        self.assertNotRegex(plain_unit, r"(?m)^[ \t]*SuccessExitStatus[ \t]*=")
         self.assertEqual(plain_unit, (ROOT / "packaging/systemd/omavless-runtime.service").read_text())
         self.assertEqual(product_unit.replace(" daemon --product-image-witness\n", " daemon\n")
-                         .replace("Restart=no\n", "Restart=on-failure\n"), plain_unit)
+                         .replace("Restart=no\n", "Restart=on-failure\n"),
+                         plain_unit.replace("RestartPreventExitStatus=78\n", ""))
         self.assertEqual((plain / "usr/lib/systemd/user/omavless-login-prepare.service").read_bytes(),
                          (product / "usr/lib/systemd/user/omavless-login-prepare.service").read_bytes())
         self.assertFalse((product / "var").exists())

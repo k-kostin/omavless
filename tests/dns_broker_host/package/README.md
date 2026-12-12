@@ -24,7 +24,10 @@ review or signature/authenticity guarantee.
 
 Supply local Git object stores containing Mihomo
 `ab405bad5beeeac8b003bb01f60f134f6df54471` (`v1.19.31`) and sing-tun
-`b50ae28a1409c7bce8e96e6c6966cf57d8ace754` (`v0.4.24`). They can be
+`b50ae28a1409c7bce8e96e6c6966cf57d8ace754` (`v0.4.24`) for the
+experimental and retained Close recipes. The ordinary `--flavor release`
+selects the [managed DNS release pins](../../../packaging/dns/README.md).
+The source repositories can be
 dirty checkouts: the builder exports only the exact pinned commits, never
 their working files. Supply an absolute local Go executable and a new absolute
 private outside-Git output path. Resolve a distribution-provided Go symlink

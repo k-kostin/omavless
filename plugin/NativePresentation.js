@@ -1,11 +1,34 @@
 // SPDX-License-Identifier: MIT
 // Presentation of validated native metadata. No mutation or lifecycle ownership.
+function sameCatalogRows(a, b) {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue
+    var keys = Object.keys(a[i])
+    if (keys.length !== Object.keys(b[i]).length) return false
+    for (var j = 0; j < keys.length; j++) {
+      var key = keys[j]
+      if (!Object.prototype.hasOwnProperty.call(b[i], key) || a[i][key] !== b[i][key]) return false
+    }
+  }
+  return true
+}
+
+function catalog(snapshot, previous) {
+  var profiles = snapshot ? snapshot.profiles : []
+  var subscriptions = snapshot ? snapshot.subscriptions : []
+  if (profiles.length > 256) profiles = profiles.slice(0, 256)
+  if (subscriptions.length > 64) subscriptions = subscriptions.slice(0, 64)
+  if (previous && sameCatalogRows(profiles, previous.profiles)
+      && sameCatalogRows(subscriptions, previous.subscriptions)) return previous
+  return {profiles:profiles, subscriptions:subscriptions}
+}
+
 function project(snapshot, observation, failed, pending, outcomeUnknown) {
   var result = {state:"unavailable", connected:false, activeId:"", mode:"rule",
-    modeConfirmed:false, profiles:[], subscriptions:[], lastProfileId:""}
+    modeConfirmed:false, lastProfileId:""}
   if (!snapshot) return result
-  result.profiles = snapshot.profiles.slice(0, 256)
-  result.subscriptions = snapshot.subscriptions.slice(0, 64)
   result.lastProfileId = snapshot.lastProfileId
   result.mode = snapshot.desired.mode
   if (failed || !observation || observation.availability !== "observed"
@@ -50,9 +73,76 @@ function project(snapshot, observation, failed, pending, outcomeUnknown) {
 }
 
 // Selection belongs to the editor/cursor, never to connection identity.
-function activeProfile(view) {
+function activeProfile(view, profiles) {
   if (!view || !view.connected || view.state !== "connected" || !view.activeId) return null
-  return view.profiles.find(function(profile) { return profile.id === view.activeId }) || null
+  return profiles.find(function(profile) { return profile.id === view.activeId }) || null
+}
+
+// Update a Qt ListModel by unique record key. Replacing the list recreates its
+// delegates, including the focused control.
+function reconcileRows(model, rows, keyFor) {
+  var keys = rows.map(keyFor)
+  var retained = Object.create(null)
+  keys.forEach(function(key) { retained[key] = true })
+
+  var previous = Object.create(null)
+  var stale = []
+  // Fenwick tree of unplaced old rows. Their relative order never changes;
+  // the tree counts how many still precede a retained row in that suffix.
+  var remaining = [0]
+  for (var old = 0; old < model.count; old++) {
+    var record = model.get(old)
+    if (!retained[record.rowKey]) {
+      stale.push(old)
+      continue
+    }
+    var position = remaining.length
+    previous[record.rowKey] = {position:position, value:record.rowJson}
+    remaining.push(position & -position)
+  }
+  for (var removed = stale.length - 1; removed >= 0; removed--) model.remove(stale[removed])
+
+  for (var i = 0; i < rows.length; i++) {
+    var key = keys[i]
+    var value = JSON.stringify(rows[i])
+    var known = previous[key]
+    if (!known) {
+      model.insert(i, {rowKey:key, rowJson:value})
+      continue
+    }
+    var earlier = 0
+    for (var prefix = known.position - 1; prefix > 0; prefix -= prefix & -prefix) earlier += remaining[prefix]
+    if (earlier > 0) model.move(i + earlier, i, 1)
+    if (known.value !== value) model.setProperty(i, "rowJson", value)
+    for (var index = known.position; index < remaining.length; index += index & -index) remaining[index]--
+  }
+}
+
+function promptTab(event, controls, scroll, nestedScroll) {
+  if (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab) return
+  event.accepted = true
+  var targets = controls.filter(function(item) { return item && item.visible && item.enabled })
+  if (targets.length === 0) return
+  var backward = event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)
+  var index = targets.findIndex(function(item) { return item.activeFocus })
+  var next = index < 0 ? (backward ? targets.length - 1 : 0)
+    : (index + (backward ? -1 : 1) + targets.length) % targets.length
+  var target = targets[next]
+  target.forceActiveFocus(backward ? Qt.BacktabFocusReason : Qt.TabFocusReason)
+  if (nestedScroll) revealPromptControl(nestedScroll, target)
+  revealPromptControl(scroll, target)
+}
+
+function revealPromptControl(scroll, target) {
+  var ancestor = target.parent
+  while (ancestor && ancestor !== scroll.contentItem) ancestor = ancestor.parent
+  if (!ancestor) return
+  var top = target.mapToItem(scroll.contentItem, 0, 0).y
+  var bottom = top + target.height
+  var maximum = Math.max(0, scroll.contentHeight - scroll.height)
+  if (top < scroll.contentY) scroll.contentY = Math.max(0, top)
+  else if (bottom > scroll.contentY + scroll.height)
+    scroll.contentY = Math.min(maximum, bottom - scroll.height)
 }
 
 // Options come from the current list scope BEFORE search/filtering. Never
@@ -72,6 +162,27 @@ function filtered(profiles, query, protocol) {
   }).sort(function(a,b) {
     return Number(b.favorite) - Number(a.favorite)
   })
+}
+
+// Input is already filtered and ordered. Keep that order within each group.
+function groupRows(profiles, subscriptions, expandedById, filtering) {
+  var rows = []
+  var groups = Object.create(null)
+  function append(profile) { rows.push({kind:"profile", profile:profile}) }
+  profiles.forEach(function(profile) {
+    var id = profile.subscriptionId
+    if (id === "") return append(profile)
+    if (!groups[id]) groups[id] = []
+    groups[id].push(profile)
+  })
+  subscriptions.forEach(function(subscription) {
+    var children = groups[subscription.id] || []
+    if (filtering && children.length === 0) return
+    var expanded = filtering || expandedById[subscription.id] === true
+    rows.push({kind:"subscription", subscription:subscription, expanded:expanded, count:children.length})
+    if (expanded) children.forEach(append)
+  })
+  return rows
 }
 
 // Public shell IPC reads only already-parsed UI caches. Never start a helper,

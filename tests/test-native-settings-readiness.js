@@ -62,7 +62,7 @@ test('close/reopen retires pending read, rejects stale data and allows fresh rea
 test('old controls, explicit clipboard actions, focus and watchdog contract',()=>{
  const panel=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8'), launcher=fs.readFileSync(__dirname+'/../backend.sh','utf8');
  for(const id of ['nativeFileImportRow','nativeProfileEditorRow','nativeQrExportRow']) assert(panel.includes(id+'.focusTarget'));
- assert(panel.includes('vless.refreshNativeDesktopCapabilities(); return true'));
+ assert(panel.includes('vless.refreshNativeDesktopCapabilities()\n    return true'));
  assert(panel.includes('onAction: vless.copyText(root.qrEncoderInstallCommand)'));
  assert(launcher.includes('exec omavless desktop capabilities'));
  const component=source.slice(source.indexOf('id: nativeDesktopComponent'),source.indexOf('function copyNativeConfigurationReport'));

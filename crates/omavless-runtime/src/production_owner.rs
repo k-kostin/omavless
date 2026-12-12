@@ -67,6 +67,17 @@ pub enum ProductionOwnerError {
     HostUnavailable,
     RecoveryFailed,
     ManualRecoveryRequired,
+    ManagedStopRecoveryRequired,
+}
+
+impl ProductionOwnerError {
+    pub(crate) fn with_proven_managed_stop_fence(self, proven: bool) -> Self {
+        if proven && self == Self::ManualRecoveryRequired {
+            Self::ManagedStopRecoveryRequired
+        } else {
+            self
+        }
+    }
 }
 
 impl fmt::Display for ProductionOwnerError {
@@ -77,6 +88,7 @@ impl fmt::Display for ProductionOwnerError {
             Self::HostUnavailable => "Native runtime host is unavailable",
             Self::RecoveryFailed => "Native runtime startup recovery failed",
             Self::ManualRecoveryRequired => "Manual recovery is required",
+            Self::ManagedStopRecoveryRequired => "Manual recovery is required for the managed Stop",
         })
     }
 }
@@ -106,19 +118,22 @@ fn lock_error(error: CutoverError) -> ProductionOwnerError {
 fn recovery_error(error: ConnectionTransactionError) -> ProductionOwnerError {
     match error {
         ConnectionTransactionError::Busy => ProductionOwnerError::Busy,
-        ConnectionTransactionError::ManualRecoveryRequired => {
+        ConnectionTransactionError::ManualRecoveryRequired
+        | ConnectionTransactionError::StopCleanupUnverified(_) => {
             ProductionOwnerError::ManualRecoveryRequired
         }
-        ConnectionTransactionError::RecoveryFailed => ProductionOwnerError::RecoveryFailed,
+        ConnectionTransactionError::RecoveryFailed
+        | ConnectionTransactionError::RouteBaselineUnavailable => {
+            ProductionOwnerError::RecoveryFailed
+        }
         ConnectionTransactionError::NotFound
         | ConnectionTransactionError::InvalidArgument
         | ConnectionTransactionError::DnsPairRequired
         | ConnectionTransactionError::UnsupportedProfile
         | ConnectionTransactionError::Conflict
         | ConnectionTransactionError::Store
-        | ConnectionTransactionError::TransitionFailedRestored => {
-            ProductionOwnerError::RecoveryFailed
-        }
+        | ConnectionTransactionError::TransitionFailedRestored
+        | ConnectionTransactionError::ConnectCancelled(_) => ProductionOwnerError::RecoveryFailed,
     }
 }
 
@@ -176,26 +191,35 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     pub(crate) fn normal_private_preview(
         &mut self,
         request: &crate::private_pair_api::PreviewRequest,
-    ) -> Result<(usize, usize, [u8; 32]), omavless_control_protocol::StableErrorCode> {
-        use omavless_control_protocol::StableErrorCode;
+    ) -> Result<(usize, usize, [u8; 32]), omavless_control_protocol::PrivatePreviewRefusal> {
+        use omavless_control_protocol::PrivatePreviewRefusal;
         if crate::product_scope::backup_only() {
-            return Err(StableErrorCode::CapabilityUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         if request.revision() != self.revision() {
-            return Err(StableErrorCode::Conflict);
+            return Err(PrivatePreviewRefusal::Conflict);
         }
-        if !self.normal_private_pair_available() || !self.rust_ownership_available() {
-            return Err(StableErrorCode::CapabilityUnavailable);
+        if request.detailed() {
+            // The coordinator checks actual ownership on both sides of the
+            // archive read. For a held Restore, avoid borrowing its keeper
+            // merely to produce an advisory refusal.
+            if !self.has_current_private_pair_owner() {
+                return Err(PrivatePreviewRefusal::Unavailable);
+            }
+        } else if !self.normal_private_pair_available() || !self.rust_ownership_available() {
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
-        let result = self
-            .coordinator
-            .preview_current_pair(request.archive(), request.passphrase(), request.revision())
-            .map_err(|e| e.stable_code())?;
+        let result = self.coordinator.preview_current_pair(
+            request.archive(),
+            request.passphrase(),
+            request.revision(),
+            request.detailed(),
+        )?;
         if !self.normal_private_pair_available()
             || !self.rust_ownership_available()
             || request.revision() != self.revision()
         {
-            return Err(StableErrorCode::CapabilityUnavailable);
+            return Err(PrivatePreviewRefusal::Unavailable);
         }
         Ok(result)
     }
@@ -244,9 +268,13 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     }
     #[cfg(feature = "t4-manager-actor-service")]
     pub(crate) fn normal_private_pair_available(&self) -> bool {
+        self.has_current_private_pair_owner() && !self.coordinator.retained_restore_busy()
+    }
+
+    #[cfg(feature = "t4-manager-actor-service")]
+    fn has_current_private_pair_owner(&self) -> bool {
         self.current_origin.as_ref().is_some_and(|origin| matches!(self.ownership,
             ProductionOwnership::Committed { rust_generation, .. } if rust_generation == origin.generation))
-            && !self.coordinator.retained_restore_busy()
     }
     #[cfg(feature = "t4-manager-actor-service")]
     pub(crate) fn normal_private_pair(
@@ -668,6 +696,37 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
         Self::initialize_locked(host, desired_paths, store_path, cutover_paths, uid, lock)
     }
 
+    #[cfg(all(
+        test,
+        feature = "product-private-restore",
+        not(feature = "product-private-backup")
+    ))]
+    pub(crate) fn initialize_current_fixture(
+        host: H,
+        desired: DesiredPaths,
+        store: &Path,
+        cutover: CutoverPaths,
+        uid: u32,
+        epoch: &str,
+    ) -> Result<Self, ProductionOwnerError> {
+        let lock = MigrationLock::acquire(&cutover, uid).map_err(lock_error)?;
+        let marker =
+            read_marker(&cutover, uid).map_err(|_| ProductionOwnerError::OwnershipUnavailable)?;
+        crate::login_transaction::check_current_receipt(
+            &cutover,
+            uid,
+            &lock,
+            marker.generation(),
+            epoch,
+        )
+        .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)?;
+        let mut owner = Self::initialize_locked(host, desired, store, cutover, uid, lock)?;
+        owner.current_origin = Some(CurrentRestoreOrigin {
+            generation: marker.generation(),
+        });
+        Ok(owner)
+    }
+
     fn initialize_locked(
         host: H,
         desired_paths: DesiredPaths,
@@ -921,6 +980,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             startup: ConnectionTransactionOutcome {
                 changed: false,
                 pruned: 0,
+                stop_outcome: None,
             },
             ownership: ProductionOwnership::Stale,
             login_ready: false,
@@ -1277,6 +1337,7 @@ impl ProductionNativeOwner<NativeLifecycleHost> {
             startup: ConnectionTransactionOutcome {
                 changed: false,
                 pruned: 0,
+                stop_outcome: None,
             },
             ownership: ProductionOwnership::Committed {
                 rust_generation: 2,
@@ -1386,12 +1447,17 @@ impl ProductionNativeOwner<NativeLifecycleHost> {
         let host_paths = NativeHostPaths::current(&runtime_paths.directory)
             .map_err(|_| ProductionOwnerError::HostUnavailable)?;
         let store_path = host_paths.store.clone();
+        let ordinary_daemon = matches!(&image, CloseImageSelection::Direct);
         let host = NativeLifecycleHost::new_with_image_selection(host_paths, uid, image)
             .map_err(|_| ProductionOwnerError::HostUnavailable)?;
         host.cleanup_probe_orphans()
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)?;
+        // Capture the existing blocker under the ordinary owner and startup
+        // receipt gates, while the migration lease is still held.
+        let proven_fence = ordinary_daemon && host.has_proven_inherited_stop();
         let mut owner =
-            Self::initialize_locked(host, desired_paths, &store_path, cutover_paths, uid, lock)?;
+            Self::initialize_locked(host, desired_paths, &store_path, cutover_paths, uid, lock)
+                .map_err(|error| error.with_proven_managed_stop_fence(proven_fence))?;
         owner.login_ready = crate::login_activation::startup_configuration_available();
         #[cfg(feature = "t4-manager-actor-service")]
         {

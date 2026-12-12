@@ -41,11 +41,13 @@ enum CliError {
     #[cfg(feature = "tui")]
     Terminal(&'static str),
     Message(String),
+    DaemonStartup(RuntimeError),
     DesktopCancelled,
     ActionOutcomeUnknown,
     SemanticOutcomeUnknown,
     PreservationOutcomeUnknown,
     ActionNotAdmitted,
+    QuitAdmissionBusy,
     LoginSkip,
     LoginFailure(String),
 }
@@ -203,9 +205,11 @@ fn run() -> Result<(), CliError> {
         return Err("Reply-loss cut requires the explicit Product selected-set workspace".into());
     }
     if omavless_runtime::product_scope::cli_disabled(&arguments) {
-        return Err(
-            "Restore/development selectors are unavailable in this Backup-only build".into(),
-        );
+        return Err(if omavless_runtime::product_scope::backup_only() {
+            "Restore/development selectors are unavailable in this Backup-only build".into()
+        } else {
+            "OmaVLESS development selectors are unavailable in this build".into()
+        });
     }
     if arguments == ["app", "can-start"] {
         if !omavless_runtime::runtime_relaunch::can_start() {
@@ -485,7 +489,7 @@ fn run() -> Result<(), CliError> {
             "  dns-pair status|prepare-template|select\n                                  inspect or opt in to the reviewed pair while stopped"
         );
         println!("  plugin connect INSTANCE REVISION OPERATION PROFILE rule|global|direct");
-        println!("  plugin disconnect INSTANCE REVISION OPERATION");
+        println!("  plugin disconnect INSTANCE REVISION OPERATION [CONNECT_OPERATION]");
         println!(
             "  plugin quit INSTANCE REVISION OPERATION  confirmed full exit; disables runtime and Omarchy plugin"
         );
@@ -553,7 +557,7 @@ fn run() -> Result<(), CliError> {
         );
         #[cfg(feature = "setup-upgrade082")]
         println!(
-            "  setup update-pair                stopped public 0.9.8 pair; stdin metadata, tty consent"
+            "  setup update-pair                stopped published predecessor or exact target; stdin metadata, tty consent"
         );
         println!(
             "  store-compatibility              read-only native store check and recovery guidance"
@@ -850,8 +854,12 @@ fn run() -> Result<(), CliError> {
             .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|value| value.parse::<u64>().ok())
             .ok_or("Invalid OmaVLESS quit command")?;
-        omavless_runtime::full_quit::run(instance, revision, operation)
-            .map_err(|error| CliError::Message(error.to_string()))?;
+        use omavless_runtime::full_quit::{self, FullQuitError};
+        full_quit::run(instance, revision, operation).map_err(|error| match error {
+            FullQuitError::AdmissionBusy => CliError::QuitAdmissionBusy,
+            FullQuitError::RequestOutcomeUnknown => CliError::SemanticOutcomeUnknown,
+            _ => CliError::Message(error.to_string()),
+        })?;
         println!(
             "{}",
             json!({"schemaVersion":1,"shutdown":true,"pluginDisabled":true})
@@ -863,18 +871,19 @@ fn run() -> Result<(), CliError> {
             .get(1)
             .and_then(|arg| arg.to_str())
             .is_some_and(|arg| {
-                matches!(
-                    arg,
-                    "profile-replace"
-                        | "onboarding-complete"
-                        | "subscription-add"
-                        | "subscription-update"
-                        | "subscription-delete"
-                        | "subscription-refresh"
-                        | "routing-preset"
-                        | "custom-rule-add"
-                        | "custom-rule-delete"
-                )
+                (arg == "disconnect" && arguments.len() > 5)
+                    || matches!(
+                        arg,
+                        "profile-replace"
+                            | "onboarding-complete"
+                            | "subscription-add"
+                            | "subscription-update"
+                            | "subscription-delete"
+                            | "subscription-refresh"
+                            | "routing-preset"
+                            | "custom-rule-add"
+                            | "custom-rule-delete"
+                    )
             });
     // This classification is valid only before dispatch. After entering the
     // socket client, transport errors remain outcome-unknown. Other actions
@@ -918,8 +927,9 @@ fn run() -> Result<(), CliError> {
         let stop = Arc::new(AtomicBool::new(false));
         flag::register(SIGINT, Arc::clone(&stop)).map_err(|_| "Signal setup failed")?;
         flag::register(SIGTERM, Arc::clone(&stop)).map_err(|_| "Signal setup failed")?;
-        return RuntimeServer::bind_current(paths)
-            .and_then(|server| server.serve_until(&stop))
+        let server = RuntimeServer::bind_current(paths).map_err(CliError::DaemonStartup)?;
+        return server
+            .serve_until(&stop)
             .map_err(|error| CliError::Message(error.to_string()));
     }
     if arguments == ["doctor"] {
@@ -1089,6 +1099,17 @@ fn main() -> ExitCode {
         Err(CliError::ActionNotAdmitted) => {
             eprintln!("OmaVLESS action was not submitted; review the input before retrying");
             ExitCode::from(74)
+        }
+        Err(CliError::QuitAdmissionBusy) => {
+            eprintln!(
+                "{}",
+                omavless_runtime::full_quit::FullQuitError::AdmissionBusy
+            );
+            ExitCode::from(75)
+        }
+        Err(CliError::DaemonStartup(error)) => {
+            eprintln!("{error}");
+            ExitCode::from(error.daemon_start_exit_status())
         }
         Err(CliError::Message(message)) => {
             eprintln!("{message}");

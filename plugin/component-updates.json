@@ -1,19 +1,19 @@
 {
   "schemaVersion": 2,
-  "sourceCommit": "81b6de529ee30954232c18bff5c2379292775300",
+  "sourceCommit": "cfebf57f218c3851e49c6ed144551587c7172229",
   "updatePair": true,
   "identities": {
     "x86_64": {
-      "appSha": "70cf15ae577e688f3ef9ac4ea585d32fe44a3771c9ee34852b67c637829770e5",
-      "coreSha": "cb1928b2845c554d05bc1ee992a9ae6b1c62cd858f95cd2b0b2a36971ae40f9a",
-      "brokerSha": "7f27cd873619104840298732af96cc4ead23a0f55c927a44a16a714f6166b79a",
-      "dnsReceiptSha": "a6c2b36744701c4cd69d1c85ff68fd08b928f624421b4a67b2ae73b621f9dacb"
+      "appSha": "b0cb0d7dfdcb34bbf4b7c073ed92adb51c9214e4b7d5081f2a23707bc13ef80d",
+      "coreSha": "a49fecef63d30360bd38a12a842bf65c9391e479e8731cd30ea6a3cc13daeefe",
+      "brokerSha": "e8ffd8a24a2d37b2d1dcad51a529537c2aa23f0053287346e5cff4a87acd0718",
+      "dnsReceiptSha": "98ed054689e4bf2999c22a3c6fd50d2126af23aa4223b4f15edd9a00a5476bbd"
     },
     "aarch64": {
-      "appSha": "a970aecae0a0ec67b3b36e305b04c8b22a6407fae30c235fdca4ae979b1160ed",
-      "coreSha": "1377a720c8b93fe82fdba5eb1476ca5c44e603bc5b25efd02bdf54e9ee906d2f",
-      "brokerSha": "4ceee19f508b7cf6471ab79b65054b1dcea844e78f66bb55f57a5873f234c8a8",
-      "dnsReceiptSha": "84688ee481ebdcf10c7153ad33f589795754d4234c0916be132c11d46332b002"
+      "appSha": "777af31a3f7299ae788a1d65d91757279b679e9c2db42be16b1523c9c9047028",
+      "coreSha": "f314afcef9f206f44fe94052fc646d4471e1d0833a45bbb5402f39ef85c13e96",
+      "brokerSha": "2aefed33a4e76b345d2f0b6c2ff38b69573d69967e29e38896859760abb2bdb9",
+      "dnsReceiptSha": "e7ca5decb1101350bd4617b6d831f8f33d684305975f133779a1f3845023a86a"
     }
   }
 }

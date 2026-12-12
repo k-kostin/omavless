@@ -33,17 +33,34 @@ test('typed native configuration file export is private multiline stdin, never Q
 });
 test('fixed action record preserves family for an honest native QR unavailable state',()=>{
   const start=panel.indexOf('  function nativeRecord('),end=panel.indexOf('\n  }',start)+4;
-  const c=vm.createContext({});vm.runInContext(panel.slice(start,end),c);
-  for(const protocol of ['wireguard','amneziawg'])
-    assert.equal(c.nativeRecord({id:'one',name:'Synthetic',protocol,subscriptionId:''}).protocol,protocol);
+  const c=context();vm.runInContext(panel.slice(start,end),c);
+  const from=source.indexOf('  function nativeQrRefusal('),to=source.indexOf('\n  }',from)+4;
+  assert(from >= 0);
+  c.nativeOutcomeUnknown=false;c.nativeQrExportProcess=null;c.nativeQrRenderProcess=null;
+  vm.runInContext(source.slice(from,to),c);
+  for(const protocol of ['wireguard','amneziawg','unsupported']) {
+    const profile={id:'one',name:'Synthetic',protocol,subscriptionId:'feed'};
+    if (protocol==='unsupported') profile.compatibilityIssue='unsupported_protocol';
+    const record=c.nativeRecord(profile);
+    c.nativeSnapshot.profiles=[profile];
+    assert.equal(record.protocol,protocol);
+    assert.equal(c.nativeQrRefusal(record),protocol==='unsupported'?'':'native.main.qr_native_unavailable');
+  }
   const qr=panel.slice(panel.indexOf('id: rowQr;'),panel.indexOf('id: rowExport;'));
-  assert(qr.includes('record.protocol'));assert(qr.includes('!nativeCredential'));
+  assert(qr.includes('nativeQrRefusal(nativeProfileActions.record)'));
   assert(qr.includes('native.main.qr_native_unavailable'));
 });
 test('absolute bounded path without controls; shell syntax remains inert data', () => {
   const c=context();
   for(const path of ['/tmp/private file','/tmp/$(do-not-run)','/tmp/a;not-a-command']) assert(c.validNativeExportPath(path));
   for(const path of ['', 'relative', '/tmp/a\nb', '/tmp/a\r', '/tmp/a\0', '/'+'x'.repeat(4096), '/'+'界'.repeat(1400)]) assert(!c.validNativeExportPath(path));
+});
+test('an absent snapshot never starts a picker or export reader even with a stale admission binding', () => {
+  const c=context();c.nativeSnapshot=null;
+  assert.equal(c.startNativeExportPicker({uuid:'one'},'en'),false);
+  assert.equal(c.startNativeReportFileExport('/tmp/report.json'),false);
+  assert.equal(c.startNativeFileExport({uuid:'one'},'/tmp/config'),false);
+  assert.equal(c.nativeFileExportProcess,null);
 });
 test('export selected record only and no destination argv', () => {
   const c=context(); assert(c.startNativeFileExport({uuid:'two'}, '/tmp/private-destination'));
@@ -69,7 +86,7 @@ test('denied writer admission cannot report saved even for zero exit', () => {
   c.finishNativeFileExport(writer,0,''); assert.equal(c.nativeFileExportStatus,'failed');
 });
 test('no file write after stale revision, instance, admission or deleted record', () => {
-  for(const change of [c=>c.nativeSnapshot.revision++,c=>c.nativeSnapshot.instanceId='replacement',c=>c.nativeCanAct=false,c=>c.nativeSnapshot.profiles=[]]) {
+  for(const change of [c=>c.nativeSnapshot.revision++,c=>c.nativeSnapshot.instanceId='replacement',c=>c.nativeCanAct=false,c=>c.nativeSnapshot=null,c=>c.nativeSnapshot.profiles=[]]) {
     const c=context(); c.startNativeFileExport({uuid:'one'},'/tmp/destination'); const p=c.nativeFileExportProcess;
     change(c); c.finishNativeFileExport(p,0,frame()); assert.equal(c.nativeFileExportProcess,null); assert.equal(c.nativeFileExportStatus,'failed'); assert(p.destroyed);
   }

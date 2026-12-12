@@ -186,6 +186,15 @@ pub(crate) fn normalize_candidate_store_state(
     normalize_store_state_with_version(input, 4, 4)
 }
 
+pub(crate) fn normalize_subscription_store_state(
+    input: StoreStateInput,
+) -> Result<NormalizedStoreState, StoreError> {
+    if input.version != 5 {
+        return Err(StoreError::UnsupportedVersion);
+    }
+    normalize_store_state_with_version(input, 5, 5)
+}
+
 fn normalize_store_state_with_version(
     mut input: StoreStateInput,
     max_version: u8,
@@ -258,15 +267,19 @@ fn normalize_store_state_with_version(
     if !matches!(startup.mode.as_str(), "rule" | "global") {
         return Err(StoreError::InvalidStartupMode);
     }
-    if !startup.profile_id.is_empty() && !profile_ids.contains(startup.profile_id.as_str()) {
-        startup.enabled = false;
-        startup.profile_id.clear();
-    }
-    if startup.target == "profile" && startup.profile_id.is_empty() {
-        startup.enabled = false;
-    }
-    if startup.target == "last" && input.profiles.is_empty() {
-        startup.enabled = false;
+    // V5 keeps saved login intent visible until a writer explicitly updates
+    // it. Connection admission separately verifies the selected profile.
+    if output_version < 5 {
+        if !startup.profile_id.is_empty() && !profile_ids.contains(startup.profile_id.as_str()) {
+            startup.enabled = false;
+            startup.profile_id.clear();
+        }
+        if startup.target == "profile" && startup.profile_id.is_empty() {
+            startup.enabled = false;
+        }
+        if startup.target == "last" && input.profiles.is_empty() {
+            startup.enabled = false;
+        }
     }
     let startup_configured = input.startup_configured.unwrap_or(!startup_was_missing);
     let onboarding_complete = input

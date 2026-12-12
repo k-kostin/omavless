@@ -425,7 +425,18 @@ impl App {
             }
         }
         #[cfg(feature = "private-backup")]
-        self.refresh_restore_advice(started);
+        {
+            use crate::private_restore::State;
+            use omavless_control_protocol::PrivatePreviewRefusal;
+
+            if self.restore.as_ref().is_some_and(|restore| {
+                restore.state() == State::PreviewRefused(PrivatePreviewRefusal::ReentryRequired)
+            }) {
+                self.refresh_restore_context(started);
+            } else {
+                self.refresh_restore_advice(started);
+            }
+        }
     }
     pub(crate) fn expire_private_connections(&mut self, now: Instant) {
         if !self.fresh(now)
@@ -1543,7 +1554,7 @@ impl App {
         };
         let profile = s.metadata.profiles.iter().find(|p| p.id == id);
         if matches!(kind, Kind::Connect | Kind::RefreshSubscription)
-            && (profile.is_none_or(|p| p.missing && kind == Kind::Connect)
+            && (profile.is_none_or(|p| !p.connectable() && kind == Kind::Connect)
                 || !self
                     .visible()
                     .iter()
@@ -1728,7 +1739,7 @@ impl App {
                                     && s.metadata.profiles.iter().any(|p| {
                                         p.id == command.profile
                                             && p.name == command.name
-                                            && (!p.missing
+                                            && (p.connectable()
                                                 || command.kind == Kind::RefreshSubscription)
                                             && (command.kind != Kind::RefreshSubscription
                                                 || p.subscription_id == command.subscription)

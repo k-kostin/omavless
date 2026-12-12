@@ -67,7 +67,6 @@ ShellRoot {
             height: Math.min(parent.height, review.viewportHeight)
             source: Quickshell.env("OMAVLESS_ONBOARDING_REVIEW_ENTRY")
             onLoaded: {
-                item.nativeContext = true
                 item.presets = [
                     {id:"roscomvpn-default", country:"", summary:""},
                     {id:"china-cn-direct", country:"", summary:""},

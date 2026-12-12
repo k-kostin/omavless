@@ -51,12 +51,20 @@ var CATALOG = {
   "remove.setup_terminal": {"en":"Finish or cancel setup and close its terminal and system prompts first.","ru":"Сначала завершите или отмените настройку и закройте её терминал и запросы системы."},
   "remove.launch_failed": {"en":"Could not confirm the terminal opened. Finish or cancel any open prompts before continuing.","ru":"Не удалось подтвердить запуск терминала. Завершите или отмените открытые запросы перед продолжением."},
   "import.summary": {"en":"Accepted profiles: {accepted}\nDuplicates: {duplicates}\nSkipped: {skipped}","ru":"Принято профилей: {accepted}\nПовторы: {duplicates}\nПропущены: {skipped}"},
-  "import.reason.unsupported_field": {"en":"Unsupported profile field","ru":"Неподдерживаемый параметр профиля"},
-  "import.reason.unsupported_transport": {"en":"Unsupported transport","ru":"Неподдерживаемый транспорт"},
-  "import.reason.unsupported_option": {"en":"Unsupported connection option","ru":"Неподдерживаемый параметр подключения"},
-  "import.reason.invalid_profile": {"en":"Invalid or incomplete profile","ru":"Некорректный или неполный профиль"},
-  "import.reason.unsupported_protocol": {"en":"Unsupported protocol","ru":"Неподдерживаемый протокол"},
-  "import.reason.duplicate": {"en":"Duplicate profile","ru":"Повторяющийся профиль"},
+  "import.rejected_count": {"en":"Rejected profiles","ru":"Отклонено профилей"},
+  "import.reason.unsupported_field": {"en":"Profiles with unsupported fields","ru":"Профили с неподдерживаемыми параметрами"},
+  "import.reason.unsupported_transport": {"en":"Profiles using an unsupported transport","ru":"Профили с неподдерживаемым транспортом"},
+  "import.reason.unsupported_option": {"en":"Profiles with unsupported connection options","ru":"Профили с неподдерживаемыми настройками подключения"},
+  "import.reason.invalid_profile": {"en":"Invalid or incomplete profiles","ru":"Некорректные или неполные профили"},
+  "import.reason.unsupported_protocol": {"en":"Profiles using an unsupported protocol","ru":"Профили с неподдерживаемым протоколом"},
+  "subscription.compatibility.count": {"en":"Servers saved without connection support: {count}","ru":"Сохранено серверов, недоступных для подключения: {count}"},
+  "subscription.compatibility.unsupported_field": {"en":"Saved. Connection uses an unsupported field.","ru":"Сервер сохранён. Для подключения нужен неподдерживаемый параметр."},
+  "subscription.compatibility.unsupported_transport": {"en":"Saved. Connection uses an unsupported transport.","ru":"Сервер сохранён. Транспорт не поддерживается."},
+  "subscription.compatibility.unsupported_option": {"en":"Saved. Connection uses an unsupported option.","ru":"Сервер сохранён. Настройка подключения не поддерживается."},
+  "subscription.compatibility.unsupported_protocol": {"en":"Saved. Connection uses an unsupported protocol.","ru":"Сервер сохранён. Протокол не поддерживается."},
+  "subscription.refresh.partial": {"en":"Some entries could not be read. Previously saved servers may be unconfirmed.","ru":"Некоторые записи не удалось прочитать. Ранее сохранённые серверы могут остаться без подтверждения."},
+  "subscription.refresh.not_confirmed": {"en":"Not confirmed by the latest subscription response.","ru":"Последний ответ подписки не подтвердил этот сервер."},
+  "import.reason.duplicate": {"en":"Duplicate profiles","ru":"Повторяющиеся профили"},
   "usage.check": {"en":"Check usage","ru":"Проверить расход"},
   "usage.title": {"en":"Subscription data","ru":"Данные подписки"},
   "usage.scope": {"en":"Reported by the provider, not local VPN traffic. Check again requests fresh provider data.","ru":"По данным провайдера, не счётчики VPN. Повторная проверка запрашивает данные у провайдера."},
@@ -208,6 +216,9 @@ var CATALOG = {
   "native.startup.app_not_checked": {"en":"Application service setting not checked","ru":"Настройка службы приложения не проверена"},
   "native.startup.app_on": {"en":"Application service enabled when checked","ru":"На момент проверки служба приложения включена"},
   "native.startup.app_off": {"en":"Application service disabled when checked","ru":"На момент проверки служба приложения выключена"},
+  "native.startup.app_enable_help": {"en":"To enable launch at login, choose LOGIN when setup offers it. Start OmaVLESS only starts this session.","ru":"Чтобы включить запуск при входе, введите LOGIN, когда настройка предложит этот выбор. «Запустить OmaVLESS» запускает приложение только в этом сеансе."},
+  "native.startup.app_required_off": {"en":"Application launch at login is off. VPN autoconnect also needs the application to launch at login.","ru":"Запуск приложения при входе выключен. Для автоподключения VPN приложению нужно запускаться при входе."},
+  "native.startup.app_required_check": {"en":"VPN autoconnect requires application launch at login. Check its setting in Settings.","ru":"Для автоподключения VPN нужен запуск приложения при входе. Проверьте его в настройках."},
   "native.startup.app_unavailable": {"en":"Application service setting unavailable. Check the application and try again.","ru":"Настройка службы приложения недоступна. Проверьте состояние приложения и повторите проверку."},
   "native.startup.unavailable": {"en":"Stored preference unavailable","ru":"Сохранённая настройка недоступна"},
   "native.startup.unconfigured": {"en":"Preference not configured","ru":"Настройка не задана"},
@@ -270,8 +281,11 @@ var CATALOG = {
   "native.subscription.private": {"en":"The URL stays private. Confirm to fetch and save the subscription.","ru":"URL остаётся приватным. Подтвердите загрузку и сохранение подписки."},
   "native.subscription.help": {"en":"Add a subscription or open its profiles. Updating a list contacts its provider.","ru":"Добавьте подписку или откройте её профили. Обновление списка обращается к провайдеру."},
   "native.subscription.unavailable": {"en":"Could not load the private editor. Refresh the panel and try again.","ru":"Не удалось загрузить данные редактора. Обновите панель и повторите попытку."},
-  "native.subscription.stale": {"en":"State changed. Cancel and reopen this editor before saving.","ru":"Состояние изменилось. Отмените и заново откройте редактор перед сохранением."},
+  "native.subscription.stale": {"en":"Settings changed. Keep your edits and reopen this subscription to review the current settings.","ru":"Настройки изменились. Сохраните черновик и снова откройте подписку, чтобы проверить текущие настройки."},
+  "native.subscription.keep_edits": {"en":"Keep edits and close","ru":"Сохранить черновик и закрыть"},
+  "native.subscription.restore_edits": {"en":"Restore edits","ru":"Восстановить черновик"},
   "native.subscription.rejected": {"en":"Subscription was not saved. Check the input; if state changed, cancel and reopen the editor.","ru":"Подписка не сохранена. Проверьте данные; если состояние изменилось, закройте и заново откройте редактор."},
+  "native.subscription.profileListRejected": {"en":"The profile list was not applied. The subscription is unchanged.","ru":"Список профилей не применён. Подписка не изменена."},
   "native.subscription.fetchFailed": {"en":"Could not download the subscription. Check Internet access and the subscription link. Existing profiles were kept.","ru":"Не удалось скачать подписку. Проверьте доступ к Интернету и ссылку подписки. Существующие профили сохранены."},
   "native.subscription.refreshFailed": {"en":"Subscription refresh did not complete. Check the subscription and current runtime state before trying again.","ru":"Обновление подписки не завершено. Перед повтором проверьте подписку и текущее состояние приложения."},
   "native.subscription.deleteFailed": {"en":"Subscription removal did not complete. Check current runtime state before trying again.","ru":"Удаление подписки не завершено. Перед повтором проверьте текущее состояние приложения."},
@@ -285,11 +299,21 @@ var CATALOG = {
   "native.app.start_failed": {"en":"Check again to refresh the application state, or open Help.","ru":"Проверьте состояние снова или откройте помощь."},
   "native.profiles.after_start": {"en":"Available after the application starts.","ru":"Доступны после запуска приложения."},
   "native.state.disconnected": {"en":"DISCONNECTED","ru":"ОТКЛЮЧЕНО"},
+  "native.power.target": {"en":"VPN switch profile: {name}","ru":"Профиль для переключателя VPN: {name}"},
+  "native.power.choose": {"en":"Use Connect next to a profile to choose it.","ru":"Нажмите «Подключить» рядом с нужным профилем."},
+  "native.power.confirm": {"en":"Connect to {name}?","ru":"Подключить профиль {name}?"},
+  "native.power.changed": {"en":"Connection state or profile changed. Choose a profile again.","ru":"Состояние VPN или профиль изменились. Выберите профиль ещё раз."},
   "native.state.connected": {"en":"CONNECTED","ru":"ПОДКЛЮЧЕНО"},
   "native.state.starting": {"en":"CONNECTING","ru":"ПОДКЛЮЧЕНИЕ"},
   "native.state.reconnecting": {"en":"RECONNECTING","ru":"ПЕРЕПОДКЛЮЧЕНИЕ"},
   "native.state.stopping": {"en":"DISCONNECTING","ru":"ОТКЛЮЧЕНИЕ"},
   "native.state.failed": {"en":"CONNECTION FAILED","ru":"ОШИБКА ПОДКЛЮЧЕНИЯ"},
+  "native.connection.retry_after_disconnect": {"en":"Disconnect before trying to connect again.","ru":"Отключите VPN перед повторным подключением."},
+  "action.stop_connecting": {"en":"Stop connecting","ru":"Остановить подключение"},
+  "native.stop.sending": {"en":"Requesting stop…","ru":"Отправляем запрос на остановку…"},
+  "native.stop.accepted": {"en":"Stop requested. Waiting for the result.","ru":"Запрос принят. Ждём результата остановки."},
+  "native.stop.refused": {"en":"The stop request was declined.","ru":"Запрос на остановку отклонён."},
+  "native.stop.unknown": {"en":"Could not confirm the stop request.","ru":"Запрос на остановку не подтверждён."},
   "native.state.manualRecoveryRequired": {"en":"RECOVERY REQUIRED","ru":"ТРЕБУЕТСЯ ВОССТАНОВЛЕНИЕ"},
   "native.modeSwitch.meta": {"en":"SWITCHING MODE","ru":"СМЕНА РЕЖИМА"},
   "native.modeSwitch.title": {"en":"Switching to {mode}…","ru":"Переключение в режим «{mode}»…"},
@@ -343,6 +367,8 @@ var CATALOG = {
   "native.quit.running": {"en":"Shutting down…","ru":"Выключение…"},
   "native.quit.description": {"en":"Disconnect VPN and turn off this plugin. Profiles and settings are kept.","ru":"Отключить VPN и выключить плагин. Профили и настройки сохранятся."},
   "native.quit.confirmation": {"en":"Shut down OmaVLESS? VPN will disconnect, the runtime and its automatic startup will be disabled, and this plugin will close. Profiles and settings are kept. To return, enable this plugin and follow the action offered in its panel. Reopening the plugin does not start the application, VPN or automatic startup.","ru":"Выключить OmaVLESS? VPN отключится, runtime и его автозапуск будут выключены, плагин закроется. Профили и настройки сохранятся. Чтобы вернуться, включите плагин и выполните действие, предложенное в его панели. Открытие плагина не запускает приложение, VPN или автозапуск."},
+  "native.quit.busy": {"en":"OmaVLESS is handling another request. This shutdown request did not start. Check the current state before trying again.","ru":"OmaVLESS обрабатывает другой запрос. Этот запрос на выключение не принят. Проверьте текущее состояние перед повторной попыткой."},
+  "native.quit.unknown": {"en":"Could not confirm the shutdown. Check the current state before trying again.","ru":"Не удалось подтвердить выключение. Проверьте текущее состояние перед повторной попыткой."},
   "native.quit.failed": {"en":"Shutdown was not completed. The plugin was not deliberately hidden before cleanup. Check runtime state; do not assume VPN is off. Runtime restart may be needed.","ru":"Выход не завершён. Плагин не скрывается до проверки очистки. Проверьте состояние: VPN мог остаться включённым. Может потребоваться запуск runtime."},
   "native.diagnostics.scope": {"en":"Read-only snapshot from Mihomo. Use Refresh to update it.","ru":"Снимок состояния Mihomo только для чтения. Для обновления нажмите «Обновить»."},
   "native.diagnostics.provider.loaded": {"en":"loaded","ru":"загружен"},
@@ -362,6 +388,7 @@ var CATALOG = {
   "native.importName": {"en":"Add a new profile named {name}","ru":"Добавить новый профиль с именем {name}"},
   "native.importBusy": {"en":"Waiting for import input or checking preview…","ru":"Ожидание данных или проверка предпросмотра…"},
   "native.importError.input": {"en":"Use a supported profile, subscription URL or raw/Base64 profile list within 32 KiB and the 256-profile store limit.","ru":"Укажите поддерживаемый профиль, ссылку подписки или список профилей текстом/Base64: до 32 КиБ, не более 256 профилей в хранилище."},
+  "native.importError.profilesRejected": {"en":"No profiles were imported.","ru":"Профили не импортированы."},
   "native.importError.stale": {"en":"Runtime state changed. Cancel and start import again.","ru":"Состояние изменилось. Отмените импорт и начните снова."},
   "native.importError.subscription": {"en":"This is a subscription link. Native subscription management is not available yet; no subscription was added.","ru":"Это ссылка подписки. Управление подписками через Rust пока недоступно; подписка не добавлена."},
   "native.importError.duplicateSubscription": {"en":"This subscription is already added. Nothing was changed.","ru":"Эта подписка уже добавлена. Ничего не изменено."},
@@ -811,15 +838,20 @@ function publicErrorKey(code, fallback) {
     ? key : ""
 }
 
-function importReasons(value, locale) {
+function importReasons(value, locale, showRejectedTotal) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return ""
   var keys = ["unsupported_field", "unsupported_transport", "unsupported_option", "invalid_profile", "unsupported_protocol", "duplicate"]
   var lines = []
+  var rejected = 0
   keys.forEach(function(key) {
     var count = value[key]
-    if (typeof count === "number" && isFinite(count) && Math.floor(count) === count && count > 0 && count <= 65536)
-      lines.push(translate("import.reason." + key, locale) + ": " + count)
+    if (typeof count === "number" && isFinite(count) && Math.floor(count) === count && count > 0 && count <= 65536) {
+      lines.push(translate("import.reason." + key, locale) + " — " + count)
+      if (key !== "duplicate") rejected += count
+    }
   })
+  if (showRejectedTotal && rejected > 0 && rejected <= 65536)
+    lines.unshift(translate("import.rejected_count", locale) + " — " + rejected)
   return lines.join("\n").substring(0, MAX_TEXT_LENGTH)
 }
 

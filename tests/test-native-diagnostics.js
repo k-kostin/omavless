@@ -2,7 +2,8 @@
 // Execute production parser/Service methods; no controller/network/private data.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const parser=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../plugin/NativeSnapshot.js'),'utf8'),parser);
-const source=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
+const service=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../plugin/NativeDiagnostics.qml'),'utf8');
 function summary(){return {version:1,rules:{total:1,shown:1,truncated:false,items:[{type:'DomainSuffix',payload:'example.invalid',target:'VPN'}]},providers:{total:1,shown:1,truncated:false,items:[{name:'Synthetic',behavior:'domain',ruleCount:1,updatedAt:'',status:'loaded',refreshable:true}]}};}
 function frame(result=summary()){return JSON.stringify({api:'omavless.control',version:1,id:'diagnostics',ok:true,revision:4,result});}
 function context(){
@@ -11,11 +12,12 @@ function context(){
     _nativeDiagnosticsProcess:null,_advancedDiagnosticsRefreshPending:false,advancedDiagnosticsErrorCode:'',advancedDiagnosticsError:'',
     loadedRules:[],loadedRuleTotal:0,loadedRulesTruncated:false,loadedRuleProviders:[],loadedRuleProviderTotal:0,loadedRuleProvidersTruncated:false,advancedDiagnosticsLoadedAt:0,
     nativeDiagnosticsComponent:{createObject:(_root,properties)=>({...properties,running:false})},backendPath:'/synthetic/backend.sh',queued:[],rejected:0});
-  c.root=c;c.Qt={callLater:fn=>c.queued.push(fn)};c.rejectNativeAction=()=>{c.rejected++;return false;};
+  c.root=c;c.diagnosticsMonitor=c;c.Qt={callLater:fn=>c.queued.push(fn)};c.rejectNativeAction=()=>{c.rejected++;return false;};
   c.startNativeBatch=kind=>{c.batchRequested=kind;return true;};
-  for(const name of ['clearNativeDiagnosticsSample','invalidateNativeDiagnosticsIdentity','refreshNativeDiagnostics','finishNativeDiagnostics','refreshAdvancedDiagnostics','applyAdvancedDiagnostics','plainText','refreshRuleProviders']){
-    const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;
-    assert(start>=0&&end>start,name);vm.runInContext(source.slice(start,end),c);
+  for(const name of ['clearNativeDiagnosticsSample','invalidateNativeDiagnosticsIdentity','refreshNativeDiagnostics','finishNativeDiagnostics','applyNativeDiagnostics','plainText']){
+    const file=name==='plainText'?service:source;
+    const start=file.indexOf('  function '+name+'('),end=file.indexOf('\n  }',start)+4;
+    assert(start>=0&&end>start,name);vm.runInContext(file.slice(start,end),c);
   }
   const start=source.indexOf('  onDiagnosticsPageVisibleChanged: {'),end=source.indexOf('\n  }',start)+4;
   vm.runInContext('this.visibilityChanged = function() '+source.slice(start,end).replace('  onDiagnosticsPageVisibleChanged: ',''),c);
@@ -52,11 +54,11 @@ test('all permitted terminal categories, provider unknown/empty and maxima remai
 });
 test('actual Service fixed read updates display only, never current health or mutations',()=>{
   const c=context(),snapshot=JSON.stringify(c.nativeSnapshot),observation=JSON.stringify(c.nativeObservation);
-  assert(c.refreshAdvancedDiagnostics());assert.deepEqual(Array.from(c._nativeDiagnosticsProcess.command),['bash','/synthetic/backend.sh','native-diagnostics-summary']);
+  assert(c.refreshNativeDiagnostics());assert.deepEqual(Array.from(c._nativeDiagnosticsProcess.command),['bash','/synthetic/backend.sh','native-diagnostics-summary']);
   c._nativeDiagnosticsProcess=null;c.finishNativeDiagnostics(2,'instance',0,frame());
   assert.equal(c.loadedRules.length,1);assert.equal(c.loadedRuleProviders[0].refreshable,false);assert(c.advancedDiagnosticsLoadedAt>0);
   assert.equal(JSON.stringify(c.nativeSnapshot),snapshot);assert.equal(JSON.stringify(c.nativeObservation),observation);assert.equal(c.nativePending,null);
-  assert.equal(c.refreshRuleProviders(),true);assert.equal(c.batchRequested,'providers');assert.equal(c.nativePending,null);
+  assert.equal(c.batchRequested,undefined);
 });
 test('private errors and malformed samples become fixed unavailable with empty rows',()=>{
   for(const [code,output] of [[2,'private-token'],[0,'private-token']]){
@@ -79,10 +81,12 @@ test('page dismissal clears previous rows; reopen coalesces old running request'
 });
 test('native provider mutation control and keyboard loop remain guarded',()=>{
   const advanced=fs.readFileSync(path.join(__dirname,'../plugin/AdvancedDiagnostics.qml'),'utf8');
-  assert.match(advanced,/visible: !page.readOnlyNative/);assert.match(advanced,/enabled: !page.readOnlyNative && service/);
-  assert.match(advanced,/KeyNavigation.backtab: page.readOnlyNative \? searchField : providersRefreshButton/);
+  assert(!advanced.includes('providersRefreshButton'));
+  assert.match(advanced,/KeyNavigation.backtab: searchField/);
   const panel=fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
-  assert.match(panel,/onRefreshProvidersRequested:.*!vless.nativeOwner/);
+  assert.match(panel,/onRefreshRequested: vless.refreshNativeDiagnostics\(\)/);
+  assert.match(panel,/id: nativeProvidersRefresh[^\n]*vless\.batch\.start\("providers"\)/);
+  assert(!advanced.includes('property var service'));
 });
 test('byte cap cannot be bypassed with multibyte values',()=>{
   const r=summary();r.rules.items=Array.from({length:1500},()=>({type:'Match',payload:'я'.repeat(80),target:'DIRECT'}));r.rules.total=1500;r.rules.shown=1500;
