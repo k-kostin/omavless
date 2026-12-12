@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Explicit terminal removal, independent of the widget/native setup UI.
+# Standalone terminal removal.
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin LC_ALL=C
@@ -197,8 +197,8 @@ take_setup_lock() {
       || fail 'A setup may still be running. Finish or cancel its terminal and authorization prompts. If no setup is running and all prompts are closed, save your work and restart the computer, then run this command again. Do not delete the setup lock.'
     [[ -z $(find "$setup_lock" -mindepth 1 -maxdepth 1 -print -quit) ]] \
       || fail 'The earlier setup directory is not empty. Nothing in it was deleted.'
-    # The original parent is gone and the root barrier already reconciled its
-    # critical section/pending authorization. Reuse its exact empty directory.
+    # Parent gone. The root barrier settled pending authorization.
+    # Reuse its exact empty directory.
     return
   fi
   if [[ -n "$lock_token" ]]; then
@@ -214,8 +214,8 @@ take_setup_lock() {
   temporary="$runtime/.omavless-uninstall-$lock_token"
   mkdir -- "$temporary" || fail 'Cannot create a private removal exclusion.'
   recorded_lock=$(stat -c '%d:%i:%u:%a' -- "$temporary")
-  # Record identity BEFORE atomic publication; an earlier crash can leave only
-  # an unpublished private directory, never an unrecorded shared setup lock.
+  # Record identity before publication. A crash can leave only
+  # a private directory without a shared setup lock.
   save_progress "$phase"
   mv -T --no-clobber -- "$temporary" "$setup_lock"
   [[ -d "$setup_lock" && ! -L "$setup_lock" && $(stat -c '%d:%i:%u:%a' -- "$setup_lock") == "$recorded_lock" ]] \
@@ -565,6 +565,7 @@ check_supported_installation() {
     if [[ "$app" == 'omavless 0.9.9-1' ]]; then
       # Exact inspected 0.9.9 ELFs.
       case "${digest%% *}" in
+        b0cb0d7dfdcb34bbf4b7c073ed92adb51c9214e4b7d5081f2a23707bc13ef80d|777af31a3f7299ae788a1d65d91757279b679e9c2db42be16b1523c9c9047028) ;;
         268c5395cb88bb863b1020e6b2e84e4eb386b89d6111441f0593107e1c54a95e|4fda8d5a08547be80d283303bb4c60c38b9c40c41e4f61bffd1ce8f5ac62f29d) ;;
         164d310cd4a4e1701bae4c6a3688f9a9bafdd116b1faf48ba71ee04c925d9940|7fdea50ce33eb96f08f22894924a198e6c4e50959121e2740b260f0e34636157) ;;
         5f30258f9c7e9195000ef820649a37407408c1ddff90d4389c3bca9052f225bd|250a7ef8c3d7e3c920dcef67547440651ec05037d2b984e35bfb110b2fe5f27c) ;;

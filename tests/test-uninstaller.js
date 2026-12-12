@@ -59,6 +59,8 @@ for(const [label,digest] of removalIdentities){
 // Keep the exact previous installed development pair removable for rollback;
 // this is not generic admission for another 0.9.9 rebuild.
 if(selectedVersion==='0.9.9-1')for(const [arch,digest] of [
+ ['x86_64','268c5395cb88bb863b1020e6b2e84e4eb386b89d6111441f0593107e1c54a95e'],
+ ['aarch64','4fda8d5a08547be80d283303bb4c60c38b9c40c41e4f61bffd1ce8f5ac62f29d'],
  ['x86_64','164d310cd4a4e1701bae4c6a3688f9a9bafdd116b1faf48ba71ee04c925d9940'],
  ['aarch64','7fdea50ce33eb96f08f22894924a198e6c4e50959121e2740b260f0e34636157'],
  ['x86_64','5f30258f9c7e9195000ef820649a37407408c1ddff90d4389c3bca9052f225bd'],

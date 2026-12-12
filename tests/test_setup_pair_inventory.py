@@ -171,7 +171,7 @@ class PairInventoryTests(unittest.TestCase):
         app = json.loads((ROOT / 'plugin/runtime-release.json').read_text())
         dns = json.loads((ROOT / 'plugin/dns-release.json').read_text())
         self.assertEqual(metadata['schemaVersion'], 2)
-        self.assertEqual(metadata['sourceCommit'], '5d596135517d68536c738c38b9e54362567754a2')
+        self.assertEqual(metadata['sourceCommit'], 'cfebf57f218c3851e49c6ed144551587c7172229')
         self.assertIs(metadata['updatePair'], True)
         self.assertEqual(set(metadata['identities']), {'x86_64', 'aarch64'})
         for arch in ('x86_64', 'aarch64'):
@@ -191,6 +191,7 @@ class PairInventoryTests(unittest.TestCase):
                            '81b6de529ee30954232c18bff5c2379292775300',
                            'a43798f78f9a3c3fad04b42fe6b8f4038c1474b5',
                            'b38dadb90fef7e0402d3d7e47a826fc591da1a7c',
+                           '5d596135517d68536c738c38b9e54362567754a2',
                            '5042ed6493abdcc02a00378ae57feef6e20e307c',
                            '6d81470cd6490f45e251ebd88417d95eb4c673f3'):
                 previous = subprocess.run(['/bin/bash', '-c',
