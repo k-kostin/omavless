@@ -52,8 +52,21 @@ test('disconnect result keeps the verified stop outcome and rejects unrelated fi
       retryable:false,details:{stopGraceful:false}}};
   assert.equal(parseAction(recovery,q).ok, false);
   assert.equal(parseAction(recovery,q).stopGraceful, false);
-  assert.equal(parseAction(recovery,{...q,action:'mode'}), null);
+  const mode = {...q,action:'mode'};
+  for (const graceful of [false, true]) {
+    recovery.error.details.stopGraceful = graceful;
+    assert.deepEqual(JSON.parse(JSON.stringify(parseAction(recovery,mode))),
+      {ok:false,revision:recovery.revision,code:'manual_recovery_required',stopGraceful:graceful});
+  }
+  assert.equal(parseAction(recovery,{...q,action:'profile-delete'}), null);
+  recovery.error.details.stopGraceful = 'false';
+  assert.equal(parseAction(recovery,mode), null);
+  recovery.error.details.stopGraceful = false;
+  recovery.error.code = 'busy';
+  assert.equal(parseAction(recovery,mode), null);
+  recovery.error.code = 'manual_recovery_required';
   recovery.error.details.raw = 'rejected';
+  assert.equal(parseAction(recovery,mode), null);
   assert.equal(parseAction(recovery,q), null);
 });
 test('subscription result keeps fixed import counts and refuses unrelated or malformed summaries',()=>{

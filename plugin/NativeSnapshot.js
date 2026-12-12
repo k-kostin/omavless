@@ -754,7 +754,7 @@ function parseAction(raw, pending) {
     }
     var e = p.error
     var importReasons = ["profile-import", "subscription-add", "subscription-update", "subscription-refresh"].indexOf(pending.action) >= 0 ? importRejection(e) : null
-    var stoppedConnection = (["connect", "disconnect"].indexOf(pending.action) >= 0 && e.code === "manual_recovery_required")
+    var stoppedConnection = (["connect", "disconnect", "mode"].indexOf(pending.action) >= 0 && e.code === "manual_recovery_required")
         || (pending.action === "connect" && e.code === "cancelled")
     var unverifiedStop = stoppedConnection
         && object(e, ["code", "message", "retryable", "details"])
