@@ -24,6 +24,17 @@ Root manifest/launchers/install entry points remain where Omarchy expects them.
 The source repository is not the installed payload: the release assembler ships
 an allowlisted frontend, not agent guidance, tests or developer tooling.
 
+The panel renders one native catalog and reads live VPN state separately.
+`Service.qml` coordinates native snapshots, application availability and
+shared mutations through one internal action transport. `NativeProfiles.qml`
+and `NativeSubscriptions.qml` own their editors and scoped reads.
+`NativeImport.qml` owns acquisition and preview, and `NativeBatchOperations.qml`
+owns daemon jobs and probe results. The panel receives their presentation
+state and named actions. Dedicated modules handle traffic, ping, diagnostics
+and recorded traffic. On a cold start or a failed snapshot,
+the panel waits for native facts or offers the applicable setup or recovery
+action. The archived frontend is outside that lifecycle.
+
 ## Workflow
 
 Since October16, main is the generated stable user distribution. For development
@@ -63,6 +74,14 @@ Developer retrospectives and rules stay in full source, not the user export.
 ./tests/run-rust.sh
 git diff --check
 ```
+
+For focused frontend checks, run the affected `tests/test-native-*.js` suites
+with Node, followed by `bash tests/test-qml.sh`. The latter checks shared
+QML contracts and runs `qmllint` when available. The general runner includes
+two QML tests with synthetic backends and private home directories.
+`tests/test-native-flows-qml.js` covers the real Service import, export, batch
+and action paths with Quickshell. The recorded-traffic test also needs the
+Omarchy QML imports. Each reports a skip when its environment is unavailable.
 
 These are local development checks, not proof of live networking or installed
 UI behavior. Read the [testing index](docs/testing/README.md) and

@@ -80,6 +80,16 @@ test('actual availability handler discards prior Connected metadata, never pendi
   assert.equal(c.nativeAvailabilityGeneration,2);assert.equal(c.nativeRuntimeRefreshing,false);
   assert.equal(c.nativeSnapshot,null);assert.equal(c.nativeOutcomeUnknown,false);
 });
+test('status owns its slot through Process.running false and queues one post-change read',()=>{
+  const c=vm.createContext({nativeActionRunning:false,nativeAvailabilityGeneration:3,
+    _statusInFlight:false,_nativeStatusSettled:true,_refreshAfterStatus:false,statusProcess:{running:false}});
+  for(const name of ['refresh','refreshAfterChange']) vm.runInContext(method(service,name),c);
+  assert(c.refresh());assert(c._statusInFlight);assert.equal(c.statusProcess.availabilityGeneration,3);
+  assert.equal(c._nativeStatusSettled,false);
+  c.statusProcess.running=false;
+  assert.equal(c.refresh(),false);
+  assert.equal(c.refreshAfterChange(),false);assert(c._refreshAfterStatus);
+});
 test('actual late status and observation replies across stopped/start epochs cannot restore caches',()=>{
   for(const id of ['statusProcess','nativeObservationProcess']) {
     let queued=0,parsed=0;

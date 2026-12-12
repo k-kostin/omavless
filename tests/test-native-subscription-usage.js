@@ -40,9 +40,9 @@ test('byte rendering is bounded, locale-specific and never coerces a large count
  }
  assert.equal(parser.bytes(null,'en'),null);assert.equal(parser.bytes('private-token','en'),null);
 });
-const service=fs.readFileSync(__dirname+'/../plugin/Service.qml','utf8');
+const service=fs.readFileSync(__dirname+'/../plugin/NativeSubscriptions.qml','utf8');
 function serviceContext(){
- const c=vm.createContext({SubscriptionUsage:parser,NativeSnapshot:{id:(s)=>typeof s==='string'&&s.length>0},panelVisible:true,nativeCanAct:true,nativeOutcomeUnknown:false,nativeActionRunning:false,nativeUsageSubscriptionId:'one',nativeSnapshot:{instanceId:'fixture-owner',revision:7,subscriptions:[{id:'one'},{id:'two'}]},nativeSubscriptionUsage:null,nativeSubscriptionUsageStatus:'',_nativeUsageRead:null,_nativeUsageContext:null,_nativeUsageGeneration:0,backendPath:'/synthetic/backend.sh',requests:[]});c.root=c;
+ const c=vm.createContext({SubscriptionUsage:parser,NativeSnapshot:{id:(s)=>typeof s==='string'&&s.length>0},panelVisible:true,nativeCanAct:true,nativeOutcomeUnknown:false,nativeActionRunning:false,nativeUsageSubscriptionId:'one',nativeSnapshot:{instanceId:'fixture-owner',revision:7,subscriptions:[{id:'one'},{id:'two'}]},nativeSubscriptionUsage:null,nativeSubscriptionUsageStatus:'',_nativeUsageRead:null,_nativeUsageContext:null,_nativeUsageGeneration:0,backendPath:'/synthetic/backend.sh',requests:[]});c.root=c;c.subscriptionActions=c;
  c.nativeSubscriptionUsageComponent={createObject:(_,p)=>{const process={...p,destroy(){this.destroyed=true}};c.requests.push(process);return process}};
  for(const name of ['clearNativeSubscriptionUsage','nativeSubscriptionUsageCurrent','requestNativeSubscriptionUsage','finishNativeSubscriptionUsage']){
   const start=service.indexOf('  function '+name+'('),end=service.indexOf('\n  }',start)+4;assert(start>=0);vm.runInContext(service.slice(start,end),c);
@@ -73,7 +73,7 @@ test('failed requests discard raw values and do not fake not-provided or success
  const c=serviceContext();c.requestNativeSubscriptionUsage();c.finishNativeSubscriptionUsage(c._nativeUsageRead,2,'private-token');
  assert.equal(c.nativeSubscriptionUsage,null);assert.equal(c.nativeSubscriptionUsageStatus,'failed');assert(!JSON.stringify(c.nativeSubscriptionUsage).includes('private-token'));
  c.clearNativeSubscriptionUsage();assert.equal(c.nativeSubscriptionUsageStatus,'');assert.equal(c._nativeUsageContext,null);
- const component=service.slice(service.indexOf('id: nativeSubscriptionUsageComponent'),service.indexOf('property string nativeDetailsProfileId'));
+ const component=service.slice(service.indexOf('id: nativeSubscriptionUsageComponent'),service.indexOf('id: nativeSubscriptionReadComponent'));
  assert(component.includes('property Timer watchdog'));assert(!component.includes('console.'));assert(!component.includes('refreshNative'));
  assert.match(service,/onNativeSubscriptionUsageEligibleChanged: if \(!nativeSubscriptionUsageEligible\) clearNativeSubscriptionUsage\(\)/);
  assert.match(service,/onNativeUsageSubscriptionIdChanged: clearNativeSubscriptionUsage\(\)/);

@@ -49,9 +49,9 @@ ShellRoot {
             next("profile_file_preview_and_confirmation")
             break
         case 1:
-            if (!started) { started = true; admit(service.startNativeImport("file", scratch + "/profile.txt")); return }
-            if (!service._nativeImportContext || !service._nativeImportContext.ready) return
-            admit(service.confirmNativeImport("Synthetic bridge profile"))
+            if (!started) { started = true; admit(service.imports.openFile(scratch + "/profile.txt")); return }
+            if (!service.imports.profile.protocol) return
+            admit(service.imports.confirmProfile("Synthetic bridge profile"))
             next("profile_import_persisted")
             break
         case 2:
@@ -60,7 +60,7 @@ ShellRoot {
             next("subscription_file_preview_and_confirmation")
             break
         case 3:
-            if (!started) { started = true; admit(service.startNativeImport("file", scratch + "/subscription.txt")); return }
+            if (!started) { started = true; admit(service.imports.openFile(scratch + "/subscription.txt")); return }
             if (!subscriptionReady) return
             if (subscriptionEditing || !subscriptionUrl.startsWith("http://127.0.0.1:")) { fail(); return }
             admit(service.requestNativeSubscriptionAction("subscription-add", "", "Synthetic bridge feed", subscriptionUrl))

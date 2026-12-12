@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+const {bindNativeTransport}=require('./native-action-transport-fixture.js');
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const panel=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8');
 const service=fs.readFileSync(__dirname+'/../plugin/Service.qml','utf8');
@@ -11,7 +12,7 @@ test('successful core step contains no recheck, installation help or repair navi
  for(const nativeCoreState of ['ready','missing','update','checking','attention','terminal'])
   for(const delivery of ['current','stale','stale_manual'])for(const firstRun of [false,true]) {
    const facts={state:'ready',coreInstalled:true,delivery};
-   const c={SetupState:state,wizard:{nativeContext:true,nativeCoreState,nativeSetupFacts:facts,firstRun}};
+   const c={SetupState:state,wizard:{nativeCoreState,nativeSetupFacts:facts,firstRun}};
    for(const name of controls){
     const block=wizard.slice(wizard.indexOf('objectName: "'+name+'"'));
     assert(block.startsWith('objectName:'),name+' must name the actual control');
@@ -62,8 +63,8 @@ test('DNS helper is introduced before setup labels and VPN advice is first-run o
  assert(wizard.indexOf('objectName: "onboardingDnsHelperIntro"') < wizard.indexOf('objectName: "onboardingCoreState"'));
  const warning=wizard.slice(wizard.indexOf('objectName: "onboardingOtherVpnAdvice"'));
  const visible=warning.match(/visible: ([^\n]+)/)[1];
- for(const firstRun of [true,false]) for(const nativeContext of [true,false])for(const nativeCoreState of ['ready','missing','attention'])
-  assert.equal(vm.runInNewContext(visible,{wizard:{firstRun,nativeContext,nativeCoreState}}),firstRun && nativeContext && nativeCoreState!=='ready');
+ for(const firstRun of [true,false])for(const nativeCoreState of ['ready','missing','attention'])
+  assert.equal(vm.runInNewContext(visible,{wizard:{firstRun,nativeCoreState}}),firstRun && nativeCoreState!=='ready');
  assert(panel.includes('firstRun: vless.nativeOwner && vless.nativeSnapshot !== null && !vless.nativeSnapshot.onboardingComplete'));
  assert(page.includes('(setup.state === "needs_package" || setup.state === "needs_activation")'));
  const i18n=require('../plugin/I18n.js');
@@ -121,10 +122,10 @@ test('successful component review removes recheck/help without hiding unsettled 
  assert(vm.runInNewContext(shown,{setup:{componentReview:true,needsAttention:false,terminalOpened:true,reviewReady:false}}));
 });
 function context(){
- const c=vm.createContext({vless:{nativeOwner:true,nativeSnapshotFailed:false,nativePending:null,
-  nativeImportBusy:false,nativeActionCode:'',nativeMetadataErrorAction:'',nativeMetadataErrorCode:'',
+ const c=vm.createContext({vless:{nativeOwner:true,nativeCanAct:true,nativeSnapshotFailed:false,nativePending:null,
+  imports:{busy:false},nativeActionCode:'',nativeMetadataErrorAction:'',nativeMetadataErrorCode:'',
   nativeSnapshot:{instanceId:'instance',revision:7,onboardingComplete:false,routing:{storedPreset:''},profiles:[]},
-  completeOnboarding:()=>true,useRoutingPreset:()=>true,
+  requestNativeAction:()=>true,useRoutingPreset:()=>true,
   refreshNativeDesktopCapabilities(){this.helperReads=(this.helperReads||0)+1}},
   setupPage:{checks:0,check(){this.checks++}},setupFlick:{contentY:90},componentSetupReview:false,
   page:'settings',opened:true,onboardingDismissed:false,nativeOnboardingPresetPending:'',nativeOnboardingCompletionPending:null,nativeOnboardingCompletionUnconfirmed:false,
@@ -145,7 +146,7 @@ test('first use opens existing wizard, completed and dismissed states do not loo
 test('component review is navigation with fresh inventory, no install or connection effect',()=>{
  const c=context();c.openOnboarding(1);const before=c.setupPage.checks;
  c.setupPage.install=()=>{throw new Error('navigation must not install')};
- c.vless.completeOnboarding=()=>{throw new Error('navigation must not complete onboarding')};
+ c.vless.requestNativeAction=()=>{throw new Error('navigation must not complete onboarding')};
  c.reviewComponentSetup();assert(c.componentSetupReview);assert.equal(c.page,'main');
  assert(!c.onboardingWizard.visible);assert(c.onboardingDismissed);assert.equal(c.setupFlick.contentY,0);
  assert.equal(c.setupPage.checks,before+1);c.syncNativeOnboarding();assert(!c.onboardingWizard.visible);
@@ -196,7 +197,7 @@ test('ready, missing, update and unknown core states do not borrow each other ac
  const button=wizard.slice(wizard.indexOf('objectName: "onboardingCoreContinue"'));
  const enabled=button.match(/enabled: ([^\n]+)/)[1];
  for(const nativeCoreState of ['ready','missing','update','checking','attention','terminal']) {
-  const c=vm.createContext({wizard:{nativeContext:true,nativeCoreState,nativeCanContinue:true,busy:false}});
+  const c=vm.createContext({wizard:{nativeCoreState,nativeCanContinue:true,busy:false}});
   assert.equal(vm.runInContext(enabled,c),nativeCoreState==='ready');
   c.wizard.busy=true;assert(!vm.runInContext(enabled,c));
   c.wizard.busy=false;c.wizard.nativeCanContinue=false;assert(!vm.runInContext(enabled,c));
@@ -214,7 +215,7 @@ test('compatible stale delivery keeps ready Continue without update distractions
  for(const delivery of ['stale','stale_manual']) {
   const nativeSetupFacts={state:'ready',coreInstalled:true,delivery};
   const nativeCoreState=state.coreReview(core,nativeSetupFacts,false,false,false);
-  const c=vm.createContext({SetupState:state,wizard:{nativeContext:true,nativeSetupFacts,nativeCoreState,nativeCanContinue:true,busy:false}});
+  const c=vm.createContext({SetupState:state,wizard:{nativeSetupFacts,nativeCoreState,nativeCanContinue:true,busy:false}});
   assert(vm.runInContext(enabled,c));
   assert(!vm.runInContext(visible,c));
   c.wizard.nativeCoreState=state.coreReview(core,nativeSetupFacts,false,false,true);
@@ -222,7 +223,7 @@ test('compatible stale delivery keeps ready Continue without update distractions
  }
 });
 test('native helper bindings keep read, write and picker capabilities independent',()=>{
- const c=vm.createContext({nativeContext:true,nativeDesktopFacts:null,filePicker:{available:true},nativeCanContinue:true,busy:false});c.wizard=c;
+ const c=vm.createContext({nativeDesktopFacts:null,nativeCanContinue:true,busy:false});c.wizard=c;
  for(const name of ['clipboardReady','pickerReady','commandCopyReady']) {
   const expression=wizard.match(new RegExp('readonly property bool '+name+': ([^\\n]+)'))[1];
   Object.defineProperty(c,name,{get:()=>vm.runInContext(expression,c)});
@@ -237,7 +238,6 @@ test('native helper bindings keep read, write and picker capabilities independen
  c.nativeDesktopFacts={clipboardReadAvailable:true,clipboardWriteAvailable:true,filePicker:'zenity'};
  c.busy=true;for(const name of ['onboardingPaste','onboardingFile','onboardingCopyCommand'])assert.equal(enabled(name),false);
  c.busy=false;c.nativeCanContinue=false;assert.equal(enabled('onboardingPaste'),false);assert.equal(enabled('onboardingFile'),false);
- c.nativeContext=false;assert.equal(enabled('onboardingPaste'),true);assert.equal(enabled('onboardingFile'),true);
 });
 test('native onboarding wires fresh inventory and local help without installing anything',()=>{
  assert(panel.includes('nativeDesktopFacts: vless.nativeDesktopCapabilities'));
@@ -258,7 +258,7 @@ test('new onboarding guidance has complete safe EN/RU text',()=>{
  }
 });
 test('missing/stale/closed/pending metadata never opens first use over another operation',()=>{
- for(const change of [c=>c.vless.nativeSnapshot=null,c=>c.vless.nativeSnapshotFailed=true,c=>c.vless.nativeStatusRefreshing=true,c=>c.opened=false,c=>c.vless.nativePending={},c=>c.vless.nativeImportBusy=true,c=>c.importDialog.visible=true,c=>c.importEntryPrompt.visible=true,c=>c.bundleImportPrompt.visible=true,c=>c.subscriptionPrompt.visible=true]){const c=context();change(c);c.syncNativeOnboarding();assert(!c.onboardingWizard.visible)}
+ for(const change of [c=>c.vless.nativeSnapshot=null,c=>c.vless.nativeSnapshotFailed=true,c=>c.vless.nativeStatusRefreshing=true,c=>c.opened=false,c=>c.vless.nativePending={},c=>c.vless.imports.busy=true,c=>c.importDialog.visible=true,c=>c.importEntryPrompt.visible=true,c=>c.bundleImportPrompt.visible=true,c=>c.subscriptionPrompt.visible=true]){const c=context();change(c);c.syncNativeOnboarding();assert(!c.onboardingWizard.visible)}
 });
 test('quick reopen waits for fresh completion rather than cached unfinished onboarding',()=>{
  const c=context();c.vless.nativeStatusRefreshing=true;
@@ -276,11 +276,13 @@ test('quick reopen waits for fresh completion rather than cached unfinished onbo
  // Explicit Settings review remains available even after completion.
  c.vless.nativeSnapshotFailed=false;c.vless.nativeSnapshot.onboardingComplete=true;
  assert(c.openOnboarding(1));assert(c.onboardingWizard.visible);
- assert(service.includes('readonly property bool nativeStatusRefreshing: statusProcess.running || !_nativeStatusSettled'));
+ assert(service.includes('readonly property bool nativeStatusRefreshing: _statusInFlight || !_nativeStatusSettled'));
  assert(panel.includes('function onNativeStatusRefreshingChanged() { Qt.callLater(root.syncNativeOnboarding) }'));
 });
 test('preset step advances only after confirmed snapshot, not initial click or rejection',()=>{
- const c=context();c.openOnboarding(2);c.vless.nativePending={};assert(c.chooseOnboardingPreset('china-cn-direct'));assert.equal(c.onboardingWizard.step,2);
+ const c=context();c.openOnboarding(2);
+ c.vless.nativeCanAct=false;assert(!c.chooseOnboardingPreset('china-cn-direct'));
+ c.vless.nativeCanAct=true;assert(c.chooseOnboardingPreset('china-cn-direct'));c.vless.nativePending={};assert.equal(c.onboardingWizard.step,2);
  c.syncNativeOnboarding();assert.equal(c.onboardingWizard.step,2);c.vless.nativePending=null;c.syncNativeOnboarding();assert.equal(c.onboardingWizard.step,2);
  c.vless.nativeSnapshot.routing.storedPreset='china-cn-direct';c.syncNativeOnboarding();assert.equal(c.onboardingWizard.step,3);
  c.openOnboarding(2);c.chooseOnboardingPreset('iran-ir-direct');c.vless.nativeActionCode='permission_denied';c.syncNativeOnboarding();assert.equal(c.onboardingWizard.step,2);assert.equal(c.nativeOnboardingPresetPending,'');
@@ -289,8 +291,8 @@ test('preset step advances only after confirmed snapshot, not initial click or r
  assert(panel.includes('function onNativeMetadataErrorCodeChanged() { root.syncNativeOnboarding() }'));
 });
 test('finish keeps the wizard until persisted completion is confirmed',()=>{
- const c=context();c.openOnboarding(3);c.vless.completeOnboarding=()=>false;c.finishOnboarding();assert(c.onboardingWizard.visible);
- c.vless.completeOnboarding=()=>{c.vless.nativePending={action:'onboarding-complete'};return true};
+ const c=context();c.openOnboarding(3);c.vless.requestNativeAction=()=>false;c.finishOnboarding();assert(c.onboardingWizard.visible);
+ c.vless.requestNativeAction=()=>{c.vless.nativePending={action:'onboarding-complete'};return true};
  c.finishOnboarding();assert(c.onboardingWizard.visible);assert.equal(c.onboardingWizard.step,3);
  assert.equal(c.vless.nativeSnapshot.onboardingComplete,false);
  c.syncNativeOnboarding();assert(c.onboardingWizard.visible);
@@ -303,9 +305,11 @@ test('finish keeps the wizard until persisted completion is confirmed',()=>{
  c.syncNativeOnboarding();assert(!c.onboardingWizard.visible);
 });
 test('native completion shares exact pending fence and zero private arguments',()=>{
- const c=vm.createContext({nativeOwner:true,nativeCanAct:true,nativeSnapshot:{instanceId:'instance',revision:7},_nativeOperationSerial:0,backendPath:'/synthetic/backend.sh',nativeActionProcess:{},nativeActionCode:'',nativeSubscriptionDraft:null,nativeSubscriptionCode:'',nativeOutcomeUnknown:false,nativePending:null,nativeRefusalVerification:null,nativeRefusalVerificationTimeout:{stop(){}}});
- functions(service,c,['requestNativeAction','completeOnboarding']);assert(c.completeOnboarding());assert.equal(c.nativePending.action,'onboarding-complete');assert.equal(c.nativePending.instanceId,'instance');assert.equal(c.nativePending.revision,7);assert.equal(c.nativePending.command.length,6);assert.equal(c.nativePending.input,undefined);
- assert.equal(c.nativePending.command[2],'native-onboarding-complete');c.nativeCanAct=false;assert(!c.completeOnboarding());
+ const c=vm.createContext({nativeOwner:true,nativeCanAct:true,nativeSnapshot:{instanceId:'instance',revision:7},_nativeOperationSerial:0,backendPath:'/synthetic/backend.sh',nativeActionProcess:{},nativeActionRunning:false,nativeActionCode:'',nativeSubscriptionDraft:null,nativeSubscriptionCode:'',nativeOutcomeUnknown:false,nativePending:null,nativeRefusalVerification:null,nativeRefusalVerificationTimeout:{stop(){}}});
+ c.subscriptionActions={clearCodeWithoutDraft(){}};
+ bindNativeTransport(c,service);
+ functions(service,c,['requestNativeAction']);assert(c.requestNativeAction('onboarding-complete','',''));assert.equal(c.nativePending.action,'onboarding-complete');assert.equal(c.actionTransport.request.instanceId,'instance');assert.equal(c.actionTransport.request.revision,7);assert.equal(c.actionTransport.request.command.length,6);assert.equal(c.actionTransport.request.input,undefined);
+ assert.equal(c.actionTransport.request.command[2],'native-onboarding-complete');c.nativeCanAct=false;assert(!c.requestNativeAction('onboarding-complete','',''));
  assert.equal(parser.parseActionExit('',{action:'onboarding-complete'},74).code,'invalid_argument');
 });
 function completionResponse() {
@@ -340,9 +344,10 @@ test('real Service exit handler clears completion pending and refreshes confirme
  function run(raw,code) {
   const c=vm.createContext({NativeSnapshot:parser,nativeActionStdout:{text:raw},nativePending:completionPending(),
    nativeOutcomeUnknown:false,nativeActionCode:'',nativeObservation:{},refreshes:0,
+   Qt:{callLater:callback=>callback()},
    nativeMetadataTransitionTimeout:{restart(){},stop(){}},
-   finishNativeEditorAction(){},finishNativeSubscriptionAction(){},finishNativeRoutingAction(){},
-   refreshAfterChange(){this.refreshes++}});c.root=c;vm.runInContext(handler,c);c.exited(code);return c;
+   profileActions:{finishNativeEditorAction(){}},subscriptionActions:{finishNativeSubscriptionAction(){}},finishNativeRoutingAction(){},
+   });c.refreshAfterChange=()=>c.refreshes++;c.root=c;bindNativeTransport(c,service,true);vm.runInContext(handler,c);c.exited(code);return c;
  }
  const c=run(JSON.stringify(completionResponse()),0);
  assert.equal(c.nativePending,null);assert.equal(c.nativeOutcomeUnknown,false);assert.equal(c.nativeActionCode,'');
@@ -359,28 +364,32 @@ test('real routing rejection clears saving but never advances on the old matchin
  v.nativePending={instanceId:'instance',operationId:'operation',action:'routing-preset',revision:7};
  const notifications=[];
  const notifyBody=panel.match(/function onNativePendingChanged\(\) \{ ([^\n]+) \}/)[1];
- let pendingValue=v.nativePending;
- Object.defineProperty(v,'nativePending',{configurable:true,get(){return pendingValue},set(value){pendingValue=value;vm.runInNewContext(notifyBody,{root:c,Qt:{callLater:f=>notifications.push(f)}});}});
- Object.assign(v,{NativeSnapshot:parser,nativeActionStdout:{text:JSON.stringify(frame)},nativeOutcomeUnknown:false,
-  nativeMetadataTransitionTimeout:{restart(){},stop(){}},finishNativeEditorAction(){},finishNativeSubscriptionAction(){},finishNativeRoutingAction(){},refreshAfterChange(){}});
- const action=vm.createContext(v);action.root=action;vm.runInContext(handler,action);action.exited(2);
+
+ Object.assign(v,{Qt:{callLater:callback=>callback()},NativeSnapshot:parser,nativeActionStdout:{text:JSON.stringify(frame)},nativeOutcomeUnknown:false,
+  nativeMetadataTransitionTimeout:{restart(){},stop(){}},profileActions:{finishNativeEditorAction(){}},subscriptionActions:{finishNativeSubscriptionAction(){}},finishNativeRoutingAction(){},refreshAfterChange(){}});
+ const action=vm.createContext(v);action.root=action;bindNativeTransport(action,service,true);
+ let pendingValue=action.actionTransport.request;
+ Object.defineProperty(action.actionTransport,'request',{get(){return pendingValue},set(value){
+   pendingValue=value;vm.runInNewContext(notifyBody,{root:c,Qt:{callLater:f=>notifications.push(f)}});
+ }});
+ vm.runInContext(handler,action);action.exited(2);
  assert.equal(v.nativePending,null);assert.equal(v.nativeActionCode,'');assert.equal(v.nativeMetadataErrorAction,'routing-preset');assert.equal(v.nativeMetadataErrorCode,'permission_denied');
  while(notifications.length)notifications.shift()();
  c.syncNativeOnboarding();assert.equal(c.nativeOnboardingPresetPending,'');assert.equal(c.onboardingWizard.step,2);
  // Unknown retains the original request and must not show a still-running save.
- v.nativeMetadataErrorCode='';v.nativePending={instanceId:'instance',operationId:'operation',action:'routing-preset',revision:7};v.nativeActionStdout.text='';c.nativeOnboardingPresetPending='iran-ir-direct';action.exited(73);
+ v.nativeMetadataErrorCode='';v.nativePending={instanceId:'instance',operationId:'operation',action:'routing-preset',revision:7};v.nativeActionStdout.text='';c.nativeOnboardingPresetPending='iran-ir-direct';action.actionTransport.inFlight=true;action.exited(73);
  assert(v.nativeOutcomeUnknown);assert(v.nativePending);while(notifications.length)notifications.shift()();c.syncNativeOnboarding();assert.equal(c.nativeOnboardingPresetPending,'iran-ir-direct');assert.equal(c.onboardingWizard.step,2);
 });
 test('native wizard preserves layout and explicitly avoids legacy grants/readiness claims',()=>{
- assert(wizard.includes('property bool nativeContext: false'));
- assert(wizard.includes('visible: !wizard.nativeContext && wizard.coreSetup.installed && !wizard.coreSetup.tunReady'));
- assert(wizard.includes('enabled: (wizard.nativeContext ? wizard.nativeCoreState === "ready" && wizard.nativeCanContinue : wizard.coreSetup.tunReady) && !wizard.busy'));
+ assert(!/\b(nativeContext|coreSetup|capabilityCommand)\b/.test(wizard));
+ assert(wizard.includes('property bool nativeCanContinue: false'));
+ assert(wizard.includes('enabled: wizard.nativeCoreState === "ready" && wizard.nativeCanContinue && !wizard.busy'));
  assert(!wizard.includes('wizard.textFor("native.core.scope")'));
  assert(!wizard.includes('wizard.textFor("native.core.tun."'));
  assert(wizard.includes('wizard.textFor("native.core.version", {version:'));
  assert(wizard.includes('wizard.profiles.length > 0 ? "native.onboarding.ready_next" : "native.onboarding.empty_next"'));
  assert(wizard.includes('"native.onboarding.profiles"'));
- assert(panel.includes('vless.startNativeImport("clipboard")'));assert(panel.includes('vless.startNativeImport("file")'));
+ assert(panel.includes('vless.imports.paste()'));assert(panel.includes('vless.imports.openFile()'));
  assert(panel.includes('(root.page === "settings" || onboardingWizard.visible || root.componentSetupReview)'));
  assert(panel.includes('nativeOnboardingSetting.focusTarget'));
  assert(!wizard.includes('nativeCoreFacts.tunReady'));
@@ -452,7 +461,7 @@ test('wizard navigation consumes only Tab/Backtab and preserves other keys',()=>
 test('completion refusal, unknown outcome and close/reopen never reset to step one',()=>{
  for(const outcome of ['refused','unknown','waiting','complete']) {
   const c=context();c.openOnboarding(3);
-  c.vless.completeOnboarding=()=>{c.vless.nativePending={action:'onboarding-complete'};return true};
+  c.vless.requestNativeAction=()=>{c.vless.nativePending={action:'onboarding-complete'};return true};
   c.finishOnboarding();c.opened=false;c.onboardingWizard.dismiss();c.onboardingDismissed=false;
   if(outcome==='refused'){c.vless.nativePending=null;c.vless.nativeActionCode='conflict'}
   if(outcome==='unknown')c.vless.nativeOutcomeUnknown=true;
@@ -474,9 +483,10 @@ test('status read is settled only after publishing result, including a queued po
  const expression=service.match(/readonly property bool nativeStatusRefreshing: ([^\n]+)/)[1];
  for(const queued of [false,true]) {
   const c=context(),v=c.vless,callbacks=[];
-  const s=vm.createContext({statusProcess:{running:true},_nativeStatusSettled:false,_refreshAfterStatus:queued,
+  const s=vm.createContext({statusProcess:{running:true,availabilityGeneration:2},nativeAvailabilityGeneration:2,
+   _statusInFlight:true,_nativeStatusSettled:false,_refreshAfterStatus:queued,
    statusStdout:{text:'synthetic'},statusFailureCount:0,nativeOwner:true,
-   Qt:{callLater:f=>callbacks.push(f)},refreshAfterChange(){this.statusProcess.running=true},
+   Qt:{callLater:f=>callbacks.push(f)},refreshAfterChange(){this._statusInFlight=true;this.statusProcess.running=true},
    applyStatus(){v.nativeSnapshot.onboardingComplete=!this._refreshAfterStatus;c.syncNativeOnboarding();return true}});
   s.root=s;Object.defineProperty(v,'nativeStatusRefreshing',{get:()=>vm.runInContext(expression,s)});
   vm.runInContext(handler,s);

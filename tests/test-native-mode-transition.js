@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+const {bindNativeTransport}=require('./native-action-transport-fixture.js')
 // The mode transition is a presentation hold, never optimistic tunnel proof.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -88,6 +89,7 @@ function completeMode(result, exitCode) {
   const c = context()
   c.root = c
   c.nativePending = {action: 'mode', instanceId: 'synthetic', revision: 4, operationId: 'mode-one'}
+  bindNativeTransport(c,service,true)
   c.nativeObservation = {older: true}
   c.nativeActionStdout = {text: ''}
   c.nativeConnectionTransitionTimeout = {restart() {}, stop() {}}
@@ -95,10 +97,11 @@ function completeMode(result, exitCode) {
   c.nativeRefusalVerification = null
   c.nativeMetadataTransitionTimeout = {restart() {}, stop() {}}
   c.NativeSnapshot = {parseActionExit: () => result}
-  c.finishNativeEditorAction = () => {}
-  c.finishNativeSubscriptionAction = () => {}
+  c.profileActions = {finishNativeEditorAction() {}}
+  c.subscriptionActions = {finishNativeSubscriptionAction() {}}
   c.finishNativeRoutingAction = () => {}
   c.refreshAfterChange = () => { c.refreshCount++ }
+  c.Qt = {callLater: callback => callback()}
   c.refreshCount = 0
   const block = service.slice(service.indexOf('    id: nativeActionProcess'))
   const start = block.indexOf('    onExited: function(exitCode) {')
@@ -123,7 +126,7 @@ assert.equal(actionUnknown.nativeModeTransition, null)
 assert.equal(actionUnknown.nativeOutcomeUnknown, true)
 assert(actionUnknown.nativePending)
 
-assert(service.includes('if (action === "mode") nativeModeTransition = {instanceId:nativeSnapshot.instanceId'))
+assert(service.includes('if (action === "mode") nativeModeTransition = {instanceId:context.instanceId'))
 assert(service.includes('if (result && result.ok) nativeModeTransitionTimeout.restart()'))
 assert(service.includes('onTriggered: if (!root.nativePending && !root.nativeActionRunning) root.nativeModeTransition = null'))
 assert(panel.includes('id: nativeModeTransitionCard'))
@@ -143,7 +146,7 @@ assert(panel.includes('id: nativeModeTransitionCard'))
   vless.nativeStopAttempt = {state:'accepted'}
   assert.equal(vm.runInContext(visible,scope),true)
 }
-assert(panel.includes('nativeStatusWaiting ? transitionIcon : nativeView.connected'))
+assert.match(panel,/nativeStatusWaiting \? transitionIcon\s+: nativeView.connected/);
 assert(panel.includes('root.nativeTransitionKind !== "" ? "native.progress.traffic" : "traffic.native_unavailable"'))
 assert(panel.includes('visible: vless.nativeTrafficFresh && root.nativeTransitionKind === ""'))
 console.log('native mode transition: pending, settled, rollback, failure and unknown states passed')

@@ -152,7 +152,7 @@ ShellRoot {
       if (!service || review.reviewKind.indexOf("subscriptions-") !== 0) return "not-ready"
       var targets = product.availablePanelTabTargets()
       return JSON.stringify({kind:review.reviewKind, locale:product.uiLocale, page:product.page,
-        subscriptions:product.nativeView.subscriptions.length, failed:service.nativeSnapshotFailed,
+        subscriptions:product.nativeCatalog.subscriptions.length, failed:service.nativeSnapshotFailed,
         snapshotPresent:service.nativeSnapshot !== null, connected:product.nativeView.connected,
         bootstrap:product.bootstrapRequired, opened:product.opened,
         focusIndex:targets.findIndex(function(t) { return t.activeFocus }),
@@ -163,26 +163,28 @@ ShellRoot {
           || ["running", "unknown", "succeeded"].indexOf(state) < 0) return "refused"
       if (reviewSubscriptions(locale, "populated", width) !== "ready") return "not-ready"
       var service = review.find(product, function(o) { return o.objectName === "omavlessService" })
-      if (service.nativeBatchRequestRunning) return "not-ready"
+      var batch = service && review.find(service, function(o) { return "nativeBatchJob" in o && "ui" in o })
+      if (!batch || batch.nativeBatchRequestRunning) return "not-ready"
       var terminal = state === "succeeded"
-      service.nativeBatchJob = {kind:kind, instanceId:service.nativeSnapshot.instanceId,
+      batch.nativeBatchJob = {kind:kind, instanceId:service.nativeSnapshot.instanceId,
         operationId:"demo-review-operation", revision:service.nativeSnapshot.revision,
         state:terminal ? "succeeded" : "running", acknowledged:true, terminal:terminal,
         completed:terminal ? 2 : 1, total:2, cancellable:!terminal,
         cancelRequested:false, errorCode:""}
-      service.nativeBatchUnknown = state === "unknown"
-      service.nativeBatchErrorCode = ""
+      batch.nativeBatchUnknown = state === "unknown"
+      batch.nativeBatchErrorCode = ""
       if (kind === "providers") product.openSettings()
       review.reviewKind = "batch-" + kind + "-" + state
       return "ready"
     }
     function reviewBatchInspect(): string {
       var service = review.find(product, function(o) { return o.objectName === "omavlessService" })
-      if (!service || review.reviewKind.indexOf("batch-") !== 0) return "not-ready"
+      var batch = service && review.find(service, function(o) { return "nativeBatchJob" in o && "ui" in o })
+      if (!batch || review.reviewKind.indexOf("batch-") !== 0) return "not-ready"
       var targets = product.availablePanelTabTargets()
       return JSON.stringify({kind:review.reviewKind, locale:product.uiLocale, page:product.page,
-        unknown:service.nativeBatchUnknown, errorCode:service.nativeBatchErrorCode,
-        job:service.nativeBatchJob, requestRunning:service.nativeBatchRequestRunning,
+        unknown:batch.nativeBatchUnknown, errorCode:batch.nativeBatchErrorCode,
+        job:batch.nativeBatchJob, requestRunning:batch.nativeBatchRequestRunning,
         connected:product.nativeView.connected, bootstrap:product.bootstrapRequired,
         providerDescription:product.nativeProviderUpdateDescription(),
         focusIndex:targets.findIndex(function(t) { return t.activeFocus }),
@@ -259,7 +261,7 @@ ShellRoot {
       return review.captureCard(slug)
     }
     function inspect(): string {
-      return JSON.stringify({state:product.nativeView.state, profiles:product.nativeView.profiles.length,
+      return JSON.stringify({state:product.nativeView.state, profiles:product.nativeCatalog.profiles.length,
         page:product.page, connected:product.nativeView.connected, opened:product.opened,
         bootstrap:product.bootstrapRequired, releaseCredit:product.releaseCredit})
     }

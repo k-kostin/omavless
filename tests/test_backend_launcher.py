@@ -138,8 +138,15 @@ exit {code}
         self.assertEqual(result.returncode, 71)
         self.assertEqual(self.calls(), ["native:plugin:target"])
         self.assertNotIn("private-token", result.stderr)
+        panel = (LAUNCHER.parent / "plugin/Panel.qml").read_text()
         service = (LAUNCHER.parent / "plugin/Service.qml").read_text()
-        self.assertIn('if [ -x /usr/bin/omavless ]; then exec /usr/bin/omavless plugin watch-removal; fi', service)
+        widget_instance = panel.split('objectName: "omavlessService"', 1)[1].split('settings: root.settings', 1)[0]
+        self.assertIn('Component.onDestruction:', widget_instance)
+        self.assertIn('closeQr()', widget_instance)
+        self.assertIn('if [ -x /usr/bin/omavless ]; then exec /usr/bin/omavless plugin watch-removal; fi', widget_instance)
+        self.assertIn('if (!nativeOwner)\n        Quickshell.execDetached(["bash", backendPath, "watch-plugin-removal"])', widget_instance)
+        self.assertNotIn('watch-removal', service)
+        self.assertNotIn('watch-plugin-removal', service)
 
     def test_native_cleanup_refuses_paths_and_never_evaluates_input(self):
         self.action_native()

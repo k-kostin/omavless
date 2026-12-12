@@ -18,7 +18,6 @@ FocusScope {
   property var startup: ({ enabled: false, target: "last", profileId: "", mode: "rule" })
   property bool routingAvailable: false
   property bool coreReady: false
-  property bool nativeContext: false
   property string applicationStartup: "not_checked"
   property bool busy: false
   property color foreground: Commons.Color.foreground
@@ -132,7 +131,7 @@ FocusScope {
 
           PlainText {
             width: parent.width
-            text: prompt.textFor(prompt.nativeContext ? "native.startup.prompt_help" : "startup_prompt.help")
+            text: prompt.textFor("native.startup.prompt_help")
             color: prompt.dim
             font.family: prompt.fontFamily
             font.pixelSize: Style.font.caption
@@ -150,7 +149,7 @@ FocusScope {
           }
 
           PlainText {
-            visible: prompt.nativeContext && prompt.enabledChoice && prompt.applicationStartup !== "on"
+            visible: prompt.enabledChoice && prompt.applicationStartup !== "on"
             width: parent.width
             text: prompt.textFor(prompt.applicationStartup === "off"
               ? "native.startup.app_required_off" : "native.startup.app_required_check")

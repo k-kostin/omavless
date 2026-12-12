@@ -62,7 +62,7 @@ test('Open app is fixed below profile actions, not a Settings or profile mutatio
   const dock = panel.slice(panel.indexOf('id: nativeProfileActions\n'), panel.indexOf('id: nativeAppFooter\n'));
   const footer = panel.slice(panel.indexOf('id: nativeAppFooter\n'), panel.indexOf('      AdvancedDiagnostics {'));
   assert(dock.includes('anchors.bottom: nativeAppFooter.visible ? nativeAppFooter.top : parent.bottom'));
-  assert(footer.includes('visible: !root.bootstrapRequired && vless.nativeOwner && root.page === "main"'));
+  assert(footer.includes('visible: !root.bootstrapRequired && root.page === "main"'));
   assert(footer.includes('anchors.bottom: parent.bottom'));
   assert(footer.includes('text: root.textFor("native.app.open")'));
   assert(footer.includes('enabled: root.runtimePanelState === "" && vless.nativeAppAvailable && !vless.nativeAppChecking && !vless.nativeAppOpening'));

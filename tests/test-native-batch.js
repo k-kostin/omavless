@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: MIT
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../plugin/NativeBatchOperations.qml'),'utf8');
 const parser=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../plugin/NativeSnapshot.js'),'utf8'),parser);
 const frame=(result,revision=4)=>JSON.stringify({api:'omavless.control',version:1,id:'test',ok:true,revision,result});
 const operation=(job,patch={})=>({instanceId:job.instanceId,operationId:job.operationId,method:job.kind==='subscriptions'?'subscriptions.refresh_all':job.kind==='probe'?'subscriptions.probe':'routing.refresh_providers',state:'running',baseRevision:4,outcomeRevision:null,progress:{completed:0,total:2},cancelRequested:false,cancellable:true,error:null,...patch});
 const subscription='10000000-0000-4000-8000-000000000001',profile='20000000-0000-4000-8000-000000000001';
+const receipt=(kind,operationId='original-job')=>({kind,instanceId:'instance',operationId,revision:4});
 function context(){
  const c=vm.createContext({NativeSnapshot:parser,nativeOwner:true,nativeCanAct:true,nativeFactsCurrent:true,nativeSnapshot:{instanceId:'instance',revision:4,subscriptions:[{id:subscription}],profiles:[{id:profile,subscriptionId:subscription,missing:false}]},nativePending:null,
- profileProbes:{},subscriptionProbeTimes:{},_nativeProbeCacheFence:null,profiles:[],
+ nativeOutcomeUnknown:false,profileProbes:Object.create(null),subscriptionProbeTimes:Object.create(null),_nativeProbeCacheFence:null,
  nativeBatchJob:null,nativeBatchUnknown:false,nativeBatchErrorCode:'',_nativeBatchProcess:null,_nativeBatchFailures:0,_nativeBatchPolls:0,_nativeOperationSerial:0,
  backendPath:'/synthetic/backend.sh',nativeBatchComponent:{createObject:(_,p)=>({...p,running:false})},nativeBatchPoll:{running:false,interval:2000,start(){this.running=true},stop(){this.running=false}},
  refreshes:0,diagnosticsPageVisible:false});
  Object.defineProperty(c,'nativeBatchBusy',{get(){return c.nativeBatchJob!==null&&!c.nativeBatchJob.terminal}});
  Object.defineProperty(c,'nativeBatchRequestRunning',{get(){return c._nativeBatchProcess!==null}});
  Object.defineProperty(c,'nativeBatchAbandonable',{get(){return c.nativeBatchUnknown&&c.nativeBatchJob!==null&&!c.nativeBatchJob.terminal&&!c.nativeBatchRequestRunning&&c.nativeFactsCurrent&&c.nativeSnapshot.instanceId!==c.nativeBatchJob.instanceId}});
- c.refreshAfterChange=()=>c.refreshes++;
- for(const name of ['startNativeBatch','runNativeBatchRequest','finishNativeBatchRequest','finishNativeProbeResults','clearProbeResults','nativeBatchPublicError','retryNativeBatch','cancelNativeBatch','dismissNativeBatch','abandonNativeBatch','refreshAllSubscriptions','refreshRuleProviders']){
+ c.settled=()=>c.refreshes++;
+ c.nextSerial=()=>++c._nativeOperationSerial;
+ for(const name of ['canStartBatch','startNativeBatch','runNativeBatchRequest','finishNativeBatchRequest','finishNativeProbeResults','clearProbeResults','nativeBatchPublicError','retryNativeBatch','cancelNativeBatch','dismissNativeBatch','abandonNativeBatch']){
   const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;assert(start>=0);vm.runInContext(source.slice(start,end),c);
  }c.root=c;return c;
 }
 function reply(c,result,code=0,kind){const req=c._nativeBatchProcess;c._nativeBatchProcess=null;c.finishNativeBatchRequest(kind||req.requestKind,req.operation,code,result)}
 let count=0;function test(name,f){try{f();count++}catch(e){e.message=name+': '+e.message;throw e}}
 test('batch exposes only terminal original import summaries and closed failure reasons',()=>{
-  const job={kind:'subscriptions',instanceId:'instance',operationId:'batch-reasons',revision:4};
+  const job=receipt('subscriptions');
   const summary={accepted:2,duplicates:1,skipped:1,skipReasons:{duplicate:1,unsupported_transport:1}};
   const terminal=operation(job,{state:'succeeded',outcomeRevision:5,progress:{completed:2,total:2},cancellable:false,importSummary:summary});
   assert(parser.parseOperation(frame({operation:terminal},5),job,'get').importSummary);
@@ -33,28 +35,50 @@ test('batch exposes only terminal original import summaries and closed failure r
   assert(!JSON.stringify(result).includes('private-sentinel'));
   assert.equal(parser.parseOperation(frame({operation:{...failed,importSummary:summary}}),job,'get'),null);
 });
-test('legacy measurements cannot enter native cache across ownership changes',()=>{
- const c=context(); c.profileProbes={sentinel:{reachable:true,latencyMs:1}};
- for(const name of ['applyProbeEvent','applyProbeResults']){
-  const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;
-  vm.runInContext(source.slice(start,end),c);
+test('cold refresh refuses dispatch and legacy probe replies cannot populate native results',()=>{
+ const cold=context();cold.nativeOwner=false;cold.nativeCanAct=false;cold.nativeFactsCurrent=false;cold.nativeSnapshot=null;
+ assert.equal(cold.startNativeBatch('subscriptions'),false);assert.equal(cold.startNativeBatch('probe',subscription),false);
+ assert.equal(cold.nativeBatchJob,null);assert.equal(cold._nativeBatchProcess,null);
+ for(const invalidate of [c=>c.nativeSnapshot=null,c=>c.nativeOutcomeUnknown=true]) {
+  const stale=context();invalidate(stale);
+  assert.equal(stale.startNativeBatch('subscriptions'),false);
+  assert.equal(stale.nativeBatchJob,null);assert.equal(stale._nativeBatchProcess,null);
  }
- const before=JSON.stringify(c.profileProbes);
- assert.equal(c.applyProbeEvent('{}',subscription),false);assert.equal(c.applyProbeResults('{}',subscription),null);
- assert.equal(JSON.stringify(c.profileProbes),before);
- assert(source.includes('onNativeOwnerChanged: {\n    clearNativeSubscriptionUsage()\n    clearProbeResults("")\n    _nativeProbeCacheFence = null'));
- assert(source.includes('root._probeName = ""\n      if (root.nativeOwner) return'));
+
+ const c=context();assert(c.startNativeBatch('probe',subscription));
+ reply(c,frame({operation:operation(c.nativeBatchJob,{state:'succeeded',outcomeRevision:4,progress:{completed:1,total:1},cancellable:false})}));
+ const legacy={version:1,subscriptionId:subscription,results:[{id:profile,resolved:true,reachable:true,latencyMs:5}]};
+ reply(c,JSON.stringify(legacy));assert(c.nativeBatchUnknown);assert.equal(Object.keys(c.profileProbes).length,0);
+ assert.equal(Object.keys(c.subscriptionProbeTimes).length,0);
+ assert(source.includes('onNativeOwnerChanged: {\n    clearProbeResults("")\n    _nativeProbeCacheFence = null'));
+});
+test('probe cache accepts a bounded record ID as a key and clears only the selected subscription',()=>{
+ const c=context(), special='__proto__', other='other-profile', otherSubscription='other-subscription';
+ c.nativeSnapshot.profiles=[
+  {id:special,subscriptionId:subscription,missing:false},
+  {id:other,subscriptionId:otherSubscription,missing:false}
+ ];
+ c.profileProbes[other]={resolved:true,reachable:true,latencyMs:20};
+ c.subscriptionProbeTimes[otherSubscription]=10;
+ assert(c.startNativeBatch('probe',subscription));
+ reply(c,frame({operation:operation(c.nativeBatchJob,{state:'succeeded',outcomeRevision:4,progress:{completed:1,total:1},cancellable:false})}));
+ reply(c,frame({version:1,subscriptionId:subscription,results:[{id:special,resolved:true,reachable:true,latencyMs:5}]}));
+ assert.equal(Object.getPrototypeOf(c.profileProbes),null);
+ assert.equal(c.profileProbes[special].latencyMs,5);
+ c.clearProbeResults(subscription);
+ assert.equal(c.profileProbes[special],undefined);assert.equal(c.profileProbes[other].latencyMs,20);
+ assert.equal(c.subscriptionProbeTimes[subscription],undefined);assert.equal(c.subscriptionProbeTimes[otherSubscription],10);
 });
 test('exact start/get/cancel projection schema with method bounds',()=>{
  for(const kind of ['subscriptions','providers']){
-  const c=context();c.startNativeBatch(kind);const o=operation(c.nativeBatchJob);assert(parser.parseOperation(frame({operation:o}),c.nativeBatchJob,'start'));
-  assert(parser.parseOperation(frame({accepted:false,operation:o}),c.nativeBatchJob,'cancel'));
+  const job=receipt(kind),o=operation(job);assert(parser.parseOperation(frame({operation:o}),job,'start'));
+  assert(parser.parseOperation(frame({accepted:false,operation:o}),job,'cancel'));
   for(const patch of [{extra:1},{operationId:'other'},{instanceId:'other'},{method:'arbitrary'},{baseRevision:3},{progress:{completed:3,total:2}},{progress:{completed:0,total:kind==='subscriptions'?65:257}},{state:'guess'},{outcomeRevision:4}])
-   assert.equal(parser.parseOperation(frame({operation:{...o,...patch}}),c.nativeBatchJob,'get'),null);
+   assert.equal(parser.parseOperation(frame({operation:{...o,...patch}}),job,'get'),null);
  }
 });
 test('terminal invariants and error message never retained',()=>{
- const c=context();c.startNativeBatch('subscriptions');const job=c.nativeBatchJob;
+ const job=receipt('subscriptions');
  const succeeded=operation(job,{state:'succeeded',outcomeRevision:5,progress:{completed:2,total:2},cancellable:false});
  assert.equal(parser.parseOperation(frame({operation:succeeded},5),job,'get').terminal,true);
  for(const patch of [{outcomeRevision:4},{cancellable:true},{progress:{completed:1,total:2}},{error:{code:'conflict',message:'private-secret',retryable:false}}])assert.equal(parser.parseOperation(frame({operation:{...succeeded,...patch}},5),job,'get'),null);
@@ -78,27 +102,11 @@ test('first proven start rejection releases slot without exposing error text',()
  const c=context();c.startNativeBatch('subscriptions');reply(c,JSON.stringify({api:'omavless.control',version:1,id:'test',ok:false,revision:4,error:{code:'busy',message:'private-token',retryable:true}}),1);
  assert(c.nativeBatchJob.terminal);assert.equal(c.nativeBatchJob.errorCode,'busy');assert(!JSON.stringify(c.nativeBatchJob).includes('private-token'));assert(c.dismissNativeBatch());
 });
-test('one subscription uses cancellable selected job without occupying urgent action',()=>{
- const c=context();assert(c.startNativeBatch('subscriptions',subscription));
- assert.equal(c.nativePending,null);
- assert.equal(c._nativeBatchProcess.command[2],'native-startup-capabilities');
- // Shared with the real product runtime socket test, including importBundle.
- reply(c,frame(require('./fixtures/native_product_capabilities.json')));
- assert.equal(c._nativeBatchProcess.command[2],'native-subscriptions-refresh-selected');
- assert.deepEqual(Array.from(c._nativeBatchProcess.command.slice(3)),
-   ['instance',c.nativeBatchJob.operationId,subscription,'4']);
- const selected=operation(c.nativeBatchJob,{method:'subscriptions.refresh_selected',progress:{completed:0,total:1}});
- reply(c,frame({operation:selected}));assert(c.nativeBatchJob.acknowledged);
- assert.equal(parser.parseOperation(frame({operation:{...selected,method:'subscriptions.refresh_all'}}),c.nativeBatchJob,'get'),null);
- assert(c.cancelNativeBatch());assert.equal(c._nativeBatchProcess.command[2],'native-operation-cancel');
- reply(c,frame({accepted:true,operation:{...selected,cancelRequested:true}}));
- assert.equal(c.nativePending,null);assert(c.nativeBatchJob.cancelRequested);
- const invalid=context();assert.equal(invalid.startNativeBatch('subscriptions','missing'),false);
- const old=context();assert(old.startNativeBatch('subscriptions',subscription));
- reply(old,frame({runtimeOwnership:true,mutations:true,methods:['subscriptions.refresh_all']}));
- assert(old.nativeBatchJob.terminal);assert.equal(old.nativeBatchUnknown,false);
- assert.equal(old.nativeBatchJob.errorCode,'capability_unavailable');assert.equal(old._nativeBatchProcess,null);
- assert.equal(old.nativePending,null);
+test('selected replies are pinned to the selected method',()=>{
+ const job={...receipt('subscriptions'),subscriptionId:subscription};
+ const selected=operation(job,{method:'subscriptions.refresh_selected',progress:{completed:0,total:1}});
+ assert(parser.parseOperation(frame({operation:selected}),job,'start'));
+ assert.equal(parser.parseOperation(frame({operation:{...selected,method:'subscriptions.refresh_all'}}),job,'get'),null);
 });
 test('successful admission polls, cancellation uses same id, terminal refreshes once',()=>{
  const c=context();c.startNativeBatch('subscriptions');reply(c,frame({operation:operation(c.nativeBatchJob)}));assert.equal(c.nativeBatchPoll.interval,2000);assert(c.nativeBatchPoll.running);
@@ -117,8 +125,8 @@ test('poll failures bounded backoff then explicit retry, restart cannot retarget
 test('closing UI does not cancel daemon job, bounded process watchdog present',()=>{
  assert(source.includes('Timer { interval: 15000; running: process.running; onTriggered: process.running = false }'));
  assert(source.includes('_nativeBatchPolls >= 300'));
- const c=context();assert(c.refreshAllSubscriptions());reply(c,frame({operation:operation(c.nativeBatchJob)}));c.nativeRoutingToolsVisible=false;assert(c.nativeBatchBusy);assert(c.nativeBatchPoll.running);
- const d=context();assert(d.refreshRuleProviders());assert.equal(d.nativeBatchJob.kind,'providers');
+ const c=context();assert(c.startNativeBatch('subscriptions'));reply(c,frame({operation:operation(c.nativeBatchJob)}));c.nativeRoutingToolsVisible=false;assert(c.nativeBatchBusy);assert(c.nativeBatchPoll.running);
+ const d=context();assert(d.startNativeBatch('providers'));assert.equal(d.nativeBatchJob.kind,'providers');
 });
 test('poll limit preserves the original unknown operation without a capability error',()=>{
  for(const kind of ['subscriptions','providers']){
@@ -145,7 +153,7 @@ test('terminal response at the poll limit still settles the original operation',
  assert.equal(c.refreshes,1);assert(c.dismissNativeBatch());
 });
 test('known progress and cancellation cannot regress',()=>{
- const c=context();c.startNativeBatch('subscriptions');const job={...c.nativeBatchJob,acknowledged:true,state:'running',completed:1,total:2,cancelRequested:true};
+ const job={...receipt('subscriptions'),acknowledged:true,state:'running',completed:1,total:2,cancelRequested:true};
  for(const patch of [{progress:{completed:0,total:2},cancelRequested:true},{progress:{completed:1,total:1},cancelRequested:true},{progress:{completed:1,total:2},cancelRequested:false}])
   assert.equal(parser.parseOperation(frame({operation:operation(job,patch)}),job,'get'),null);
 });

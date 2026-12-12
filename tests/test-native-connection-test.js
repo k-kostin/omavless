@@ -8,15 +8,13 @@ assert.equal(parse(frame).https,true);assert.equal(parse(frame).elapsedMs,50);
 for(const change of [f=>f.result.observedIp='secret-token',f=>f.result.raw='secret-token',f=>f.result.scope='tun_verified',f=>f.result.elapsedMs=3001,f=>f.revision++,f=>f.result.instanceId='other',f=>f.result.https=false]){const f=structuredClone(frame);change(f);assert.equal(parse(f),null);}
 const failed=structuredClone(frame);Object.assign(failed.result,{https:false,observedIp:null,code:'request_failed'});assert.equal(parse(failed).https,false);
 assert.equal(p.connectionTest('secret-token',context),null);assert.equal(p.connectionTest(' '.repeat(2049),context),null);
-const source=fs.readFileSync(__dirname+'/../plugin/Service.qml','utf8');
-// Execute the retained production Python-era QML parser as the reference for
-// well-formed provider responses; Rust deliberately rejects malformed IPv6.
-const legacy=vm.createContext({});
-const oldStart=source.indexOf('  function parsePublicIp('),oldEnd=source.indexOf('\n  }',oldStart)+4;
-vm.runInContext(source.slice(oldStart,oldEnd),legacy);
-for(const raw of ['203.0.113.7\n','2001:db8::7\n']) assert(legacy.parsePublicIp(raw));
-for(const raw of ['secret-token','999.1.1.1','<b>1.2.3.4</b>']) assert.equal(legacy.parsePublicIp(raw),'');
-assert(source.includes('https://checkip.amazonaws.com https://api.ipify.org'));
+const source=fs.readFileSync(__dirname+'/../plugin/NativeDiagnostics.qml','utf8');
+const ipv6=structuredClone(frame);ipv6.result.observedIp='2001:db8::7';
+assert.equal(parse(ipv6).observedIp,'2001:db8::7');
+// The Rust collector validates address semantics before this renderer sees
+// the reply. The UI also rejects unexpected markup and private raw text.
+const markup=structuredClone(frame);markup.result.observedIp='<b>1.2.3.4</b>';
+assert.equal(parse(markup),null);
 const c=vm.createContext({NativeSnapshot:p,panelVisible:true,nativeCanAct:true,nativeSnapshot:{instanceId:'instance',revision:7},nativeTestGeneration:1,nativeTestResult:null,nativeTestStatus:'loading'});
 for(const name of ['clearNativeTest','finishNativeConnectionTest']){const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;vm.runInContext(source.slice(start,end),c);}
 c.finishNativeConnectionTest(context,0,JSON.stringify(frame));assert.equal(c.nativeTestStatus,'ok');

@@ -3,8 +3,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const source=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8');
 const calls=[];
 const c=vm.createContext({nativeSelectedProfile:'selected',nativePowerProfileId:'last',nativePendingPowerTarget:null,
-  nativeTransitionKind:'',coreComponentMissing:false,opened:true,nativeView:{connected:false,state:'disconnected',lastProfileId:'last',mode:'rule',
-  profiles:[{id:'selected',name:'Editor selection',missing:false},{id:'last',name:'Last profile',missing:false}]},
+  nativeTransitionKind:'',coreComponentMissing:false,opened:true,nativeView:{connected:false,state:'disconnected',lastProfileId:'last',mode:'rule'},
+  nativeCatalog:{profiles:[{id:'selected',name:'Editor selection',missing:false},{id:'last',name:'Last profile',missing:false}]},
   vless:{nativeOwner:true,nativeCanAct:true,nativeCanStop:true,nativeSnapshot:{instanceId:'owner',revision:2},
     requestNativeAction:(...args)=>{calls.push(args);return true},toggle:()=>{throw Error('legacy toggle')},disconnectAll:()=>{throw Error('legacy disconnect')}}});
 c.root=c;
@@ -31,8 +31,8 @@ c.nativeView.connected=false;c.nativeView.state='unavailable';assert.equal(c.tog
 assert.equal(c.down(),'ok');assert.deepEqual(calls.pop(),['disconnect','','']);
 c.vless.nativeCanAct=false;assert.equal(c.toggle(),'error: native action unavailable');assert.equal(calls.length,0);
 c.vless.requestNativeAction=()=>false;assert.equal(c.down(),'error: native action unavailable');
-c.vless.nativeOwner=false;c.vless.toggle=()=>true;c.vless.disconnectAll=()=>true;
-assert.equal(c.toggle(),'ok');assert.equal(c.down(),'ok');
+c.vless.nativeOwner=false;
+assert.equal(c.toggle(),'error: native action unavailable');assert.equal(c.down(),'error: native action unavailable');
 console.log('native IPC controls: profile identity, cold confirmation and recovery passed');
 
 // Exercise the actual bar, text key, IPC and visible Stop entry points.
@@ -80,15 +80,15 @@ let opens=0;c.open=()=>{opens++};calls.length=0;stopPaths[1]();
 assert.equal(opens,1);assert.deepEqual(calls,[]);
 console.log('native observed Stop: 8 exact shared dispatches, 4 explicit fallback dispatches, 34 refusals and Off bar open passed');
 
-const service=fs.readFileSync(__dirname+'/../plugin/Service.qml','utf8');
+const profiles=fs.readFileSync(__dirname+'/../plugin/NativeProfiles.qml','utf8');
 const s=vm.createContext({nativeOwner:true,nativeCanAct:true,nativeSnapshot:{profiles:[
   {id:'record-a',name:'Example',favorite:true,subscriptionId:''},
   {id:'record-b',name:'Duplicate',favorite:false,subscriptionId:'subscription-a'},
   {id:'record-c',name:'Duplicate',favorite:false,subscriptionId:'subscription-a'}]},
   profiles:[],findByUuid:()=>{throw Error('legacy lookup')},findByName:()=>{throw Error('legacy lookup')}});
 for(const name of ['resolveTarget','countByName']) {
-  const start=service.indexOf('  function '+name+'('),end=service.indexOf('\n  }',start)+4;
-  assert(start>=0);vm.runInContext(service.slice(start,end),s);
+  const start=profiles.indexOf('  function '+name+'('),end=profiles.indexOf('\n  }',start)+4;
+  assert(start>=0);vm.runInContext(profiles.slice(start,end),s);
 }
 assert.equal(s.resolveTarget('record-a').profile.name,'Example');
 assert.equal(s.resolveTarget('Example').profile.uuid,'record-a');
@@ -102,12 +102,12 @@ assert.equal(s.resolveTarget('x'.repeat(161)).profile,null);
 s.nativeCanAct=false;assert.equal(s.resolveTarget('record-a').profile,null);
 s.nativeCanAct=true;s.nativeSnapshot=null;assert.equal(s.resolveTarget('record-a').profile,null);
 s.nativeOwner=false;s.findByUuid=value=>value==='legacy'?{uuid:value}:null;
-assert.equal(s.resolveTarget('legacy').profile.uuid,'legacy');
+assert.equal(s.resolveTarget('legacy').profile,null);
 console.log('native IPC profile resolution: 10 checks passed');
 
 {
   const c=vm.createContext({vless:{nativeOwner:true,resolveTarget:()=>({profile:{uuid:'exact',name:'Original'}}),
-    countByName:()=>0,editConfig:()=>false,renameConfig:()=>false,showQr:()=> 'error.busy',
+    countByName:()=>0,startNativeEditor:()=>false,requestNativeProfileAction:()=>false,showNativeQr:()=> 'error.busy',
     get actionRejection(){throw Error('legacy rejection read');}}, textFor:key=>key});
   c.root=c;
   for (const name of ['edit','rename','qr']) {
@@ -117,9 +117,9 @@ console.log('native IPC profile resolution: 10 checks passed');
   assert.equal(c.edit('exact'),'error: native editor unavailable');
   assert.equal(c.rename('exact','Updated'),'error: native rename unavailable');
   assert.equal(c.qr('exact'),'error: error.busy');
-  c.vless.editConfig=(profile)=>profile.uuid==='exact';
-  c.vless.renameConfig=(profile,name)=>profile.uuid==='exact'&&name==='Updated';
-  c.vless.showQr=(profile)=>profile.uuid==='exact'?'':'error.not_found';
+  c.vless.startNativeEditor=profile=>profile.uuid==='exact';
+  c.vless.requestNativeProfileAction=(action,id,name)=>action==='profile-rename'&&id==='exact'&&name==='Updated';
+  c.vless.showNativeQr=profile=>profile.uuid==='exact'?'':'error.not_found';
   assert.equal(c.edit('exact'),'ok');
   assert.equal(c.rename('exact','Updated'),'ok');
   assert.equal(c.qr('exact'),'ok');

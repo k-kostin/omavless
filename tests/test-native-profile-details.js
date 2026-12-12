@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const parser=vm.createContext({});vm.runInContext(fs.readFileSync(__dirname+'/../plugin/NativeSnapshot.js','utf8'),parser);
-const source=fs.readFileSync(__dirname+'/../plugin/Service.qml','utf8');
+const source=fs.readFileSync(__dirname+'/../plugin/NativeProfiles.qml','utf8');
 const details=()=>({version:1,name:'Synthetic',protocol:'vless',server:'server.invalid:443',transport:'tcp',security:'tls',sni:'tls.invalid'});
 const frame=(d=details(),revision=7)=>JSON.stringify({api:'omavless.control',version:1,id:'details',ok:true,revision,result:d});
 let count=0;function test(name,fn){try{fn();count++}catch(e){e.message=name+': '+e.message;throw e}}
@@ -17,7 +17,7 @@ test('unknown fields and oversized/private replies fail closed',()=>{
  for(const [key,value]of[['uri','private-token'],['uuid','private-token'],['password','private-token'],['address','private-token'],['name','x'.repeat(81)],['server','x'.repeat(260)],['protocol','private-token'],['sni','x'.repeat(254)]]){const d=details();d[key]=value;assert.equal(parser.parseProfileDetails(frame(d),7),null)}
  assert.equal(parser.parseProfileDetails(frame(),8),null);assert.equal(parser.parseProfileDetails('private-token',7),null);assert.equal(parser.parseProfileDetails('x'.repeat(16385),7),null);
 });
-function context(){const c=vm.createContext({NativeSnapshot:parser,nativeCanAct:true,nativeDetailsProfileId:'one',nativeSnapshot:{instanceId:'instance',revision:7,profiles:[{id:'one'},{id:'two'}]},nativeProfileDetails:null,nativeProfileDetailsStatus:'',_nativeDetailsRead:null,_nativeDetailsGeneration:0,_nativeDetailsContext:null,backendPath:'/synthetic/backend.sh',nativeProfileDetailsComponent:{createObject:(_,p)=>({...p,destroy(){this.destroyed=true}})}});c.root=c;for(const name of ['clearNativeProfileDetails','nativeProfileDetailsCurrent','refreshNativeProfileDetails','finishNativeProfileDetails']){const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;vm.runInContext(source.slice(start,end),c)}return c;}
+function context(){const c=vm.createContext({NativeSnapshot:parser,nativeCanAct:true,nativeDetailsProfileId:'one',nativeSnapshot:{instanceId:'instance',revision:7,profiles:[{id:'one'},{id:'two'}]},nativeProfileDetails:null,nativeProfileDetailsStatus:'',_nativeDetailsRead:null,_nativeDetailsGeneration:0,_nativeDetailsContext:null,backendPath:'/synthetic/backend.sh',nativeProfileDetailsComponent:{createObject:(_,p)=>({...p,destroy(){this.destroyed=true}})}});c.root=c;c.profileActions=c;for(const name of ['clearNativeProfileDetails','nativeProfileDetailsCurrent','refreshNativeProfileDetails','finishNativeProfileDetails']){const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;vm.runInContext(source.slice(start,end),c)}return c;}
 test('exact selected record request and disposable result',()=>{const c=context();assert(c.refreshNativeProfileDetails());const p=c._nativeDetailsRead;assert.equal(p.command.join('|'),'bash|/synthetic/backend.sh|native-profile-details|one');c.finishNativeProfileDetails(p,0,frame());assert.equal(c.nativeProfileDetails.server,'server.invalid:443');assert(p.destroyed)});
 test('stale selection revision instance admission and deleted record never display reply',()=>{
  for(const change of [c=>c.nativeDetailsProfileId='',c=>c.nativeDetailsProfileId='two',c=>c.nativeSnapshot.revision++,c=>c.nativeSnapshot.instanceId='new',c=>c.nativeCanAct=false,c=>c.nativeSnapshot.profiles=[]]){const c=context();c.refreshNativeProfileDetails();const p=c._nativeDetailsRead;change(c);c.finishNativeProfileDetails(p,0,frame());assert.equal(c.nativeProfileDetails,null);assert(p.destroyed)}
@@ -45,7 +45,7 @@ test('UI explicit expansion reuses old grid and clears on page change', () => {
     assert(panel.includes('onClicked: root.toggleNativeProfileDetails()'));
     assert(panel.includes('DetailPair { label: root.textFor("metric.server"); value: vless.nativeProfileDetails'));
     const component = source.slice(source.indexOf('id: nativeProfileDetailsComponent'),
-                                   source.indexOf('id: nativeQrRenderComponent'));
+                                   source.length);
     assert(component.includes('property Timer watchdog: Timer'));
     assert(!component.includes('console.'));
 });

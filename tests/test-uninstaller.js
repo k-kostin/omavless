@@ -300,8 +300,10 @@ userTest('cancelled UTF-8 widget removal retains checkout',{},[
 // native command, shell IPC, notification or QML process is started. Coupled
 // with the final-phase tests below this proves why package-before-widget order
 // skips the observer, without pretending that enabled-QML VM unload was tested.
-const qml=fs.readFileSync(path.join(__dirname,'../plugin/Service.qml'),'utf8');
-const guardMatch=qml.match(/execDetached\(\["\/bin\/sh", "-c", ("if \[ -x \/usr\/bin\/omavless[^\n]+?")\]\)/);
+const qml=fs.readFileSync(path.join(__dirname,'../plugin/Panel.qml'),'utf8');
+const widget=qml.match(/objectName: "omavlessService"\s+Component\.onDestruction: \{([\s\S]*?)\n    \}/);
+assert(widget,'destructor of the Service instance installed by the widget');
+const guardMatch=widget[1].match(/execDetached\(\["\/bin\/sh", "-c", ("if \[ -x \/usr\/bin\/omavless[^\n]+?")\]\)/);
 assert(guardMatch,'fixed native removal wrapper');
 const nativeGuard=JSON.parse(guardMatch[1]);
 assert.equal(nativeGuard,'if [ -x /usr/bin/omavless ]; then exec /usr/bin/omavless plugin watch-removal; fi',

@@ -32,7 +32,9 @@ const root = path.join(__dirname, '..');
   assert.equal(projected.state, 'disconnected');
   assert.equal(projected.connected, false);
   assert.equal(projected.activeId, '');
-  assert.equal(projected.profiles.length, 5);
+  const catalog = presentation.catalog(snapshot);
+  assert.equal(catalog.profiles.length, 5);
+  assert.equal(catalog.subscriptions.length, 1);
   assert.deepEqual(Array.from(snapshot.profiles, p => p.name), [
     'Netherlands · Amsterdam', 'Germany · Frankfurt', 'Finland · Helsinki',
     'Sweden · Stockholm', 'France · Paris']);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+const {bindNativeTransport,transportExited}=require('./native-action-transport-fixture.js');
 // Actual QML JS boundary; synthetic data only, no socket or private store.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -184,18 +185,27 @@ function serviceHarness() {
     nativeRefusalVerificationTimeout:{stop(){},restart(){}},nativeRefusalVerification:null,
     nativeActionProcess:{command:[],running:false},nativeStopProcess:{command:[],running:false},nativeStopAttempt:null,
     profiles:[{id:'legacy-profile',active:false}]});
+  bindNativeTransport(context,source);
   for(const name of ['nativeActionRunning','nativeFactsCurrent','nativeCanAct','nativeCanStop','nativeCanTargetedStop']) {
     const match=source.match(new RegExp('readonly property bool '+name+': ([\\s\\S]*?)(?=\\n  (?:readonly )?property|\\n  function)'));
     assert(match,name);
     vm.runInContext('Object.defineProperty(this,"'+name+'",{get:function(){return ('+match[1].trim()+');}});',context);
   }
   for(const name of ['requestNativeAction','requestNativeTargetedStop','finishNativeTargetedStop',
-    'beginNativeProfileLifecycleTransition','requestNativeProfileAction','isValidName','reconcileNativeAction','acceptRefreshedNativeState']) {
+    'beginNativeProfileLifecycleTransition','submitCatalogAction','isValidName','reconcileNativeAction','acceptRefreshedNativeState']) {
     const start=source.indexOf('  function '+name+'(');
     const end=source.indexOf('\n  }',start)+4;
     assert(start>=0 && end>start,name);
     vm.runInContext(source.slice(start,end),context);
   }
+  for(const [file,name] of [['NativeProfiles','requestNativeProfileAction'],['NativeSubscriptions','clearCodeWithoutDraft']]) {
+    const module=fs.readFileSync(path.join(__dirname,'../plugin/'+file+'.qml'),'utf8');
+    const start=module.indexOf('  function '+name+'('),end=module.indexOf('\n  }',start)+4;
+    assert(start>=0,name);
+    vm.runInContext(module.slice(start,end),context);
+  }
+  context.submit=context.submitCatalogAction;
+  context.subscriptionActions=context;
   return context;
 }
 test('actual Service actions are pending, do not optimistically change state, and reject doubleclick', () => {
@@ -204,13 +214,13 @@ test('actual Service actions are pending, do not optimistically change state, an
     assert.equal(c.requestNativeAction(action,'profile-one','global'),true);
     assert.equal(c.nativeActionProcess.running,true);
     assert.equal(c.nativePending.action,action);
-    assert.equal(c.nativePending.instanceId,'instance-one');
-    assert.equal(c.nativePending.revision,4);
+    assert.equal(c.actionTransport.request.instanceId,'instance-one');
+    assert.equal(c.actionTransport.request.revision,4);
     assert.equal(c.nativeActionProcess.command[2],'native-'+action);
     assert.equal(c.nativeActionProcess.command[5],c.nativePending.operationId);
     assert.equal(c.requestNativeAction('disconnect','',''),action === 'connect');
     assert.equal(c.requestNativeAction('disconnect','',''),false);
-    c.nativeActionProcess.running=false;
+    transportExited(c);
     assert.equal(c.requestNativeAction('disconnect','',''),false); // Pending persists after transport ends.
     assert.equal(JSON.stringify([c.nativeSnapshot,c.nativeObservation,c.profiles]),before);
   }
@@ -219,13 +229,13 @@ test('actual Service sends addressed Stop separately and keeps original command 
   for(const state of ['accepted','unknown','refused']) {
     const c=serviceHarness();
     assert(c.requestNativeAction('connect','profile-one','rule'));
-    const original=c.nativePending, originalCommand=JSON.stringify(c.nativeActionProcess.command);
+    const original=c.nativePending, receipt=c.actionTransport.request, originalCommand=JSON.stringify(c.nativeActionProcess.command);
     assert.equal(c.nativeCanStop,false);
     assert.equal(c.nativeCanTargetedStop,true);
     assert(c.requestNativeAction('disconnect','',''));
     const q=c.nativeStopAttempt;
     assert.deepEqual(Array.from(c.nativeStopProcess.command.slice(2)),[
-      'native-disconnect',original.instanceId,String(original.revision),q.operationId,original.operationId]);
+      'native-disconnect',receipt.instanceId,String(receipt.revision),q.operationId,original.operationId]);
     assert.equal(c.nativePending,original);
     assert.equal(JSON.stringify(c.nativeActionProcess.command),originalCommand);
     assert.equal(c.requestNativeAction('disconnect','',''),false);
@@ -239,7 +249,7 @@ test('actual Service sends addressed Stop separately and keeps original command 
     assert.equal(c.nativeStopAttempt.state,state);
     assert.equal(c.nativePending,original);
     assert.equal(c.nativeCanTargetedStop,state === 'refused');
-    c.nativeActionProcess.running=false;
+    transportExited(c);
     c.nativeOutcomeUnknown=true;
     assert.equal(c.nativeCanTargetedStop,false);
     assert.equal(c.reconcileNativeAction(),state === 'accepted');
@@ -267,6 +277,15 @@ test('panel keyboard toggle and explicit button share the original Connect targe
   assert.match(panel,/t === "t" \|\| t === "T"\) root.nativeToggleConnection\(\)/);
   assert.match(panel,/function down\(\): string \{[\s\S]*?vless.requestNativeAction\("disconnect", "", ""\)/);
 });
+test('preparation failure releases the reserved action without starting its process', () => {
+  const c=serviceHarness();
+  c.subscriptionActions={clearCodeWithoutDraft(){throw Error('synthetic preparation failure')}};
+  assert.equal(c.requestNativeAction('connect','profile-one','rule'),false);
+  assert.equal(c.nativePending,null);assert.equal(c.actionTransport.request,null);
+  assert.equal(c.nativeActionProcess.running,false);assert.equal(c.nativeActionCode,'internal_error');
+  c.subscriptionActions=c;
+  assert(c.requestNativeAction('connect','profile-one','rule'));
+});
 test('actual Service refuses unsupported, missing or stale action admission', () => {
   for(const [action,profile,mode] of [['raw','profile-one','rule'],['connect','unknown','rule'],
     ['connect','profile-missing','rule'],['mode','','invalid']]) {
@@ -289,12 +308,12 @@ test('a retained cancellable subscription job does not occupy urgent Disconnect'
 });
 test('actual Service unknown-outcome retry preserves the entire original command identity', () => {
   const c=serviceHarness();assert.equal(c.requestNativeAction('connect','profile-one','global'),true);
-  const pendingBefore=JSON.stringify(c.nativePending), commandBefore=JSON.stringify(c.nativeActionProcess.command);
+  const pendingBefore=JSON.stringify(c.actionTransport.request), commandBefore=JSON.stringify(c.nativeActionProcess.command);
   assert.equal(c.reconcileNativeAction(),false); // Cannot overlap running request.
-  c.nativeActionProcess.running=false;c.nativeOutcomeUnknown=true;
+  transportExited(c);c.nativeOutcomeUnknown=true;
   c.nativeSnapshot.instanceId='new-instance';c.nativeSnapshot.revision=0;
   assert.equal(c.reconcileNativeAction(),true);
-  assert.equal(JSON.stringify(c.nativePending),pendingBefore);
+  assert.equal(JSON.stringify(c.actionTransport.request),pendingBefore);
   assert.equal(JSON.stringify(c.nativeActionProcess.command),commandBefore);
   assert.equal(c._nativeOperationSerial,1);
 });
@@ -305,8 +324,8 @@ test('failed profile snapshot preserves explicit Disconnect using independent ru
     if(!cached)c.nativeSnapshot=null;
     assert.equal(c.nativeCanAct,false);
     assert.equal(c.requestNativeAction('disconnect','',''),true);
-    assert.equal(c.nativePending.instanceId,'instance-one');
-    assert.equal(c.nativePending.revision,7);
+    assert.equal(c.actionTransport.request.instanceId,'instance-one');
+    assert.equal(c.actionTransport.request.revision,7);
     assert.equal(c.nativeActionProcess.command[4],'7');
   }
   const c=serviceHarness();c.nativeSnapshotFailed=true;c.nativeObservation=null;
@@ -350,7 +369,7 @@ test('actual Service acknowledgement requires reviewed coherent facts and no run
   const c=serviceHarness();c.requestNativeAction('connect','profile-one','global');
   c.nativeOutcomeUnknown=true;
   assert.equal(c.acceptRefreshedNativeState(),false);
-  c.nativeActionProcess.running=false;c.nativeSnapshotFailed=true;
+  transportExited(c);c.nativeSnapshotFailed=true;
   assert.equal(c.acceptRefreshedNativeState(),false);
   c.nativeSnapshotFailed=false;c.nativeObservation.revision++;
   assert.equal(c.acceptRefreshedNativeState(),false);
@@ -368,20 +387,20 @@ test('profile mutations keep private input out of argv and preserve exact retry'
     ['profile-favorite',true,'profile-one\non'],['profile-delete',null,'profile-one']]) {
     const c=serviceHarness(), before=JSON.stringify(c.nativeSnapshot);
     assert.equal(c.requestNativeProfileAction(action,'profile-one',value),true);
-    assert.equal(c.nativePending.input,input);
+    assert.equal(c.actionTransport.request.input,input);
     assert.equal(c.nativeActionProcess.command.length,6);
     assert(!JSON.stringify(c.nativeActionProcess.command).includes('profile-one'));
     assert(!JSON.stringify(c.nativeActionProcess.command).includes('Private'));
     assert.equal(c.nativeActionProcess.stdinEnabled,true);
     assert.equal(c.requestNativeProfileAction(action,'profile-one',value),false);
-    const saved=JSON.stringify(c.nativePending);
-    c.nativeActionProcess.running=false;c.nativeActionProcess.stdinEnabled=false;c.nativeOutcomeUnknown=true;
+    const saved=JSON.stringify(c.actionTransport.request);
+    transportExited(c);c.nativeActionProcess.stdinEnabled=false;c.nativeOutcomeUnknown=true;
     assert.equal(c.reconcileNativeAction(),true);
     assert.equal(c.nativeActionProcess.stdinEnabled,true);
-    assert.equal(JSON.stringify(c.nativePending),saved);
+    assert.equal(JSON.stringify(c.actionTransport.request),saved);
     assert.equal(JSON.stringify(c.nativeSnapshot),before);
     const reply=action === 'profile-delete' ? frame({schemaVersion:1,instanceId:'instance-one',operationId:c.nativePending.operationId,action,applied:true}) : null;
-    if(reply) assert.equal(parseAction(reply,c.nativePending).ok,true);
+    if(reply) assert.equal(parseAction(reply,c.actionTransport.request).ok,true);
   }
 });
 test('profile validation refuses managed rename/delete and malformed or stale intent', () => {

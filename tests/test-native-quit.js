@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 const service = fs.readFileSync(__dirname + '/../plugin/Service.qml', 'utf8');
 const panel = fs.readFileSync(__dirname + '/../plugin/Panel.qml', 'utf8');
 function context() {
-  const c = vm.createContext({nativeCanAct:true,nativeCanStop:true,nativeRuntimeUnavailable:false,nativeEditorRunning:false,nativeImportBusy:false,
+  const c = vm.createContext({nativeCanAct:true,nativeCanStop:true,nativeRuntimeUnavailable:false,nativeEditorRunning:false,imports:{busy:false},
     nativeQuitFeedback:"native.quit.failed",nativeQuitPending:false,nativeQuitProcess:{running:false},_nativeOperationSerial:0,
     nativeSnapshot:{instanceId:'synthetic-instance',revision:7},nativeSnapshotFailed:false,nativeObservation:null,backendPath:'/synthetic/backend.sh'});
   const start=service.indexOf('  function quitNativeApplication('),end=service.indexOf('\n  }',start)+4;
@@ -18,9 +18,13 @@ test('exit is a fixed fenced command with no store data in argv',()=>{
   assert.match(c.nativeQuitProcess.command[5],/^quit-[a-z0-9]+-1$/);
 });
 test('unsafe or busy UI cannot submit Quit',()=>{
-  for(const [key,value] of [['nativeCanStop',false],['nativeEditorRunning',true],['nativeImportBusy',true]]){
+  for(const [key,value] of [['nativeCanStop',false],['nativeEditorRunning',true],['nativeSnapshot',null]]){
     const c=context();c[key]=value;assert.equal(c.quitNativeApplication(),false);assert.equal(c.nativeQuitProcess.running,false);
   }
+});
+test('an active import refuses Quit',()=>{
+  const c=context();c.imports.busy=true;
+  assert.equal(c.quitNativeApplication(),false);assert.equal(c.nativeQuitProcess.running,false);
 });
 test('Quit uses independent observation when profile metadata is unavailable',()=>{
   for(const cached of [true,false]) {
@@ -44,6 +48,7 @@ test('asynchronous Process startup is sealed by the actual pending admission bin
   assert.equal(c.nativeCanAct,false);assert.equal(c.quitNativeApplication(),false);
   assert.equal(c._nativeOperationSerial,1);
   c.nativeQuitPending=false;assert.equal(c.nativeCanAct,true);
+  c.nativeOutcomeUnknown=true;assert.equal(c.nativePending,null);assert.equal(c.nativeCanAct,false);
 });
 test('explicit confirmed Quit remains available during recovery but not ordinary mutations',()=>{
   const c=context();c.nativeCanAct=false;
@@ -59,7 +64,7 @@ test('explicit confirmed Quit remains available during recovery but not ordinary
 test('quit blocks new UI actions and does not kill authorization on short timer',()=>{
   assert.match(service,/nativeCanAct: nativeFactsCurrent && !nativePending && !nativeQuitting/);
   assert.match(service,/nativeQuitting: nativeQuitPending \|\| nativeQuitProcess.running/);
-  const quit=service.slice(service.indexOf('id: nativeQuitProcess'),service.indexOf('property var nativeTestResult'));
+  const quit=service.slice(service.indexOf('id: nativeQuitProcess'),service.indexOf('property var nativeSnapshot'));
   assert(!quit.includes('Timer {'));assert(!quit.includes('signal('));assert(!quit.includes('output.text'));
   assert.match(quit,/root.finishNativeQuit\(code\)/);
 });
@@ -110,16 +115,19 @@ test('complete English/Russian fixed text, private input not a translation sourc
   }
 });
 test('removal observer survives checkout loss even before QML owner discovery',()=>{
-  const begin=service.indexOf('  Component.onDestruction: {');
-  const end=service.indexOf('\n  // SIGKILL',begin);
-  const body=service.slice(begin,end).replace('  Component.onDestruction:','');
+  const instance=panel.indexOf('objectName: "omavlessService"');
+  const begin=panel.indexOf('    Component.onDestruction: {',instance);
+  const end=panel.indexOf('\n    }',begin)+6;
+  assert(instance>=0 && begin>instance && end>begin);
+  const body=panel.slice(begin,end).replace('    Component.onDestruction:','');
   for(const discovered of [true,false]) {
     const calls=[];
     vm.runInNewContext(body,{nativeOwner:discovered,backendPath:'/removed/backend.sh',
-      closeQr(){},Quickshell:{execDetached(args){calls.push(Array.from(args));}}});
-    assert.deepEqual(calls[0],['/bin/sh','-c','if [ -x /usr/bin/omavless ]; then exec /usr/bin/omavless plugin watch-removal; fi']);
-    assert.equal(calls.length,discovered?1:2);
-    if(!discovered)assert.deepEqual(calls[1],['bash','/removed/backend.sh','watch-plugin-removal']);
+      closeQr(){calls.push('closeQr');},Quickshell:{execDetached(args){calls.push(Array.from(args));}}});
+    assert.equal(calls[0],'closeQr');
+    assert.deepEqual(calls[1],['/bin/sh','-c','if [ -x /usr/bin/omavless ]; then exec /usr/bin/omavless plugin watch-removal; fi']);
+    assert.equal(calls.length,discovered?2:3);
+    if(!discovered)assert.deepEqual(calls[2],['bash','/removed/backend.sh','watch-plugin-removal']);
   }
 });
 console.log(`${count} native full Quit tests passed`);

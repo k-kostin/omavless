@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+const {bindNativeTransport}=require('./native-action-transport-fixture.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -22,6 +23,7 @@ function context() {
     nativeSnapshot:{instanceId:'fixture-runtime',revision:7,lastKnownActual:'disconnected',profiles:[],subscriptions:[],lastProfileId:'',
       desired:{connected:false,generation:0,mode:'rule'},dns:{preset:'preset-default',source:'bundled'}},
     _nativeOperationSerial:0,backendPath:'/fixture/backend.sh',nativeActionProcess:{}});
+  bindNativeTransport(c,source);
   for(const name of ['nativeCanAct','nativeCanSaveDns'])
     vm.runInContext('Object.defineProperty(this,"'+name+'",{get:function(){return '+property(name)+'}})',c);
   const start=source.indexOf('  function requestNativeDns('),end=source.indexOf('\n  }',start)+4;
@@ -32,11 +34,11 @@ for(const preset of ['google','cloudflare']) {
   const c=context(),before=JSON.stringify(c.nativeSnapshot);
   assert(c.requestNativeDns(preset));
   assert.equal(c.nativePending.action,'dns-configure');
-  assert.equal(c.nativePending.input,preset);
-  assert.equal(c.nativePending.command[2],'native-dns-configure');
+  assert.equal(c.actionTransport.request.input,preset);
+  assert.equal(c.actionTransport.request.command[2],'native-dns-configure');
   assert.equal(JSON.stringify(c.nativeSnapshot),before);
   assert(!c.requestNativeDns('cloudflare'),'pending save must not be dispatched twice');
-  const pending=c.nativePending;
+  const pending=c.actionTransport.request;
   const frame={api:'omavless.control',version:1,id:'dns',ok:true,revision:8,result:{schemaVersion:1,
     instanceId:pending.instanceId,operationId:pending.operationId,action:'dns-configure',applied:true}};
   assert(parser.parseAction(JSON.stringify(frame),pending).ok);

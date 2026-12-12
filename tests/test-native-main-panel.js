@@ -11,9 +11,10 @@ const managed={id:'managed',name:'Match',protocol:'vless',subscriptionId:'sub',f
 function context(){
   const calls=[];
   const c=vm.createContext({NativePresentation:presentation,subscriptionSortModes:{},profileFilter:'',nativeProtocolFilter:'',nativeExpanded:{},nativeSelectedProfile:'local',nativePowerProfileId:'local',nativePendingPowerTarget:null,nativeTransitionKind:'',nativeObservedTransitionStop:false,modalInputActive:false,coreComponentMissing:false,nativeSubscriptionId:'',pendingSubscriptionDelete:null,
-    nativeView:{state:'disconnected',connected:false,mode:'rule',lastProfileId:'local',profiles:[standalone,managed],subscriptions:[{id:'sub',name:'Synthetic'}]},
-    vless:{nativeCanAct:true,nativeCanStop:true,nativeOwner:true,refreshNativeDesktopCapabilities:()=>calls.push(['desktop-capabilities']),requestNativeAction:(...args)=>calls.push(args),nativeSnapshot:{instanceId:'instance',revision:4}},page:'main',nativeFlick:{contentY:90},
+    nativeView:{state:'disconnected',connected:false,mode:'rule',lastProfileId:'local'},
+    vless:{nativeCatalog:{profiles:[standalone,managed],subscriptions:[{id:'sub',name:'Synthetic'}]},nativeCanAct:true,nativeCanStop:true,nativeOwner:true,refreshNativeDesktopCapabilities:()=>calls.push(['desktop-capabilities']),requestNativeAction:(...args)=>calls.push(args),nativeSnapshot:{instanceId:'instance',revision:4}},page:'main',nativeFlick:{contentY:90},
     nativeCursor:-1,nativeCursorTarget:null,nativeExpandedDetailsId:'',nativeUsageVisit:0,nativeUsageQueued:false,nativeUsageTargetId:'',subscriptionUsagePrompt:{visible:false},nativeSubscriptionUsage:{visible:false,enabled:false},nativeProtocolChoices:{expanded:false,collapse(){this.expanded=false}},nativeProfiles:{itemAt:()=>null},keyCatcher:{forceActiveFocus(){}},Qt:{callLater:f=>f()}});
+  c.vless.batch={canStart:true,probeResult:()=>null};
   c.vless.clearNativeSubscriptionUsage=()=>{c.usageCleared=(c.usageCleared||0)+1};
   c.root=c;c.runtimePanelState='';c.calls=calls;c.textFor=(key,values)=>i18n.translate(key,c.locale||'en',values||{});
   const emptyStart=source.indexOf('  function nativeEmptyProfilesText(');
@@ -28,16 +29,24 @@ function context(){
     const start=source.indexOf('  function '+name+'('),end=source.indexOf('\n  }',start)+4;
     assert(start>=0&&end>start);vm.runInContext(source.slice(start,end),c);
   }
+  const lines=source.split('\n');
+  for(const name of ['nativeCatalogVisible','nativeCatalogAvailable','nativeCatalog','nativeActiveProfileId']) {
+    const index=lines.findIndex(line=>line.startsWith('  readonly property ')&&line.includes(' '+name+': '));
+    assert(index>=0,name);
+    const continuation=lines[index+1].trim();
+    const expression=lines[index].split(' '+name+': ')[1]+(continuation.startsWith('&&')?' '+continuation:'');
+    Object.defineProperty(c,name,{get:()=>vm.runInContext(expression,c)});
+  }
   Object.defineProperty(c,'nativeRows',{get:()=>c.buildNativeRows()});
   Object.defineProperty(c,'nativeProtocolOptions',{get:()=>c.nativeAvailableProtocols()});
-  Object.defineProperty(c,'nativeActionProfile',{get:()=>c.nativeView.profiles.find(p=>p.id===c.nativeSelectedProfile)||null});
-  Object.defineProperty(c,'nativeSubscription',{get:()=>c.nativeView.subscriptions.find(s=>s.id===c.nativeSubscriptionId)||null});
+  Object.defineProperty(c,'nativeActionProfile',{get:()=>c.nativeCatalog.profiles.find(p=>p.id===c.nativeSelectedProfile)||null});
+  Object.defineProperty(c,'nativeSubscription',{get:()=>c.nativeCatalog.subscriptions.find(s=>s.id===c.nativeSubscriptionId)||null});
   return c;
 }
 let count=0;function test(name,f){try{f();count++;}catch(e){e.message=name+': '+e.message;throw e;}}
 test('saved incompatible server stays visible without becoming a Connect or global target',()=>{
   const c=context(), blocked={...managed,compatibilityIssue:'unsupported_option'};
-  c.nativeView.profiles=[standalone,blocked];
+  c.nativeCatalog.profiles=[standalone,blocked];
   c.nativeExpanded={sub:true};
   c.nativePowerProfileId=c.nativeSelectedProfile=blocked.id;
   assert(c.nativeRows.some(row=>row.kind==='profile'&&row.profile.id===blocked.id));
@@ -52,7 +61,7 @@ test('saved incompatible server stays visible without becoming a Connect or glob
     assert.equal(c.nativeSubscriptionCompatibilityText('sub'),
       c.textFor('subscription.compatibility.count',{count:1}));
   }
-  c.nativeView.profiles=[standalone,{...managed,missing:true}];
+  c.nativeCatalog.profiles=[standalone,{...managed,missing:true}];
   c.nativeView.activeId=managed.id;c.nativeView.connected=true;
   c.vless.nativeCanAct=false;
   c.nativeActivateProfile(managed.id);
@@ -77,7 +86,7 @@ test('hidden profile rows never read subscription identity while a refresh statu
 test('protocol and name intersect, groups expand temporarily and Reset restores preferences',()=>{
   for (const expanded of [false,true]) {
     const c=context();c.nativeExpanded={sub:expanded};
-    c.nativeView.profiles=[standalone,{...managed,protocol:'amneziawg'},
+    c.nativeCatalog.profiles=[standalone,{...managed,protocol:'amneziawg'},
       {...managed,id:'wg',protocol:'wireguard',name:'Match WG'}];
     assert(c.setNativeProtocolFilter('wireguard'));c.profileFilter='Match';
     assert.deepEqual(Array.from(c.nativeRows,r=>r.kind==='profile'?r.profile.id:r.subscription.id),['sub','wg']);
@@ -91,7 +100,7 @@ test('protocol and name intersect, groups expand temporarily and Reset restores 
 });
 test('filter controls cannot retarget selection/connection or misreport unavailable as empty',()=>{
   const c=context();c.nativeView.connected=true;c.nativeView.activeId='managed';
-  c.nativeView.profiles[1]={...managed,protocol:'wireguard'};
+  c.nativeCatalog.profiles[1]={...managed,protocol:'wireguard'};
   assert(c.setNativeProtocolFilter('wireguard'));c.profileFilter='absent';assert.equal(c.nativeRows.length,0);
   assert.equal(c.nativeSelectedProfile,'local');assert.equal(c.nativeView.activeId,'managed');
   assert.equal(c.nativeEmptyProfilesText(),c.textFor('profiles.no_filter_match'));
@@ -107,7 +116,7 @@ test('subscription scope counts only its profiles, removal stays missing and nav
   assert(c.browseNativeSubscription('sub'));assert.equal(c.profileFilter,'');assert.equal(c.nativeProtocolFilter,'');
   assert.equal(c.nativeFilterSummary(),c.textFor('profiles.filter_count',{matched:1,total:1}));
   assert.equal(c.setNativeProtocolFilter('wireguard'),false);assert.equal(c.nativeRows.length,1);
-  c.nativeView.subscriptions=[];assert.equal(c.nativeFilterSummary(),'');
+  c.nativeCatalog.subscriptions=[];assert.equal(c.nativeFilterSummary(),'');
   assert.equal(c.nativeEmptyProfilesText(),c.textFor('native.profiles.subscription_missing'));
   c.openSubscriptions();assert.equal(c.nativeProtocolFilter,'');assert.equal(c.calls.length,0);
 });
@@ -115,7 +124,7 @@ test('protocol choices reflect unfiltered inventory in the current scope, not se
   const c=context();
   assert.deepEqual(Array.from(c.nativeProtocolOptions),['vless']);
   assert.equal(c.setNativeProtocolFilter('vless'),false);
-  c.nativeView.profiles.push({...managed,id:'wg',protocol:'wireguard'});
+  c.nativeCatalog.profiles.push({...managed,id:'wg',protocol:'wireguard'});
   c.profileFilter='absent';
   c.nativeView.connected=true;c.nativeView.activeId='local';
   assert.deepEqual(Array.from(c.nativeProtocolOptions),['vless','wireguard']);
@@ -124,12 +133,12 @@ test('protocol choices reflect unfiltered inventory in the current scope, not se
   assert.deepEqual(Array.from(c.nativeProtocolOptions),['vless','wireguard']);
   assert(c.browseNativeSubscription('sub'));
   assert.deepEqual(Array.from(c.nativeProtocolOptions),['vless','wireguard']);
-  c.nativeView.profiles=c.nativeView.profiles.filter(p=>p.id!=='wg');
+  c.nativeCatalog.profiles=c.nativeCatalog.profiles.filter(p=>p.id!=='wg');
   c.nativeProtocolFilter='wireguard';c.profileFilter='keep this search';
   c.reconcileNativeProtocolFilter();
   assert.equal(c.nativeProtocolFilter,'');assert.equal(c.profileFilter,'keep this search');
   assert.deepEqual(Array.from(c.nativeProtocolOptions),['vless']);
-  c.nativeView.subscriptions=[];
+  c.nativeCatalog.subscriptions=[];
   assert.deepEqual(Array.from(c.nativeProtocolOptions),[]);
   c.page='main';c.vless.nativeSnapshotFailed=true;
   assert.deepEqual(Array.from(c.nativeProtocolOptions),[]);
@@ -139,7 +148,7 @@ test('protocol choices reflect unfiltered inventory in the current scope, not se
   assert.equal(c.calls.length,0);
 });
 test('protocols present only outside the browsed subscription are not offered',()=>{
-  const c=context();c.nativeView.profiles[0]={...standalone,protocol:'amneziawg'};
+  const c=context();c.nativeCatalog.profiles[0]={...standalone,protocol:'amneziawg'};
   assert.deepEqual(Array.from(c.nativeProtocolOptions),['vless','amneziawg']);
   assert(c.browseNativeSubscription('sub'));
   assert.deepEqual(Array.from(c.nativeProtocolOptions),['vless']);
@@ -148,7 +157,7 @@ test('protocols present only outside the browsed subscription are not offered',(
 });
 test('Details reveals the same selected target through both filters without changing connection',()=>{
   const c=context();c.nativeView.connected=true;c.nativeView.activeId='managed';
-  c.nativeView.profiles[1]={...managed,protocol:'wireguard'};
+  c.nativeCatalog.profiles[1]={...managed,protocol:'wireguard'};
   c.profileFilter='Other';assert(c.setNativeProtocolFilter('wireguard'));
   c.scrollPanelControlIntoView=()=>{};
   assert(c.toggleNativeProfileDetails());assert.equal(c.nativeExpandedDetailsId,'local');
@@ -160,7 +169,7 @@ test('already-open Details hidden by filters reveals instead of closing; visible
   for(const filter of ['name','protocol','both']) for(const selected of ['local','managed']) {
     const c=context();c.nativeSelectedProfile=selected;c.nativeExpandedDetailsId=selected;
     c.nativeView.connected=true;c.nativeView.activeId=selected==='local'?'managed':'local';
-    c.nativeView.profiles[1]={...managed,protocol:'wireguard'};
+    c.nativeCatalog.profiles[1]={...managed,protocol:'wireguard'};
     c.nativeExpanded.sub=false;c.scrollPanelControlIntoView=()=>{};
     if(filter!=='protocol')c.profileFilter='absent';
     if(filter!=='name')assert(c.setNativeProtocolFilter(selected==='local'?'wireguard':'vless'));
@@ -182,9 +191,9 @@ test('Details navigates out of a different subscription to its exact preserved t
       Object.defineProperty(c,'page',{get:()=>page,set:value=>{
         if(page!==value)c.nativeExpandedDetailsId='';page=value;
       }});
-      c.nativeView.subscriptions.push({id:'other',name:'Other subscription'});
-      c.nativeView.profiles.push({...managed,id:'other-profile',subscriptionId:'other'});
-      c.nativeView.profiles.push({...managed,id:'other-protocol',protocol:'trojan',subscriptionId:'other'});
+      c.nativeCatalog.subscriptions.push({id:'other',name:'Other subscription'});
+      c.nativeCatalog.profiles.push({...managed,id:'other-profile',subscriptionId:'other'});
+      c.nativeCatalog.profiles.push({...managed,id:'other-protocol',protocol:'trojan',subscriptionId:'other'});
       c.nativeView.connected=true;c.nativeView.activeId='other-profile';
       c.nativeExpanded={sub:false,other:true};
       assert(c.browseNativeSubscription('other'));
@@ -268,12 +277,12 @@ test('empty native list guidance distinguishes unavailable, absent, filtered and
   assert.match(source,/PlainText \{[^\n]*text: root.nativeEmptyProfilesText\(\)/);
 });
 test('Subscriptions label distinguishes loading, failed reads and confirmed empty metadata without actions',()=>{
-  const line=source.split('\n').find(s=>s.includes('visible: root.page === "subscriptions" && root.nativeView.subscriptions.length === 0; text:'));
+  const line=source.split('\n').find(s=>s.includes('visible: root.page === "subscriptions" && root.nativeCatalog.subscriptions.length === 0; text:'));
   assert(line,'actual Subscriptions empty-label sink');
   const visible=line.match(/visible: (.*?); text:/)[1];
   const text=line.match(/; text: (.*?); color:/)[1];
   for(const locale of ['en','ru']) {
-    const c=context();c.locale=locale;c.page='subscriptions';c.nativeView.subscriptions=[];
+    const c=context();c.locale=locale;c.page='subscriptions';c.nativeCatalog.subscriptions=[];
     const rendered=()=>vm.runInContext(visible,c)?vm.runInContext(text,c):'';
     c.vless.nativeSnapshot=null;c.vless.nativeSnapshotFailed=false;
     assert.equal(rendered(),c.textFor('native.subscriptions.loading'));
@@ -286,11 +295,11 @@ test('Subscriptions label distinguishes loading, failed reads and confirmed empt
     assert.equal(rendered(),c.textFor('native.subscriptions.empty'));
     c.vless.nativeSnapshotFailed=true;
     assert.equal(rendered(),c.textFor('native.subscriptions.unavailable'));
-    c.nativeView.subscriptions=[{id:'sub',name:'Synthetic'}];
+    c.nativeCatalog.subscriptions=[{id:'sub',name:'Synthetic'}];
     assert.equal(rendered(),''); // Retain cached rows and the separate error banner.
     c.vless.nativeSnapshotFailed=false;
     assert.equal(rendered(),'');
-    c.page='main';c.nativeView.subscriptions=[];
+    c.page='main';c.nativeCatalog.subscriptions=[];
     assert.equal(rendered(),'');
     c.page='settings';
     assert.equal(rendered(),'');
@@ -311,29 +320,29 @@ test('Subscriptions actions form one compact group and preserve actual targets a
     const match=line.match(new RegExp('(?:; |\\{ )'+prop+': ([^;]+)'));
     assert(match,id+' '+prop);return match[1];
   }
-  const c=context();c.page='subscriptions';c.nativeView.subscriptions=[];
+  const c=context();c.page='subscriptions';c.nativeCatalog.subscriptions=[];
   const add=expression('nativeSubscriptionAdd','enabled');
   const updateVisible=expression('nativeSubscriptionRefreshAll','visible');
   const updateEnabled=expression('nativeSubscriptionRefreshAll','enabled');
   for(const allowed of [false,true]) {
-    c.vless.nativeCanAct=allowed;c.vless.nativeSubscriptionLoading=false;c.vless.nativeSubscriptionDraft=null;c.vless.nativeBatchBusy=false;
+    c.vless.nativeCanAct=allowed;c.vless.nativeSubscriptionLoading=false;c.vless.nativeSubscriptionDraft=null;c.vless.batch.canStart=allowed;
     assert.equal(vm.runInContext(add,c),allowed);
     assert.equal(vm.runInContext(updateVisible,c),false);
     assert.equal(vm.runInContext(updateEnabled,c),false);
-    c.nativeView.subscriptions=[{id:'sub',name:'Synthetic'}];
+    c.nativeCatalog.subscriptions=[{id:'sub',name:'Synthetic'}];
     assert.equal(vm.runInContext(updateVisible,c),true);
     assert.equal(vm.runInContext(updateEnabled,c),allowed);
-    c.vless.nativeBatchBusy=true;assert.equal(vm.runInContext(updateEnabled,c),false);
+    c.vless.batch.canStart=false;assert.equal(vm.runInContext(updateEnabled,c),false);
     c.vless.nativeSubscriptionDraft={};assert.equal(vm.runInContext(add,c),false);
     c.vless.nativeSubscriptionDraft=null;c.vless.nativeSubscriptionLoading=true;
     assert.equal(vm.runInContext(add,c),false);
-    c.nativeView.subscriptions=[];
+    c.nativeCatalog.subscriptions=[];
   }
-  c.page='main';c.nativeView.subscriptions=[{id:'sub'}];
+  c.page='main';c.nativeCatalog.subscriptions=[{id:'sub'}];
   assert.equal(vm.runInContext(updateVisible,c),false);
   assert.equal(c.calls.length,0);
   assert.match(group,/onClicked: root.addSubscription\(\)/);
-  assert.match(group,/onClicked: vless.refreshAllSubscriptions\(\)/);
+  assert.match(group,/onClicked: vless.batch.start\("subscriptions"\)/);
   assert.match(source,/onAction: root.browseNativeSubscription\(nativeSubscriptionRow.modelData.id\)/);
 });
 test('recovery Disconnect follows independent stop admission even when profile metadata failed',()=>{
@@ -394,7 +403,7 @@ test('Subscriptions Tab order follows header, recovery, action group and row act
 test('subscription toggle describes the actual target and preserves expansion during search',()=>{
   for(const locale of ['en','ru']) {
     const c=context();c.locale=locale;
-    c.nativeView.subscriptions[0].name='Synthetic <b>подписка</b>';
+    c.nativeCatalog.subscriptions[0].name='Synthetic <b>подписка</b>';
     let row=c.nativeRows.find(r=>r.kind==='subscription');
     assert.equal(c.nativeSubscriptionToggleTooltip(row),c.textFor('native.subscriptions.expand',{name:row.subscription.name}));
     assert.equal(c.sanitizedTooltip,c.nativeSubscriptionToggleTooltip(row));
@@ -448,7 +457,7 @@ test('missing core blocks row/keyboard connect but never blocks disconnect',()=>
 });
 test('selection is not connection; explicit row action alone switches the target',()=>{
   const c=context();Object.assign(c.nativeView,{connected:true,state:'connected',activeId:'managed'});
-  c.nativeSelectedProfile='local';assert.equal(presentation.activeProfile(c.nativeView).id,'managed');
+  c.nativeSelectedProfile='local';assert.equal(presentation.activeProfile(c.nativeView,c.nativeCatalog.profiles).id,'managed');
   const line=source.slice(source.indexOf('id: nativeChoose\n'),source.indexOf('id: rowConnect;'));
   c.nativeRow={profile:standalone,index:0};
   vm.runInContext(line.match(/onClicked: (\{[^\n]*\})/)[1],c);
@@ -461,7 +470,7 @@ test('selection is not connection; explicit row action alone switches the target
 test('active identity survives collapsed groups, filtering, and a different selected row',()=>{
   const c=context();Object.assign(c.nativeView,{connected:true,state:'connected',activeId:'managed'});
   c.profileFilter='Local';assert.equal(c.nativeRows.length,1);
-  assert.equal(presentation.activeProfile(c.nativeView).id,'managed');
+  assert.equal(presentation.activeProfile(c.nativeView,c.nativeCatalog.profiles).id,'managed');
   assert.match(source,/id: nativeConnectedIdentity[\s\S]*?textFormat: Text.PlainText/);
   assert(source.includes('root.nativeActiveProfile.subscriptionId === nativeRow.modelData.subscription.id'));
   assert(source.includes('nativeRow.connected ? "action.disconnect" : "action.connect"'));
@@ -471,7 +480,7 @@ test('one fixed dock uses the explicit selected profile, never the active fallba
   assert.equal(c.nativeActionProfile.id,'local');
   c.nativeSelectedProfile='removed';assert.equal(c.nativeActionProfile,null);
   assert(!source.includes('nativeHeaderQrRecord'));
-  assert(source.includes('onClicked: root.nativeQrRefusalCode = vless.showQr(nativeProfileActions.record)'));
+  assert(source.includes('onClicked: root.nativeQrRefusalCode = vless.showNativeQr(nativeProfileActions.record)'));
   const dock=source.slice(source.indexOf('id: nativeProfileActions\n'),source.indexOf('AdvancedDiagnostics {'));
   assert(dock.includes('anchors.bottom: nativeAppFooter.visible ? nativeAppFooter.top : parent.bottom'));
   assert(dock.includes('record !== null'));
@@ -487,14 +496,16 @@ test('one fixed dock uses the explicit selected profile, never the active fallba
 test('dock actions address its named selection, independent of the connected target',()=>{
   for(const id of ['rowPin','rowRename','rowQr','rowExport','rowEdit','rowDelete']) {
     const calls=[],record={uuid:'selected',managed:false};
-    const c=vm.createContext({nativeProfileActions:{record},root:{requestRename:r=>calls.push(r),requestFileExport:r=>calls.push(r),handOffToEditor:r=>{calls.push(r);return false},requestDelete:r=>calls.push(r)},vless:{toggleFavorite:r=>calls.push(r),showQr:r=>calls.push(r)}});
+    const c=vm.createContext({nativeProfileActions:{record},root:{requestRename:r=>calls.push(r),requestFileExport:r=>calls.push(r),handOffToEditor:r=>{calls.push(r);return false},requestDelete:r=>calls.push(r)},vless:{requestNativeProfileAction:(...args)=>calls.push(args),showNativeQr:r=>calls.push(r)}});
     const line=source.split('\n').find(s=>s.includes('id: '+id+';'));
     const code=line.slice(line.indexOf('onClicked: ')+11,line.lastIndexOf(' }'));
-    vm.runInContext(code,c);assert.equal(calls.length,1);assert.equal(calls[0],record);
+    vm.runInContext(code,c);assert.equal(calls.length,1);
+    if(id==='rowPin') assert.deepEqual(calls[0],['profile-favorite',record.uuid,true]);
+    else assert.equal(calls[0],record);
   }
 });
 test('connect is always in the name row, not dependent on action selection',()=>{
-  const row=source.slice(source.indexOf('id: nativeProfileIdentityRow'),source.indexOf('PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && vless.probeResult'));
+  const row=source.slice(source.indexOf('id: nativeProfileIdentityRow'),source.indexOf('PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && vless.batch.probeResult'));
   assert(row.includes('nativeRow.profile.name'));assert(row.includes('id: rowConnect;'));
   assert(!row.includes('visible: nativeRow.selected'));
   assert(row.includes('!nativeRow.profile.missing'));
@@ -508,9 +519,9 @@ test('details dock reveals selected hidden profile without connecting',()=>{
 });
 test('power never falls back from a removed or missing connection target',()=>{
   const c=context();c.nativePowerProfileId='removed';assert.equal(c.nativeToggleConnection(),false);
-  c.nativePowerProfileId='local';c.nativeView.profiles[0]={...standalone,missing:true};
+  c.nativePowerProfileId='local';c.nativeCatalog.profiles[0]={...standalone,missing:true};
   assert.equal(c.nativeToggleConnection(),false);assert.equal(c.calls.length,0);
-  c.nativeView.profiles[0]=standalone;c.nativeView.state='reconnecting';
+  c.nativeCatalog.profiles[0]=standalone;c.nativeView.state='reconnecting';
   assert.equal(c.nativeActivateProfile('local'),false);assert.equal(c.calls.length,0);
 });
 test('keyboard scrolling keeps complete settings cards visible and bounds oversized rows',()=>{
@@ -540,8 +551,8 @@ test('keyboard scrolling keeps complete settings cards visible and bounds oversi
   for (const [id,section] of [['nativeTestButton','nativeConnectionTestSection'],['nativePingTest','nativeLatencySection']])
     assert(source.includes('id: '+id+'; readonly property Item focusScrollItem: '+section+';'));
 });
-test('reopening main resets both scrollers without erasing search',()=>{
-  const c=context();c.opened=true;c.panelFlick={contentY:210};c.nativeFlick.contentY=470;c.profileFilter='kept';
+test('reopening main resets the native scroller without erasing search',()=>{
+  const c=context();c.opened=true;c.nativeFlick.contentY=470;c.profileFilter='kept';
   c.nativeQrRefusalCode='error.synthetic_refusal';
   c.vless.refresh=()=>{};
   for(const name of ['importEntryPrompt','subscriptionPrompt','routingPresetPrompt','startupPrompt','onboardingWizard','routingToolsPrompt','helpPrompt','removeReview']) c[name]={dismiss(){}};
@@ -550,7 +561,7 @@ test('reopening main resets both scrollers without erasing search',()=>{
   const start=source.indexOf('  onOpenedChanged: {');
   const body=source.slice(start+'  onOpenedChanged: {'.length,source.indexOf('\n  }',start));
   vm.runInContext(body,c);
-  assert.equal(c.page,'main');assert.equal(c.nativeFlick.contentY,0);assert.equal(c.panelFlick.contentY,0);assert.equal(c.profileFilter,'kept');
+  assert.equal(c.page,'main');assert.equal(c.nativeFlick.contentY,0);assert.equal(c.profileFilter,'kept');
   assert.equal(c.usageCleared,1);assert.equal(c.subscriptionUsagePrompt.visible,false);
   assert.equal(c.nativeQrRefusalCode,'');
   c.opened=false;c.nativeQrRefusalCode='error.synthetic_refusal';c.vless.qrVisible=true;
@@ -559,7 +570,7 @@ test('reopening main resets both scrollers without erasing search',()=>{
   c.vless.cancelNativeSubscription=()=>{};
   vm.runInContext(body,c);
   assert.equal(c.nativeQrRefusalCode,'');assert.equal(c.vless.qrVisible,true);
-  c.vless.showQr=()=> 'error.synthetic_new_refusal';
+  c.vless.showNativeQr=()=> 'error.synthetic_new_refusal';
   c.nativeSelectedRecord=()=>({uuid:'synthetic-record'});
   const keyHandler=source.match(/onTextKey: (function\(t\) \{[\s\S]*?\n      \})/)[1];
   vm.runInContext(`(${keyHandler})("q")`,c);
@@ -573,6 +584,35 @@ test('standalone and collapsed subscriptions preserve grouping',()=>{
 test('search expands matching subscription without mutating stored expansion',()=>{
   const c=context();c.profileFilter='MATCH';const rows=c.buildNativeRows();assert.equal(rows.length,2);assert.equal(rows[0].expanded,true);assert.equal(rows[1].profile.id,'managed');assert.equal(c.nativeExpanded.sub,undefined);
   c.profileFilter='absent';assert.equal(c.buildNativeRows().length,0);
+});
+test('catalog rows read active VPN identity only for explicit subscription ping sorting',()=>{
+  const c=context(), view=c.nativeView;
+  let statusReads=0;
+  Object.defineProperty(c,'nativeView',{get:()=>{statusReads++;return view}});
+  c.nativeCatalog.profiles.push({...managed,id:'fast',name:'Fast'});
+  c.vless.batch.probeResult=id=>({reachable:true,latencyMs:id==='fast'?10:20});
+  const ids=()=>Array.from(c.nativeRows,row=>row.kind==='profile'?row.profile.id:row.subscription.id);
+  assert.deepEqual(ids(),['local','sub']);
+  assert(c.browseNativeSubscription('sub'));
+  statusReads=0;
+  assert.deepEqual(ids(),['managed','fast']);
+  assert.equal(statusReads,0);
+  c.subscriptionSortModes={sub:'pingAsc'};
+  assert.deepEqual(ids(),['fast','managed']);
+  view.activeId='managed';
+  assert.deepEqual(ids(),['managed','fast']);
+  assert.equal(statusReads,2);
+  const catalog=c.nativeCatalog;
+  c.vless.nativeSnapshotFailed=true;
+  assert.equal(c.nativeCatalog,catalog);
+  assert.equal(c.nativeCatalogAvailable,false);
+  c.runtimePanelState='appStopped';
+  assert.deepEqual(ids(),[]);
+  assert.equal(c.nativeCatalog.subscriptions.length,0);
+  c.runtimePanelState='appStarting';
+  assert.deepEqual(ids(),[]);
+  c.runtimePanelState='';
+  assert.equal(c.nativeCatalog,catalog);
 });
 test('power toggles only verified connected or disconnected state',()=>{
   const c=context();c.nativeToggleConnection();assert.deepEqual(c.calls.pop(),['connect','local','rule']);
@@ -655,9 +695,9 @@ test('subscription detail navigation is local and clears search without changing
   assert.equal(c.nativeRows.length,1);assert.equal(c.nativeRows[0].profile.id,'managed');assert.equal(c.calls.length,0);
 });
 test('two equal-name subscriptions isolate detail search servers and action targets by id',()=>{
-  const c=context();c.nativeView.subscriptions.push({id:'sub-two',name:'Synthetic'});
-  c.nativeView.profiles.push({...managed,id:'managed-two',subscriptionId:'sub-two',name:'Match two'});
-  const actions=[];c.vless.requestNativeSubscriptionAction=(...args)=>actions.push(args);c.vless.startNativeSubscription=(...args)=>actions.push(args);c.vless.startNativeBatch=(...args)=>actions.push(args);
+  const c=context();c.nativeCatalog.subscriptions.push({id:'sub-two',name:'Synthetic'});
+  c.nativeCatalog.profiles.push({...managed,id:'managed-two',subscriptionId:'sub-two',name:'Match two'});
+  const actions=[];c.vless.requestNativeSubscriptionAction=(...args)=>actions.push(args);c.vless.startNativeSubscription=(...args)=>actions.push(args);c.vless.batch.start=(...args)=>actions.push(args);
   for(const [id,server] of [['sub','managed'],['sub-two','managed-two']]){
     assert(c.browseNativeSubscription(id));assert.equal(c.nativeSubscription.id,id);assert.equal(c.nativeRows.length,1);assert.equal(c.nativeRows[0].profile.id,server);
     c.profileFilter='MATCH';assert.equal(c.nativeRows.length,1);c.profileFilter='Local';assert.equal(c.nativeRows.length,0);c.profileFilter='';
@@ -669,16 +709,16 @@ test('two equal-name subscriptions isolate detail search servers and action targ
   assert.equal(c.calls.length,0);
 });
 test('pending delete identity does not retarget when viewing another subscription',()=>{
-  const c=context();c.nativeView.subscriptions.push({id:'sub-two',name:'Synthetic'});c.browseNativeSubscription('sub');
+  const c=context();c.nativeCatalog.subscriptions.push({id:'sub-two',name:'Synthetic'});c.browseNativeSubscription('sub');
   c.requestNativeSubscriptionDelete(c.nativeSubscription);const pending=c.pendingSubscriptionDelete;c.browseNativeSubscription('sub-two');
   assert.equal(c.pendingSubscriptionDelete,pending);assert.equal(pending.id,'sub');assert.equal(pending.instanceId,'instance');assert.equal(pending.revision,4);
 });
 test('deleted selected subscription returns overview and clears detail/search without mutations',()=>{
   const c=context();c.browseNativeSubscription('sub');c.profileFilter='private-search';
   c.syncNativeOnboarding=()=>{}; // Independently exercised by test-native-onboarding.js.
-  c.nativeView.subscriptions=[];c.vless.nativeSnapshot={instanceId:'instance',revision:5,subscriptions:[],profiles:[standalone],desired:{connected:false},lastProfileId:'local'};
-  const start=source.indexOf('    function onNativeSnapshotChanged() {'),end=source.indexOf('\n    }',start)+6;
-  vm.runInContext(source.slice(start,end),c);c.onNativeSnapshotChanged();
+  c.nativeCatalog.subscriptions=[];c.vless.nativeSnapshot={instanceId:'instance',revision:5,subscriptions:[],profiles:[standalone],desired:{connected:false},lastProfileId:'local'};
+  const start=source.indexOf('    function onNativeCatalogChanged() {'),end=source.indexOf('\n    }',start)+6;
+  vm.runInContext(source.slice(start,end),c);c.onNativeCatalogChanged();
   assert.equal(c.page,'subscriptions');assert.equal(c.nativeSubscriptionId,'');assert.equal(c.nativeSubscription,null);assert.equal(c.profileFilter,'');assert.equal(c.calls.length,0);
 });
 test('detail arrows and Enter act only on selected subscription servers',()=>{
@@ -697,7 +737,7 @@ test('main subscription refresh targets its own group without navigation or prof
   const enabled=button.match(/enabled: ([^\n]+)/)[1],clicked=button.match(/onClicked: ([^\n]+)/)[1];
   for(const id of ['sub','sub-two'])for(const available of [true,false])for(const batch of [true,false])for(const leaf of [true,false]){
     const calls=[],c=vm.createContext({nativeRow:{isProfile:leaf,modelData:{subscription:{id,name:'Same name'}}},
-      vless:{nativeCanAct:available,nativeBatchBusy:batch,startNativeBatch:(...args)=>calls.push(args)},
+      vless:{batch:{canStart:available&&!batch,start:(...args)=>calls.push(args)}},
       nativeSubscriptionId:'different-detail',nativeSelectedProfile:'unrelated-profile'});
     c.enabled=vm.runInContext(enabled,c);vm.runInContext(clicked,c);
     assert.deepEqual(calls,available&&!batch&&!leaf?[['subscriptions',id]]:[]);
@@ -764,51 +804,51 @@ test('arrow selection is local; Enter uses fenced native actions or toggles a gr
 test('keyboard activation retains the selected identity across inventory reorder',()=>{
   const c=context();c.scrollPanelControlIntoView=()=>{};
   const other={...standalone,id:'other',name:'Other'};
-  c.nativeView.profiles=[standalone,other];c.nativeView.subscriptions=[];
+  c.nativeCatalog.profiles=[standalone,other];c.nativeCatalog.subscriptions=[];
   c.moveNativeCursor(1);assert.equal(c.nativeSelectedProfile,'local');
-  c.nativeView.profiles=[other,standalone];
+  c.nativeCatalog.profiles=[other,standalone];
   c.activateNativeCursor();assert.deepEqual(c.calls,[['connect','local','rule']]);
   assert.equal(c.nativeSelectedProfile,'local');
 });
 test('ordinary snapshot polling preserves a group keyboard target without profile selection',()=>{
- for(const selected of ['', 'removed-profile']) {
+ for(const selected of ['', 'local']) {
   const c=context();c.nativeSelectedProfile=selected;
   const index=c.nativeRows.findIndex(row=>row.kind==='subscription');assert(index>=0);
   c.setNativeCursor(index);const target=JSON.stringify(c.nativeCursorTarget);
   c.syncNativeOnboarding=()=>{};
-  c.vless.nativeSnapshot={instanceId:'instance',revision:4,subscriptions:c.nativeView.subscriptions,profiles:c.nativeView.profiles};
+  c.vless.nativeSnapshot={instanceId:'instance',revision:4,subscriptions:c.nativeCatalog.subscriptions,profiles:c.nativeCatalog.profiles};
   const start=source.indexOf('    function onNativeSnapshotChanged() {'),end=source.indexOf('\n    }',start)+6;
   vm.runInContext(source.slice(start,end),c);c.onNativeSnapshotChanged();
   assert.equal(c.nativeCursor,index);assert.equal(JSON.stringify(c.nativeCursorTarget),target);
-  assert.equal(c.nativeSelectedProfile,'');c.activateNativeCursor();
+  assert.equal(c.nativeSelectedProfile,selected);c.activateNativeCursor();
   assert.equal(c.nativeExpanded.sub,true);assert.equal(c.calls.length,0);
  }
 });
 test('removed keyboard selection never activates the replacement row or last profile',()=>{
   const c=context();c.scrollPanelControlIntoView=()=>{};
   const other={...standalone,id:'other',name:'Other'};
-  c.nativeView.profiles=[standalone,other];c.nativeView.subscriptions=[];
+  c.nativeCatalog.profiles=[standalone,other];c.nativeCatalog.subscriptions=[];
   c.moveNativeCursor(1);
-  c.nativeView.profiles=[other];
+  c.nativeCatalog.profiles=[other];
   c.vless.nativeSnapshot={profiles:[other],subscriptions:[],desired:{connected:false},lastProfileId:'other'};
   c.syncNativeOnboarding=()=>{};
-  const start=source.indexOf('    function onNativeSnapshotChanged() {'),end=source.indexOf('\n    }',start)+6;
-  vm.runInContext(source.slice(start,end),c);c.onNativeSnapshotChanged();
+  const start=source.indexOf('    function onNativeCatalogChanged() {'),end=source.indexOf('\n    }',start)+6;
+  vm.runInContext(source.slice(start,end),c);c.onNativeCatalogChanged();
   c.activateNativeCursor();c.nativeToggleConnection();
   assert.equal(c.nativeSelectedProfile,'');assert.equal(c.calls.length,0);
 });
 test('transition, missing and stale cursor never connect',()=>{
   const c=context();c.nativeCursor=999;c.activateNativeCursor();assert.equal(c.calls.length,0);
   c.nativeCursor=0;c.nativeView.state='starting';c.activateNativeCursor();assert.equal(c.calls.length,0);
-  c.nativeView.state='disconnected';c.nativeView.profiles=[{...standalone,missing:true}];c.activateNativeCursor();assert.equal(c.calls.length,0);
+  c.nativeView.state='disconnected';c.nativeCatalog.profiles=[{...standalone,missing:true}];c.activateNativeCursor();assert.equal(c.calls.length,0);
 });
 test('settings and subscriptions use native metadata, no legacy mutations',()=>{
   const section=source.slice(source.indexOf('id: nativeFlick'),source.indexOf('AdvancedDiagnostics {'));
-  assert.match(section,/id: nativeSubscriptions/);assert.match(section,/root.nativeView.subscriptions/);
+  assert.match(section,/id: nativeSubscriptions/);assert.match(section,/root.nativeCatalog.subscriptions/);
   assert.match(section,/root.nativeModeLabel\("rule"\)/);
   assert(!section.includes('vless.useRoutingPreset('));
-  assert.match(section,/onClicked: vless.refreshAllSubscriptions\(\)/);
-  assert.match(source,/profileSearch.activeFocus \|\| nativeSearch.activeFocus/);
+  assert.match(section,/onClicked: vless.batch.start\("subscriptions"\)/);
+  assert.match(source,/\|\| nativeSearch\.activeFocus/);
 });
 test('refresh-order null facts remain unavailable rather than throwing',()=>{
   const start=source.indexOf('  function nativeLocalStatus('),end=source.indexOf('\n  }',start)+4;
@@ -835,7 +875,7 @@ test('focused native controls route arrows back to the list without stealing sea
 test('native latency sort is opt-in, preserves active/favorite and puts failed checks last',()=>{
  const c=context();c.nativeSubscriptionId='sub';c.subscriptionSortModes={sub:'pingAsc'};
  const values={slow:{reachable:true,latencyMs:90},fast:{reachable:true,latencyMs:10},failed:{reachable:false,latencyMs:-1}};
- c.vless.probeResult=id=>values[id]||null;
+ c.vless.batch.probeResult=id=>values[id]||null;
  const rows=['failed','slow','fast'].map(id=>({id,name:id,favorite:false}));
  assert.deepEqual(Array.from(c.sortNativeProbeProfiles(rows,'sub'),p=>p.id),['fast','slow','failed']);
  c.sortNativeProbeResults();assert.deepEqual(Array.from(c.sortNativeProbeProfiles(rows,'sub'),p=>p.id),['slow','fast','failed']);
@@ -883,7 +923,7 @@ test('restored checks follow traffic without claiming connection health',()=>{
   assert.match(block,/visible: root.showMainConnectionTest && root.page === "main" && root.nativeView.connected/);
   assert(block.includes('onClicked: vless.startNativeConnectionTest()'));
   assert(block.includes('vless.nativeTestStatus || "idle"'));
-  assert(block.includes('vless.nativeCanAct && vless.nativeTestProcess === null'));
+  assert(block.includes('vless.nativeCanAct && !vless.nativeTestRunning'));
   assert(block.includes('vless.nativeTestResult.https && vless.showExitIp'));
   assert(source.includes('onClicked: vless.testNativePing()'));
 });
@@ -926,7 +966,7 @@ test('native Settings Tab order follows visual action order without hidden Test'
   c.nativeSupportSetting.exportFocusTarget='nativeSupportSave';
   c.nativeSettingsBack='back';c.nativeRefresh='refresh';c.nativeGlobal='global';c.nativeRule='rule';c.nativeDirect='direct';
   c.nativeDnsDefault='dns-default';c.nativeDnsGoogle='dns-google';c.nativeDnsCloudflare='dns-cloudflare';
-  c.nativeStatisticsToggle='stats-toggle';c.nativeStatisticsCheck='stats-check';c.nativeStatisticsReviewReset='stats-reset';
+  c.recordedTrafficSetting={focusTargets:['stats-toggle','stats-check','stats-reset']};
   vm.runInContext(source.slice(from,to),c);
   const result=Array.from(c.panelTabTargets());
   assert.deepEqual(result.slice(0,31),['back','refresh','nativeLanguageRow','nativeThroughputSetting','global','rule','direct','nativeRoutingPresetSetting','dns-default','dns-google','dns-cloudflare','stats-toggle','stats-check','stats-reset','nativeRoutingToolsSetting','nativeProvidersRefresh','nativeSubscriptionsSetting','nativeCoreSetupRow','nativeOnboardingSetting','nativeAppStartupRow','nativeStartupSummaryRow','nativeHelpersRefresh','nativeFileImportRow','nativeProfileEditorRow','nativeQrExportRow','nativeDiagnosticsSetting','nativeHelpSetting','nativeSupportSetting','nativeSupportSave','nativeExitIpSetting','nativeQuitSetting']);

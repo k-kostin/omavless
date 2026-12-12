@@ -70,31 +70,21 @@ Panel {
       || !!(vless.nativeObservation && vless.nativeObservation.availability === "observed"),
     vless.nativeActionRunning, vless.nativePending !== null, vless.nativeOutcomeUnknown))
   readonly property bool coreComponentMissing: setupPage.state !== "ready"
-  property string focusSection: "header"
-  property double statisticsResetRevision: -1
-  property string statisticsResetInstance: ""
-  property double statisticsResetSince: 0
   property string page: "main"
   property var helpReturnFocus: null
   property var removalReturnFocus: null
-  property int subscriptionIndex: 0
-  property int configIndex: 0
-  property var expandedSubscriptions: ({})
   // Per-provider presentation only; probe data itself remains session-only in
   // Service.qml. Values are "default", "pingAsc" or "pingDesc".
   property var subscriptionSortModes: ({})
   property bool cursorActive: false
   // Pointer hover may move the visual cursor, but only keyboard navigation
   // is allowed to scroll a row into view. This guard distinguishes the two.
-  property bool pointerSelectingConfig: false
-  property string hoveredSubscriptionServerUuid: ""
   property string profileFilter: ""
   property string nativeProtocolFilter: ""
   // Equal inventories must not rebuild focused Repeater delegates on polls.
   readonly property string nativeProtocolOptionsKey: nativeAvailableProtocols().join(",")
   readonly property var nativeProtocolOptions: nativeProtocolOptionsKey === "" ? [] : nativeProtocolOptionsKey.split(",")
   onNativeProtocolOptionsChanged: reconcileNativeProtocolFilter()
-  property bool profileSearchRequested: false
   // Attached scrollbars overlay Flickable content. Reserve a real gutter so
   // latency/status text never sits directly against the thumb.
   readonly property real scrollGutter: Style.space(16)
@@ -103,18 +93,14 @@ Panel {
   property var pendingDelete: null
   property bool quitConfirmation: false
   property var pendingSubscriptionDelete: null
-  property var editingSubscription: null
   // Incoming config already parsed into a redacted preview and awaiting a
   // name; "file" | "text" | "" (no prompt open).
   property string importKind: ""
-  property string importPayload: ""
-  property string subscriptionImportFile: ""
   // Profile ({uuid, name}) awaiting a new display name; non-null while the
   // rename dialog is open.
   property var pendingRename: null
   // Profile whose pencil was clicked — the chooser asks whether to edit
   // the config or the name; keyboard users go straight there with e / n.
-  property var pendingEdit: null
   // Set when the panel closed to get out of the editor's way. The panel is
   // where lastError is read, so a handoff that produced no editor has to
   // bring it back; an IPC edit never sets this and stays headless.
@@ -150,34 +136,12 @@ Panel {
     || subscriptionUsagePrompt.visible
     || startupPrompt.visible || routingToolsPrompt.visible
     || routingPresetPrompt.visible || importDialog.visible || importEntryPrompt.visible || bundleImportPrompt.visible
-    || subscriptionPrompt.visible || pendingEdit !== null
+    || subscriptionPrompt.visible
     || pendingDelete !== null || pendingSubscriptionDelete !== null || quitConfirmation
     || nativePendingPowerTarget !== null
 
   // A refresh can shrink the store below the discovery threshold. Keep an
   // active query editable, and let keyboard users request search at any size.
-  function profileSearchVisible() {
-    return vless.supports("subscriptionSearch")
-      && (vless.profiles.length >= 8 || profileSearchRequested
-        || profileFilter.trim() !== "")
-  }
-
-  function openProfileSearch() {
-    if (!vless.supports("subscriptionSearch")) return
-    profileSearchRequested = true
-    Qt.callLater(function() { profileSearch.forceActiveFocus() })
-  }
-
-  function dismissProfileSearch() {
-    if (profileFilter !== "") {
-      profileFilter = ""
-      profileSearch.text = ""
-      if (!profileSearchVisible()) keyCatcher.forceActiveFocus()
-    } else {
-      profileSearchRequested = false
-      keyCatcher.forceActiveFocus()
-    }
-  }
 
   function normalizeLocaleSetting(value) {
     var requested = String(value || "system").trim().toLowerCase()
@@ -209,34 +173,17 @@ Panel {
       + (summary.skipped > 0 ? "\n" + textFor("subscription.refresh.partial") : "")
   }
   function nativeSubscriptionCompatibilityText(id) {
-    var count = nativeView.profiles.filter(function(p) { return p.subscriptionId === id && !!p.compatibilityIssue }).length
+    var count = nativeCatalog.profiles.filter(function(p) { return p.subscriptionId === id && !!p.compatibilityIssue }).length
     return count > 0 ? textFor("subscription.compatibility.count", {count:count}) : ""
   }
   function nativeImportErrorText() {
-    var reasons = I18n.importReasons(vless.nativeImportReasons, root.uiLocale, true)
+    var reasons = I18n.importReasons(vless.imports.errorReasons, root.uiLocale, true)
     return reasons ? textFor("native.importError.profilesRejected") + "\n" + reasons
-      : textFor("native.importError." + vless.nativeImportCode)
-  }
-
-  function visibleErrorText() {
-    var key = I18n.publicErrorKey(vless.desktopHelperErrorCode, vless.lastError)
-    if (key !== "") return textFor(key)
-    return vless.lastError
-  }
-
-  function desktopHelperRecoveryActive() {
-    return I18n.publicErrorKey(vless.desktopHelperErrorCode, vless.lastError) !== ""
+      : textFor("native.importError." + vless.imports.errorCode)
   }
 
   function localizedCount(baseKey, count) {
     return I18n.plural(baseKey, count, uiLocale)
-  }
-
-  function routingModeText(mode) {
-    if (mode === "rule") return textFor("routing.mode.rule")
-    if (mode === "global") return textFor("routing.mode.global")
-    if (mode === "direct") return textFor("routing.mode.direct")
-    return textFor("routing.mode.unknown")
   }
 
   property string nativeSelectedProfile: ""
@@ -291,7 +238,12 @@ Panel {
     })
   }
   property string nativeSubscriptionId: ""
-  readonly property var nativeSubscription: nativeView.subscriptions.find(function(s) { return s.id === nativeSubscriptionId }) || null
+  readonly property bool nativeCatalogVisible: runtimePanelState === ""
+  readonly property bool nativeCatalogAvailable: nativeCatalogVisible
+    && !!vless.nativeSnapshot && !vless.nativeSnapshotFailed
+  readonly property var nativeCatalog: nativeCatalogVisible ? vless.nativeCatalog : NativePresentation.catalog(null)
+  onNativeCatalogChanged: syncNativeSubscriptionRows()
+  readonly property var nativeSubscription: nativeCatalog.subscriptions.find(function(s) { return s.id === nativeSubscriptionId }) || null
   property int nativeCursor: -1
   property var nativeCursorTarget: null
   onNativeCursorChanged: if (nativeCursor < 0) nativeCursorTarget = null
@@ -307,8 +259,8 @@ Panel {
   onNativeViewChanged: {
     if (nativeView.connected && !vless.nativePending && !vless.nativeOutcomeUnknown)
       nativePowerProfileId = nativeView.activeId
-    syncNativeSubscriptionRows()
   }
+  readonly property string nativeActiveProfileId: nativeView.activeId
   readonly property string nativeSwitchTarget: vless.nativeModeSwitching ? nativeModeLabel(vless.nativeModeTransition.targetMode) : ""
   readonly property bool nativeRealFailure: {
     if (vless.nativeOutcomeUnknown || vless.nativeSnapshotFailed) return true
@@ -355,7 +307,7 @@ Panel {
   readonly property string nativeTransitionTarget: {
     var transition = vless.nativeConnectionTransition
     if (!transition || transition.action !== "connect") return ""
-    var profile = nativeView.profiles.find(function(p) { return p.id === transition.profileId })
+    var profile = nativeCatalog.profiles.find(function(p) { return p.id === transition.profileId })
     return profile ? profile.name : ""
   }
   readonly property string nativeTransitionTitle: nativeTransitionKind === "mode"
@@ -372,8 +324,8 @@ Panel {
       : nativeMetadataAction === "subscription-refresh" ? "native.progress.subscriptionRefresh" : "native.progress.subscriptionSave")
     : vless.nativeMetadataTransition && vless.nativeMetadataTransition.failed ? textFor("native.progress.refreshState")
     : textFor(nativeMetadataAction.indexOf("profile-") === 0 ? "native.progress.profileSave" : "native.progress.settingsSave")
-  readonly property var nativeActiveProfile: NativePresentation.activeProfile(nativeView)
-  readonly property var nativeActionProfile: nativeView.profiles.find(function(p) { return p.id === root.nativeSelectedProfile }) || null
+  readonly property var nativeActiveProfile: NativePresentation.activeProfile(nativeView, nativeCatalog.profiles)
+  readonly property var nativeActionProfile: nativeCatalog.profiles.find(function(p) { return p.id === root.nativeSelectedProfile }) || null
   readonly property var nativeIpc: NativePresentation.ipc(vless.nativeSnapshot, vless.nativeObservation,
     vless.nativeSnapshotFailed, vless.nativePending, vless.nativeOutcomeUnknown)
   readonly property var nativeRows: buildNativeRows()
@@ -398,8 +350,8 @@ Panel {
   }
 
   function syncNativeSubscriptionRows() {
-    if (!nativeSubscriptionModel || !nativeView) return
-    NativePresentation.reconcileRows(nativeSubscriptionModel, nativeView.subscriptions, function(row) { return row.id })
+    if (!nativeSubscriptionModel || !nativeCatalog) return
+    NativePresentation.reconcileRows(nativeSubscriptionModel, nativeCatalog.subscriptions, function(row) { return row.id })
   }
 
   function nativeRecord(profile) {
@@ -433,20 +385,11 @@ Panel {
   }
 
   function buildNativeRows() {
-    var profiles = NativePresentation.filtered(nativeView.profiles, profileFilter, nativeProtocolFilter)
+    var profiles = NativePresentation.filtered(nativeCatalog.profiles, profileFilter, nativeProtocolFilter)
     if (page === "subscription") return sortNativeProbeProfiles(profiles.filter(function(p) {
       return p.subscriptionId === nativeSubscriptionId
     }), nativeSubscriptionId).map(function(p) { return {kind:"profile", profile:p} })
-    var rows = []
-    profiles.filter(function(p) { return p.subscriptionId === "" }).forEach(function(p) { rows.push({kind:"profile", profile:p}) })
-    nativeView.subscriptions.forEach(function(subscription) {
-      var children = profiles.filter(function(p) { return p.subscriptionId === subscription.id })
-      if (nativeFiltersActive() && children.length === 0) return
-      var expanded = nativeFiltersActive() || nativeExpanded[subscription.id] === true
-      rows.push({kind:"subscription", subscription:subscription, expanded:expanded, count:children.length})
-      if (expanded) children.forEach(function(p) { rows.push({kind:"profile", profile:p}) })
-    })
-    return rows
+    return NativePresentation.groupRows(profiles, nativeCatalog.subscriptions, nativeExpanded, nativeFiltersActive())
   }
 
   function nativeFiltersActive() {
@@ -454,8 +397,8 @@ Panel {
   }
 
   function nativeFilterSummary() {
-    if (!vless.nativeSnapshot || vless.nativeSnapshotFailed || root.runtimePanelState !== "") return ""
-    var all = nativeView.profiles.filter(function(profile) {
+    if (!nativeCatalogAvailable) return ""
+    var all = nativeCatalog.profiles.filter(function(profile) {
       return page !== "subscription" || profile.subscriptionId === nativeSubscriptionId
     })
     if (page === "subscription" && !nativeSubscription) return ""
@@ -464,10 +407,9 @@ Panel {
   }
 
   function nativeAvailableProtocols() {
-    if (root.runtimePanelState !== "" || !vless.nativeSnapshot || vless.nativeSnapshotFailed
-        || (page !== "main" && page !== "subscription")
+    if (!nativeCatalogAvailable || (page !== "main" && page !== "subscription")
         || (page === "subscription" && !nativeSubscription)) return []
-    return NativePresentation.availableProtocols(nativeView.profiles.filter(function(profile) {
+    return NativePresentation.availableProtocols(nativeCatalog.profiles.filter(function(profile) {
       return page !== "subscription" || profile.subscriptionId === nativeSubscriptionId
     }))
   }
@@ -485,8 +427,7 @@ Panel {
   }
 
   function setNativeProtocolFilter(protocol) {
-    if (root.runtimePanelState !== "" || !vless.nativeSnapshot || vless.nativeSnapshotFailed
-        || (protocol !== "" && (nativeProtocolOptions.length <= 1 || nativeProtocolOptions.indexOf(protocol) < 0))) return false
+    if (!nativeCatalogAvailable || (protocol !== "" && (nativeProtocolOptions.length <= 1 || nativeProtocolOptions.indexOf(protocol) < 0))) return false
     nativeProtocolFilter = protocol
     nativeCursor = -1
     return true
@@ -501,10 +442,11 @@ Panel {
   function sortNativeProbeProfiles(profiles, subscriptionId) {
     var mode = subscriptionSortMode(subscriptionId)
     if (mode === "default") return profiles
+    var activeId = nativeActiveProfileId
     return profiles.slice().sort(function(a, b) {
-      if ((a.id === nativeView.activeId) !== (b.id === nativeView.activeId)) return a.id === nativeView.activeId ? -1 : 1
+      if ((a.id === activeId) !== (b.id === activeId)) return a.id === activeId ? -1 : 1
       if (a.favorite !== b.favorite) return a.favorite ? -1 : 1
-      var ar = vless.probeResult(a.id), br = vless.probeResult(b.id)
+      var ar = vless.batch.probeResult(a.id), br = vless.batch.probeResult(b.id)
       var aRank = ar && ar.reachable ? 0 : 1, bRank = br && br.reachable ? 0 : 1
       if (aRank !== bRank) return aRank - bRank
       if (aRank === 0 && ar.latencyMs !== br.latencyMs) return mode === "pingDesc" ? br.latencyMs - ar.latencyMs : ar.latencyMs - br.latencyMs
@@ -513,7 +455,7 @@ Panel {
   }
 
   function nativeProbeLabel(profileId) {
-    var result = vless.probeResult(profileId)
+    var result = vless.batch.probeResult(profileId)
     if (result === null) return ""
     return result.reachable ? textFor("native.probe.https_delay", {ms:result.latencyMs})
       : textFor(result.resolved ? "native.probe.https_failed" : "native.probe.dns_failed")
@@ -544,7 +486,7 @@ Panel {
   }
 
   function browseNativeSubscription(id) {
-    if (!nativeView.subscriptions.some(function(s) { return s.id === id })) return false
+    if (!nativeCatalog.subscriptions.some(function(s) { return s.id === id })) return false
     profileFilter = ""
     nativeProtocolFilter = ""
     nativeSubscriptionId = id
@@ -612,7 +554,7 @@ Panel {
   }
 
   function nativeActivateProfile(id) {
-    var profile = nativeView.profiles.find(function(p) { return p.id === id })
+    var profile = nativeCatalog.profiles.find(function(p) { return p.id === id })
     if (!profile) return false
     if (nativeView.connected && nativeView.activeId === id)
       return vless.requestNativeAction("disconnect", "", "")
@@ -632,7 +574,7 @@ Panel {
     // to another profile on deletion. Only a verified connection seen here
     // is eligible for a one-step reconnect.
     var id = nativePowerProfileId || nativeView.lastProfileId
-    return nativeView.profiles.find(function(profile) { return profile.id === id && !profile.missing && !profile.compatibilityIssue }) || null
+    return nativeCatalog.profiles.find(function(profile) { return profile.id === id && !profile.missing && !profile.compatibilityIssue }) || null
   }
 
   function nativePowerAction() {
@@ -688,49 +630,6 @@ Panel {
     return textFor("native.localUnverified")
   }
 
-  function routingSourceText() {
-    var source = vless.routing.source
-    if (vless.activeRoutingPreset) source = vless.activeRoutingPreset.id
-    if (source === "roscomvpn" || source === "roscomvpn-default")
-      return textFor("routing.source.russia")
-    if (source === "china" || source === "china-cn-direct")
-      return textFor("routing.source.china")
-    if (source === "iran" || source === "iran-ir-direct")
-      return textFor("routing.source.iran")
-    if (source === "custom") return textFor("routing.source.custom")
-    if (source === "basic") return textFor("routing.source.basic")
-    if (source === "none") return textFor("routing.source.none")
-    return textFor("routing.source.unavailable")
-  }
-
-  function routingTitleText() {
-    return vless.routing.mode === "rule"
-      ? routingSourceText() + " · " + routingModeText(vless.routing.mode)
-      : routingModeText(vless.routing.mode)
-  }
-
-  function routingSummaryText() {
-    var route = vless.routing
-    if (route.mode === "global") return textFor("routing.summary.global")
-    if (route.mode === "direct") return textFor("routing.summary.direct")
-    if (route.mode !== "rule") return textFor("routing.summary.unavailable")
-    if (route.source === "roscomvpn")
-      return textFor("routing.summary.russia", { count: localizedCount("rule_set", route.providerCount) })
-    if (route.source === "china")
-      return textFor("routing.summary.china", { count: localizedCount("rule_set", route.providerCount) })
-    if (route.source === "iran")
-      return textFor("routing.summary.iran", { count: localizedCount("rule_set", route.providerCount) })
-    if (route.source === "basic")
-      return textFor("routing.summary.basic", { count: localizedCount("rule", route.ruleCount) })
-    if (route.source === "custom")
-      return textFor("routing.summary.custom", {
-        rules: localizedCount("rule", route.ruleCount),
-        sets: localizedCount("rule_set", route.providerCount)
-      })
-    if (route.source === "none") return textFor("routing.summary.none")
-    return textFor("routing.summary.unavailable")
-  }
-
   function routingPresetCountryText(preset) {
     if (!preset) return ""
     if (preset.id === "roscomvpn-default") return textFor("routing.source.russia")
@@ -745,18 +644,6 @@ Panel {
     if (preset.id === "china-cn-direct") return textFor("routing.preset.china")
     if (preset.id === "iran-ir-direct") return textFor("routing.preset.iran")
     return preset.summary
-  }
-
-  function startupSummaryText() {
-    if (!vless.startup.enabled) return textFor("startup.off")
-    if (!vless.startup.configured) return textFor("startup.legacy")
-    var target = vless.startup.target === "last"
-      ? textFor("startup.last_used")
-      : (vless.startupProfile ? vless.startupProfile.name : textFor("startup.unavailable"))
-    return textFor("startup.summary", {
-      target: target,
-      mode: vless.startup.mode === "global" ? textFor("mode.full_vpn") : textFor("mode.routing")
-    })
   }
 
   function nativeStartupSummaryText() {
@@ -781,7 +668,7 @@ Panel {
   readonly property color trafficRxColor: "#55d6be"
   readonly property color trafficTxColor: "#c792ea"
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property color iconColor: (vless.nativeOwner ? nativeView.connected : vless.active) ? foreground : dim
+  readonly property color iconColor: nativeView.connected ? foreground : dim
   // Keep the tiny bar mark to a clean silhouette; the link detail is readable
   // only at the hero's display size. Both use Material Design glyphs from the
   // same Nerd Font vocabulary as Omarchy's stock widgets. State changes the
@@ -794,22 +681,15 @@ Panel {
   // mark, so the failure state survives the bar's small pixel size.
   readonly property string problemIcon: ""
   readonly property string transitionIcon: "󰑓"
-  readonly property string barStatusIcon: runtimePanelState === "appStopped" ? barDisconnectedIcon : runtimePanelState === "appStarting" ? transitionIcon : vless.nativeOwner ? (nativeStatusWaiting ? transitionIcon : nativeView.connected ? barConnectedIcon : nativeView.state === "disconnected" ? barDisconnectedIcon : problemIcon) : vless.lastError !== ""
-    ? problemIcon
-    : (vless.active ? barConnectedIcon : barDisconnectedIcon)
-  readonly property string heroStatusIcon: runtimePanelState === "appStopped" ? heroDisconnectedIcon : runtimePanelState === "appStarting" ? transitionIcon : vless.nativeOwner ? (nativeStatusWaiting ? transitionIcon : nativeView.connected ? heroConnectedIcon : nativeView.state === "disconnected" ? heroDisconnectedIcon : problemIcon) : vless.lastError !== ""
-    ? problemIcon
-    : (vless.active ? heroConnectedIcon : heroDisconnectedIcon)
-  // Urgent trumps everything: a failed operation or an externally dropped
-  // tunnel must be visible without opening the panel.
-  readonly property color barIconColor: runtimePanelState === "appStopped" ? Qt.darker(barForeground, 1.55) : runtimePanelState === "appStarting" ? Commons.Color.accent : vless.nativeOwner ? (nativeStatusWaiting ? Commons.Color.accent : nativeView.connected ? barForeground : nativeView.state === "disconnected" ? Qt.darker(barForeground, 1.55) : (bar ? bar.urgent : Commons.Color.urgent)) : vless.lastError !== ""
-    ? (bar ? bar.urgent : Commons.Color.urgent)
-    : (vless.active ? barForeground : Qt.darker(barForeground, 1.55))
-  readonly property string toggleHint: vless.active
-    ? textFor("action.disconnect")
-    : (vless.toggleTarget !== "" ? textFor("action.connect") + " " + vless.toggleTarget
-      : textFor("action.connect"))
-  readonly property bool headerHasCursor: cursorActive && focusSection === "header" && vless.profiles.length > 0
+  readonly property string barStatusIcon: runtimePanelState === "appStopped" ? barDisconnectedIcon
+    : runtimePanelState === "appStarting" || nativeStatusWaiting ? transitionIcon
+    : nativeView.connected ? barConnectedIcon : nativeView.state === "disconnected" ? barDisconnectedIcon : problemIcon
+  readonly property string heroStatusIcon: runtimePanelState === "appStopped" ? heroDisconnectedIcon
+    : runtimePanelState === "appStarting" || nativeStatusWaiting ? transitionIcon
+    : nativeView.connected ? heroConnectedIcon : nativeView.state === "disconnected" ? heroDisconnectedIcon : problemIcon
+  readonly property color barIconColor: runtimePanelState === "appStopped" ? Qt.darker(barForeground, 1.55)
+    : runtimePanelState === "appStarting" || nativeStatusWaiting ? Commons.Color.accent
+    : nativeView.connected ? barForeground : nativeView.state === "disconnected" ? Qt.darker(barForeground, 1.55) : urgent
   readonly property bool panelTabFocusActive: {
     var targets = root.panelTabTargets()
     for (var i = 0; i < targets.length; i++) {
@@ -817,30 +697,11 @@ Panel {
     }
     return false
   }
-  readonly property string barTooltip: {
-    if (vless.nativeOwner && nativeTransitionKind !== "") return "OmaVLESS · " + nativeTransitionTitle
-    if (vless.nativeOwner) return "OmaVLESS · " + textFor("native.state." + nativeView.state)
-    if (vless.lastError !== "") return vless.plainText("OmaVLESS · " + visibleErrorText(), 180)
-    if (!vless.active) {
-      var down = "OmaVLESS · " + textFor("status.disconnected")
-      return vless.hasRoutingConflict ? down + " · Possible conflict: " + vless.conflictSummary : down
-    }
-    var line = vless.primaryName + " · " + vless.routingTitle
-    if (vless.exitIp !== "") line += " · " + vless.exitIp
-    if (vless.hasRoutingConflict) line += " · Possible conflict: " + vless.conflictSummary
-    return vless.plainText(line, 220)
-  }
-  readonly property string mihomoInstallCommand: "omarchy pkg aur add mihomo-bin"
+  readonly property string barTooltip: "OmaVLESS · " + (nativeTransitionKind !== ""
+    ? nativeTransitionTitle : textFor("native.state." + nativeView.state))
   readonly property string filePickerInstallCommand: "omarchy pkg add zenity"
   readonly property string profileEditorInstallCommand: "omarchy pkg add zenity"
   readonly property string qrEncoderInstallCommand: "omarchy pkg add qrencode"
-  readonly property string mihomoCapabilityCommand: "sudo setcap cap_net_admin,cap_net_raw,cap_net_bind_service=+ep "
-    + (vless.coreSetup.path !== "" ? Util.shellQuote(vless.coreSetup.path)
-      : '"$(command -v mihomo)"')
-  readonly property string mihomoVerifyCommand: "mihomo -v && getcap "
-    + (vless.coreSetup.path !== "" ? Util.shellQuote(vless.coreSetup.path)
-      : '"$(command -v mihomo)"')
-
   // Omarchy's shared tooltip components render AutoText. Keep the safety
   // boundary at the sink as well as in Service's public-data decoder so a
   // future adapter cannot turn provider metadata into rich-text markup.
@@ -848,50 +709,15 @@ Panel {
     return vless.plainText(value, maximum === undefined ? 512 : maximum)
   }
 
-  function formatUptime(seconds) {
-    var total = Math.max(0, Math.floor(Number(seconds) || 0))
-    if (total < 60) return "<1m"
-    var minutes = Math.floor(total / 60)
-    if (minutes < 60) return minutes + "m"
-    var hours = Math.floor(minutes / 60)
-    if (hours < 24) return hours + "h " + (minutes % 60) + "m"
-    return Math.floor(hours / 24) + "d " + (hours % 24) + "h"
-  }
-
-  function profileMatches(profile, subscription, query) {
-    if (query === "") return true
-    var fields = [profile.name, profile.rawName, profile.server, profile.sourceName]
-    if (subscription) fields.push(subscription.name, subscription.rawName)
-    for (var i = 0; i < fields.length; i++) {
-      if (String(fields[i] || "").toLowerCase().indexOf(query) >= 0) return true
-    }
-    return false
-  }
-
   readonly property string importNameClean: importDialog.value.trim()
   readonly property bool importNameValid: vless.isValidName(importNameClean)
-  // Importing under the same display name edits that profile in place.
-  readonly property int importNameCount: !importNameValid ? 0 : vless.nativeOwner
-    ? (vless.nativeSnapshot ? vless.nativeSnapshot.profiles.filter(function(p) { return p.name === root.importNameClean }).length : 0)
-    : vless.countByName(importNameClean)
-  readonly property bool importReplaces: !vless.nativeOwner && importNameCount === 1
-  // Several existing profiles use the typed name — "replace" cannot
-  // know which one is meant, so the import is refused under this name.
-  readonly property bool importAmbiguous: vless.nativeOwner ? importNameCount > 0 : importNameCount > 1
-  readonly property bool importAccepted: importNameValid && !importAmbiguous
-  readonly property var importReplaceTarget: importReplaces ? vless.findByName(importNameClean) : null
-  readonly property string importSourceLabel: importKind === "native-entry" ? textFor("import.profile_title") : importKind === "native-file" ? textFor("native.importFile") : importKind === "native-clipboard" || importKind === "text"
-    ? textFor("import.from_clipboard")
-    : textFor("import.from_file", { name: String(importPayload).split("/").pop() })
-  readonly property string importHintText: vless.nativeOwner
-    ? (vless.nativeImportCode !== "" ? nativeImportErrorText() : !importNameValid ? textFor("rename.invalid_name") : importNameCount > 0
-       ? textFor("rename.duplicate", {name:importNameClean}) : textFor("native.importName", {name:importNameClean})) : !importNameValid
-    ? "Use a non-empty name up to 80 characters"
-    : (importAmbiguous
-      ? importNameCount + " profiles use the name " + importNameClean + " — pick another name"
-      : (importReplaces
-        ? "Replaces the existing profile " + (importReplaceTarget ? importReplaceTarget.name : importNameClean)
-        : "Imports as profile " + importNameClean))
+  readonly property int importNameCount: importNameValid ? vless.countByName(importNameClean) : 0
+  readonly property bool importAccepted: importNameValid && importNameCount === 0
+  readonly property string importSourceLabel: importKind === "native-entry" ? textFor("import.profile_title")
+    : importKind === "native-file" ? textFor("native.importFile") : textFor("import.from_clipboard")
+  readonly property string importHintText: vless.imports.errorCode !== "" ? nativeImportErrorText()
+    : !importNameValid ? textFor("rename.invalid_name") : importNameCount > 0
+      ? textFor("rename.duplicate", {name:importNameClean}) : textFor("native.importName", {name:importNameClean})
 
   // Rename touches the local display label only, so spaces are
   // fine. Duplicates are refused: every name-based entry point in the
@@ -906,9 +732,9 @@ Panel {
   readonly property bool renameNameValid: vless.isValidName(renameClean)
   readonly property bool renameDuplicate: renameClean !== ""
     && (pendingRename === null || renameClean !== pendingRename.name)
-    && (vless.nativeOwner
-      ? !!(vless.nativeSnapshot && vless.nativeSnapshot.profiles.some(function(p) { return p.name === root.renameClean && (!root.pendingRename || p.id !== root.pendingRename.uuid) }))
-      : vless.countByName(renameClean) > 0)
+    && !!(vless.nativeSnapshot && vless.nativeSnapshot.profiles.some(function(p) {
+      return p.name === root.renameClean && (!root.pendingRename || p.id !== root.pendingRename.uuid)
+    }))
   readonly property bool renameAccepted: pendingRename !== null && renameNameValid && !renameDuplicate
   readonly property string renameHint: !renameNameValid
     ? textFor("rename.invalid_name")
@@ -919,10 +745,9 @@ Panel {
   readonly property string subscriptionNameClean: subscriptionPrompt.nameValue.trim()
   readonly property string subscriptionUrlClean: subscriptionPrompt.urlValue.trim()
   readonly property bool subscriptionNameValid: vless.isValidName(subscriptionNameClean)
-  readonly property bool subscriptionUrlValid: subscriptionImportFile !== ""
-    || /^https?:\/\/[^\s]+$/i.test(subscriptionUrlClean)
+  readonly property bool subscriptionUrlValid: /^https?:\/\/[^\s]+$/i.test(subscriptionUrlClean)
   readonly property bool subscriptionAccepted: subscriptionNameValid && subscriptionUrlValid
-    && (!vless.nativeOwner || (vless.nativeSubscriptionCurrent() && !vless.nativePending))
+    && vless.nativeSubscriptionCurrent() && !vless.nativePending
   readonly property bool nativeSubscriptionStale: {
     var draft = vless.nativeSubscriptionDraft
     var snapshot = vless.nativeSnapshot
@@ -935,18 +760,8 @@ Panel {
     && vless.nativeOwner && vless.nativeSubscriptionCurrent()
     && vless.nativeSubscriptionDraft.id === nativeSubscriptionRecovery.id
     && !vless.nativePending && !vless.nativeOutcomeUnknown
-  readonly property string subscriptionHint: vless.nativeOwner
-    ? (nativeSubscriptionStale ? textFor("native.subscription.stale")
-      : vless.nativeSubscriptionCode !== "" ? nativeSubscriptionResultText()
-      : textFor("native.subscription.private")) : vless.subscriptionError !== ""
-    ? vless.subscriptionError
-    : (!subscriptionNameValid
-    ? "Use a non-empty provider name up to 80 characters"
-    : (subscriptionImportFile !== ""
-      ? "URL validated from the selected file and kept private"
-    : (!subscriptionUrlValid
-      ? "Use the http:// or https:// URL supplied by your provider"
-      : "URL stays private and is shown only in this editor")))
+  readonly property string subscriptionHint: nativeSubscriptionStale ? textFor("native.subscription.stale")
+    : vless.nativeSubscriptionCode !== "" ? nativeSubscriptionResultText() : textFor("native.subscription.private")
 
   function recoverNativeSubscriptionEdits() {
     if (nativeSubscriptionStale) {
@@ -962,34 +777,31 @@ Panel {
   }
 
   function openSubscriptions() {
-    if (vless.nativeOwner) { nativeSubscriptionId = ""; profileFilter = ""; nativeProtocolFilter = ""; page = "subscriptions"; nativeFlick.contentY = 0; return true }
-    if (!vless.supports("subscriptions")) return
+    nativeSubscriptionId = ""
+    profileFilter = ""
+    nativeProtocolFilter = ""
     page = "subscriptions"
-    cursorActive = false
-    subscriptionIndex = Math.max(0, Math.min(subscriptionIndex, vless.subscriptions.length - 1))
-    if (!vless.probingProfiles) vless.clearSubscriptionMessage()
-    if (panelFlick) panelFlick.contentY = 0
+    nativeFlick.contentY = 0
+    return true
   }
 
   function closeSubscriptions() {
     if (vless.nativeOwner) vless.cancelNativeSubscription()
     page = "main"
     pendingSubscriptionDelete = null
-    editingSubscription = null
-    subscriptionImportFile = ""
     subscriptionPrompt.dismiss()
   }
 
   function openSettings() {
-    if (vless.nativeOwner) { page = "settings"; nativeFlick.contentY = 0; vless.refreshNativeDesktopCapabilities(); return true }
     page = "settings"
-    cursorActive = false
-    if (settingsFlick) settingsFlick.contentY = 0
+    nativeFlick.contentY = 0
+    vless.refreshNativeDesktopCapabilities()
+    return true
   }
 
   function openOnboarding(step) {
     if (removeReview.visible || removeReview.terminalOpened) return false
-    if (vless.nativeOwner && (!vless.nativeSnapshot || vless.nativeSnapshotFailed || vless.nativePending)) return false
+    if (!vless.nativeSnapshot || vless.nativeSnapshotFailed || vless.nativePending) return false
     onboardingDismissed = false
     onboardingWizard.openAt(step || 1)
     if (vless.nativeOwner) {
@@ -1048,14 +860,13 @@ Panel {
         nativeOnboardingPresetPending = ""
     }
     if (!vless.nativeSnapshot.onboardingComplete && !onboardingDismissed && !onboardingWizard.visible
-        && !vless.nativePending && !vless.nativeImportBusy && !importDialog.visible && !importEntryPrompt.visible && !bundleImportPrompt.visible && !subscriptionPrompt.visible)
+        && !vless.nativePending && !vless.imports.busy && !importDialog.visible && !importEntryPrompt.visible && !bundleImportPrompt.visible && !subscriptionPrompt.visible)
       openOnboarding(nativeOnboardingCompletionUnconfirmed ? 3 : 1)
   }
 
   function chooseOnboardingPreset(preset) {
-    if (!vless.useRoutingPreset(preset, false)) return false
-    if (vless.nativeOwner) nativeOnboardingPresetPending = preset
-    else onboardingWizard.step = 3
+    if (!vless.nativeCanAct || !vless.useRoutingPreset(preset, false)) return false
+    nativeOnboardingPresetPending = preset
     return true
   }
 
@@ -1067,16 +878,12 @@ Panel {
   }
 
   function finishOnboarding() {
-    if (vless.nativeOwner) {
-      if ((nativeOnboardingCompletionPending !== null && !nativeOnboardingCompletionUnconfirmed) || !vless.nativeSnapshot) return
-      nativeOnboardingCompletionUnconfirmed = false
-      nativeOnboardingCompletionPending = {instanceId:vless.nativeSnapshot.instanceId,
-        revision:vless.nativeSnapshot.revision}
-      if (!vless.completeOnboarding()) nativeOnboardingCompletionPending = null
-      else onboardingCompletionTimeout.restart()
-      return
-    }
-    if (vless.completeOnboarding()) dismissOnboarding()
+    if ((nativeOnboardingCompletionPending !== null && !nativeOnboardingCompletionUnconfirmed) || !vless.nativeSnapshot) return
+    nativeOnboardingCompletionUnconfirmed = false
+    nativeOnboardingCompletionPending = {instanceId:vless.nativeSnapshot.instanceId,
+      revision:vless.nativeSnapshot.revision}
+    if (!vless.requestNativeAction("onboarding-complete", "", "")) nativeOnboardingCompletionPending = null
+    else onboardingCompletionTimeout.restart()
   }
 
   function markOnboardingCompletionUnconfirmed() {
@@ -1087,7 +894,7 @@ Panel {
   }
 
   function saveStartup(enabled, target, profileId, mode) {
-    if (!vless.configureStartup(enabled, target, profileId, mode)) return
+    if (!vless.requestNativeStartup(enabled, target, profileId, mode)) return
     startupPrompt.dismiss()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
@@ -1099,11 +906,11 @@ Panel {
 
   function nativeProviderUpdateDescription() {
     if (root.runtimePanelState !== "") return root.runtimeDataUnavailableText()
-    var job = vless.nativeBatchJob
+    var job = vless.batch.progress
     if (!job || job.kind !== "providers") return root.textFor("settings.rules_automatic")
-    var status = root.textFor("native.batch." + (vless.nativeBatchUnknown ? "unknown" : job.state))
+    var status = root.textFor("native.batch." + job.state)
       + " · " + root.textFor("native.batch.progress", {completed:job.completed, total:job.total})
-    var code = vless.nativeBatchErrorCode || (job.errorCode ? "error." + job.errorCode : "")
+    var code = job.errorKey
     return code ? status + "\n" + root.textFor(code) : status
   }
 
@@ -1182,62 +989,35 @@ Panel {
   function panelTabTargets() {
     if (root.bootstrapRequired) return setupPage.focusTargets
     if (page === "diagnostics") return advancedDiagnosticsPage.focusTargets
-    if (vless.nativeOwner) {
-      var targets = page === "settings" ? [nativeSettingsBack, nativeRefresh, nativeLanguageRow.focusTarget, nativeThroughputSetting.focusTarget, nativeGlobal, nativeRule, nativeDirect, nativeRoutingPresetSetting.focusTarget, nativeDnsDefault, nativeDnsGoogle, nativeDnsCloudflare, nativeStatisticsToggle, nativeStatisticsCheck, nativeStatisticsReviewReset, nativeRoutingToolsSetting.focusTarget, nativeProvidersRefresh.focusTarget, nativeSubscriptionsSetting.focusTarget, nativeCoreSetupRow.focusTarget, nativeOnboardingSetting.focusTarget, nativeAppStartupRow.focusTarget, nativeStartupSummaryRow.focusTarget, nativeHelpersRefresh.focusTarget, nativeFileImportRow.focusTarget, nativeProfileEditorRow.focusTarget, nativeQrExportRow.focusTarget, nativeDiagnosticsSetting.focusTarget, nativeHelpSetting.focusTarget, nativeSupportSetting.focusTarget, nativeSupportSetting.exportFocusTarget, nativeExitIpSetting.focusTarget, nativeQuitSetting.focusTarget]
-        : page === "subscriptions" ? [nativeSettingsBack, nativeRefresh, nativeRecoveryDisconnect, nativeSubscriptionAdd, nativeSubscriptionRefreshAll]
-        : page === "subscription" ? [nativeSettingsBack, nativeSubscriptionTest, nativeSubscriptionSort, nativeSubscriptionRefresh, nativeSubscriptionUsage, nativeSubscriptionEdit, nativeSubscriptionDelete, nativeSearch]
-        : [nativeSettingsControl, nativePowerControl, nativeGlobal, nativeRule, nativeDirect, nativeSubscriptionsButton, nativeImportEntry, nativeImportClipboard, nativeImportFile, nativeSearch]
-      if (page === "settings" && nativeStatisticsResetReview.visible)
-        targets.splice(targets.indexOf(nativeRoutingToolsSetting.focusTarget), 0,
-                       nativeStatisticsCancelReset, nativeStatisticsConfirmReset)
-      if (page === "settings") targets.push(nativeRemoveSetting.focusTarget)
-      targets = targets.concat([nativeBatchCheck, nativeBatchCancel, nativeBatchDismiss, nativeBatchAbandon])
-      var searchIndex = targets.indexOf(nativeSearch)
-      if (searchIndex >= 0)
-        targets = targets.slice(0, searchIndex).concat(nativeProtocolChoices.tabTargets(), targets.slice(searchIndex))
-      // Follow the visible order: mode, connection checks, then profiles.
-      if (page === "main" && showMainConnectionTest) targets.splice(5, 0, nativeTestButton)
-      if (page === "main" && showMainLatencySection) targets.splice(showMainConnectionTest ? 6 : 5, 0, nativePingTest)
-      for (var s = 0; s < nativeSubscriptions.count; s++) {
-        var subscriptionRow = nativeSubscriptions.itemAt(s)
-        if (subscriptionRow) targets = targets.concat(subscriptionRow.focusTargets)
-      }
-      if (page !== "subscriptions") targets.push(nativeRecoveryDisconnect)
-      targets = targets.concat([nativeEditorReopen, nativeEditorDiscard, nativeReconcile, nativeAcceptState])
-      for (var i = 0; i < nativeProfiles.count; i++) {
-        var row = nativeProfiles.itemAt(i)
-        if (row) targets = targets.concat(row.focusTargets)
-      }
-      if (page === "main") targets = targets.concat(nativeRequiredComponents.focusTargets)
-      if (page === "main") targets = [nativeStartApp, nativeStartCheck, nativeStartHelp].concat(targets)
-      if (page === "main" || page === "subscription")
-        targets = targets.concat([rowPin, rowRename, rowEdit, rowQr, rowExport, rowDetails, rowDelete])
-      if (page === "main") targets = targets.concat([nativeOpenAppButton, nativeAppRefresh])
-      return targets
+    var targets = page === "settings" ? [nativeSettingsBack, nativeRefresh, nativeLanguageRow.focusTarget, nativeThroughputSetting.focusTarget, nativeGlobal, nativeRule, nativeDirect, nativeRoutingPresetSetting.focusTarget, nativeDnsDefault, nativeDnsGoogle, nativeDnsCloudflare].concat(recordedTrafficSetting.focusTargets,
+        [nativeRoutingToolsSetting.focusTarget, nativeProvidersRefresh.focusTarget, nativeSubscriptionsSetting.focusTarget, nativeCoreSetupRow.focusTarget, nativeOnboardingSetting.focusTarget, nativeAppStartupRow.focusTarget, nativeStartupSummaryRow.focusTarget, nativeHelpersRefresh.focusTarget, nativeFileImportRow.focusTarget, nativeProfileEditorRow.focusTarget, nativeQrExportRow.focusTarget, nativeDiagnosticsSetting.focusTarget, nativeHelpSetting.focusTarget, nativeSupportSetting.focusTarget, nativeSupportSetting.exportFocusTarget, nativeExitIpSetting.focusTarget, nativeQuitSetting.focusTarget])
+      : page === "subscriptions" ? [nativeSettingsBack, nativeRefresh, nativeRecoveryDisconnect, nativeSubscriptionAdd, nativeSubscriptionRefreshAll]
+      : page === "subscription" ? [nativeSettingsBack, nativeSubscriptionTest, nativeSubscriptionSort, nativeSubscriptionRefresh, nativeSubscriptionUsage, nativeSubscriptionEdit, nativeSubscriptionDelete, nativeSearch]
+      : [nativeSettingsControl, nativePowerControl, nativeGlobal, nativeRule, nativeDirect, nativeSubscriptionsButton, nativeImportEntry, nativeImportClipboard, nativeImportFile, nativeSearch]
+    if (page === "settings") targets.push(nativeRemoveSetting.focusTarget)
+    targets = targets.concat([nativeBatchCheck, nativeBatchCancel, nativeBatchDismiss, nativeBatchAbandon])
+    var searchIndex = targets.indexOf(nativeSearch)
+    if (searchIndex >= 0)
+      targets = targets.slice(0, searchIndex).concat(nativeProtocolChoices.tabTargets(), targets.slice(searchIndex))
+    // Follow the visible order: mode, connection checks, then profiles.
+    if (page === "main" && showMainConnectionTest) targets.splice(5, 0, nativeTestButton)
+    if (page === "main" && showMainLatencySection) targets.splice(showMainConnectionTest ? 6 : 5, 0, nativePingTest)
+    for (var s = 0; s < nativeSubscriptions.count; s++) {
+      var subscriptionRow = nativeSubscriptions.itemAt(s)
+      if (subscriptionRow) targets = targets.concat(subscriptionRow.focusTargets)
     }
-    if (page === "subscriptions") return [
-      subscriptionBackButton, subscriptionRefreshButton, subscriptionAddButton
-    ]
-    if (page === "settings") return [
-      settingsBackButton,
-      settingsLanguageRow.focusTarget,
-      settingsThroughputRow.focusTarget,
-      settingsCoreRow.focusTarget,
-      settingsFileImportRow.focusTarget,
-      settingsProfileEditorRow.focusTarget,
-      settingsQrExportRow.focusTarget,
-      settingsStartupRow.focusTarget,
-      settingsRoutingToolsRow.focusTarget,
-      settingsRuleRefreshRow.focusTarget,
-      settingsSubscriptionsRow.focusTarget,
-      settingsDiagnosticsRow.focusTarget,
-      settingsDiagnosticsExportRow.focusTarget,
-      settingsExitIpRow.focusTarget
-    ]
-    if (page === "main") return [
-      subscriptionsButton, fileImportButton, clipboardImportButton, profileSearch
-    ]
-    return []
+    if (page !== "subscriptions") targets.push(nativeRecoveryDisconnect)
+    targets = targets.concat([nativeEditorReopen, nativeEditorDiscard, nativeReconcile, nativeAcceptState])
+    for (var i = 0; i < nativeProfiles.count; i++) {
+      var row = nativeProfiles.itemAt(i)
+      if (row) targets = targets.concat(row.focusTargets)
+    }
+    if (page === "main") targets = targets.concat(nativeRequiredComponents.focusTargets)
+    if (page === "main") targets = [nativeStartApp, nativeStartCheck, nativeStartHelp].concat(targets)
+    if (page === "main" || page === "subscription")
+      targets = targets.concat([rowPin, rowRename, rowEdit, rowQr, rowExport, rowDetails, rowDelete])
+    if (page === "main") targets = targets.concat([nativeOpenAppButton, nativeAppRefresh])
+    return targets
   }
 
   function availablePanelTabTargets() {
@@ -1251,8 +1031,7 @@ Panel {
   }
 
   function scrollPanelControlIntoView(target) {
-    var flick = root.bootstrapRequired ? setupFlick : page === "diagnostics" ? advancedDiagnosticsPage.flickable : vless.nativeOwner ? nativeFlick : page === "subscriptions" ? subscriptionsFlick
-      : (page === "settings" ? settingsFlick : panelFlick)
+    var flick = root.bootstrapRequired ? setupFlick : page === "diagnostics" ? advancedDiagnosticsPage.flickable : nativeFlick
     if (!flick || !target) return
     // A docked control is already visible. Focusing it must not move the list.
     if (target.parent) {
@@ -1318,27 +1097,20 @@ Panel {
 
   function requestRoutingMode(mode) {
     var value = String(mode || "")
-    if (vless.nativeOwner) {
-      if (!vless.nativeCanAct || vless.nativeOutcomeUnknown || !vless.nativeSnapshot) return false
-      if (value === "rule" && vless.nativeSnapshot.routing.storedPreset === "") {
-        nativeRoutingPresetSwitchMode = true
-        routingPresetPrompt.openWith("")
-        return true
-      }
-      return vless.requestNativeAction("mode", "", value)
+    if (!vless.nativeCanAct || vless.nativeOutcomeUnknown || !vless.nativeSnapshot) return false
+    if (value === "rule" && vless.nativeSnapshot.routing.storedPreset === "") {
+      nativeRoutingPresetSwitchMode = true
+      routingPresetPrompt.openWith("")
+      return true
     }
-    if (value === "rule" && !vless.routingPresetConfigured) {
-      routingPresetPrompt.openWith(vless.routing.preset || "roscomvpn-default")
-      return
-    }
-    vless.setRoutingMode(value)
+    return vless.requestNativeAction("mode", "", value)
   }
 
   function applyFirstRoutingPreset(preset) {
-    var keepMode = vless.nativeOwner && !nativeRoutingPresetSwitchMode
+    var keepMode = !nativeRoutingPresetSwitchMode
     nativeRoutingPresetSwitchMode = false
     routingPresetPrompt.dismiss()
-    vless.useRoutingPreset(preset, keepMode)
+    if (vless.nativeCanAct) vless.useRoutingPreset(preset, keepMode)
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
@@ -1362,42 +1134,18 @@ Panel {
   }
 
   function addSubscription() {
-    if (vless.nativeOwner) return vless.startNativeSubscription("", "", "", "manual")
-    if (vless.busy || vless.probingProfiles || vless.subscriptionEditorLoading) return
-    vless.clearSubscriptionMessage()
-    editingSubscription = null
-    subscriptionImportFile = ""
-    subscriptionPrompt.title = textFor("subscription.add_title")
-    subscriptionPrompt.confirmLabel = textFor("common.add")
-    subscriptionPrompt.openWith("", "")
+    return vless.startNativeSubscription("", "", "", "manual")
   }
 
   function editSubscription(subscription) {
-    if (vless.nativeOwner) return subscription ? vless.startNativeSubscription(subscription.id, "", "", "manual") : false
-    if (vless.busy || vless.probingProfiles || vless.subscriptionEditorLoading || !subscription) return
-    editingSubscription = subscription
-    subscriptionImportFile = ""
-    subscriptionPrompt.title = textFor("subscription.edit_title", { name: subscription.name })
-    subscriptionPrompt.confirmLabel = textFor("common.save")
-    subscriptionPrompt.openWith(subscription.rawName || subscription.name, "")
-    vless.loadSubscriptionUrl(subscription)
+    return subscription ? vless.startNativeSubscription(subscription.id, "", "", "manual") : false
   }
 
   function confirmSubscription() {
     if (!subscriptionAccepted) return
-    if (vless.nativeOwner) {
-      var draft = vless.nativeSubscriptionDraft
-      if (draft) vless.requestNativeSubscriptionAction(draft.id ? "subscription-update" : "subscription-add", draft.id, subscriptionNameClean, subscriptionUrlClean)
-      return
-    }
-    var uuid = editingSubscription ? editingSubscription.uuid : ""
-    var started = subscriptionImportFile !== ""
-      ? vless.saveSubscriptionFile(subscriptionNameClean, uuid, subscriptionImportFile)
-      : vless.saveSubscription(subscriptionNameClean, uuid, subscriptionUrlClean)
-    if (!started) return
-    editingSubscription = null
-    subscriptionImportFile = ""
-    subscriptionPrompt.dismiss()
+    var draft = vless.nativeSubscriptionDraft
+    if (draft) vless.requestNativeSubscriptionAction(draft.id ? "subscription-update" : "subscription-add",
+      draft.id, subscriptionNameClean, subscriptionUrlClean)
   }
 
   function requestNativeSubscriptionDelete(subscription) {
@@ -1418,7 +1166,7 @@ Panel {
   }
 
   function probeAge(subscriptionUuid) {
-    var value = vless.subscriptionProbeTime(subscriptionUuid)
+    var value = vless.batch.probeTime(subscriptionUuid)
     if (value <= 0) return ""
     var seconds = Math.max(0, Math.floor((ageClock - value) / 1000))
     if (seconds < 60) return "tested just now"
@@ -1430,408 +1178,36 @@ Panel {
     return count + " " + (count === 1 ? singular : pluralForm)
   }
 
-  function favoriteCount(profiles) {
-    var count = 0
-    for (var i = 0; i < profiles.length; i++) {
-      if (profiles[i].favorite) count++
-    }
-    return count
-  }
-
-  function subscriptionMessageText() {
-    if (vless.subscriptionError !== "") return vless.subscriptionError
-    if (vless.subscriptionStatus === "") return ""
-    return vless.probingProfiles
-      ? vless.subscriptionStatus + " · " + vless.probeElapsedSeconds + "s"
-      : vless.subscriptionStatus
-  }
-
-  function toggleSubscriptionProbe(subscription) {
-    if (!subscription) return
-    if (vless.probingProfiles && vless.probingSubscriptionUuid === subscription.uuid)
-      vless.cancelProbe()
-    else vless.probeSubscription(subscription)
-  }
-
-  function selectedSubscription() {
-    if (vless.subscriptions.length === 0) return null
-    return vless.subscriptions[Math.max(0, Math.min(
-      subscriptionIndex, vless.subscriptions.length - 1
-    ))]
-  }
-
-  function setSubscriptionCursor(index) {
-    cursorActive = true
-    subscriptionIndex = Math.max(0, Math.min(index, vless.subscriptions.length - 1))
-  }
-
-  function scrollSubscriptionCursorIntoView() {
-    if (page !== "subscriptions" || !subscriptionsRepeater) return
-    var item = subscriptionsRepeater.itemAt(subscriptionIndex)
-    if (!subscriptionsFlick || !item) return
-    Qt.callLater(function() {
-      var point = item.mapToItem(subscriptionsFlick.contentItem, 0, 0)
-      var margin = Style.space(6)
-      var top = point.y
-      var bottom = top + item.height
-      var maxY = Math.max(0, subscriptionsFlick.contentHeight - subscriptionsFlick.height)
-      if (top < subscriptionsFlick.contentY + margin)
-        subscriptionsFlick.contentY = Math.max(0, top - margin)
-      else if (bottom > subscriptionsFlick.contentY + subscriptionsFlick.height - margin)
-        subscriptionsFlick.contentY = Math.min(maxY, bottom + margin - subscriptionsFlick.height)
-    })
-  }
-
-  function subscriptionProfiles(subscriptionUuid) {
-    var target = String(subscriptionUuid || "")
-    var out = []
-    for (var i = 0; i < vless.profiles.length; i++) {
-      if (vless.profiles[i].subscriptionUuid === target) out.push(vless.profiles[i])
-    }
-    var sortMode = subscriptionSortMode(target)
-    out.sort(function(a, b) {
-      // A connected profile stays first in every order: the live tunnel is
-      // stronger information than a transient endpoint test.
-      if (a.active !== b.active) return a.active ? -1 : 1
-      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1
-      if (sortMode === "default")
-        return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0)
-      var ar = vless.probeResult(a.uuid)
-      var br = vless.probeResult(b.uuid)
-      var aRank = ar === null ? 1 : (ar.reachable ? 0 : (ar.resolved ? 3 : 2))
-      var bRank = br === null ? 1 : (br.reachable ? 0 : (br.resolved ? 3 : 2))
-      if (aRank !== bRank) return aRank - bRank
-      if (aRank === 0 && ar.latencyMs !== br.latencyMs)
-        return sortMode === "pingDesc"
-          ? br.latencyMs - ar.latencyMs : ar.latencyMs - br.latencyMs
-      return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0)
-    })
-    return out
-  }
-
   function subscriptionSortMode(subscriptionUuid) {
     var value = subscriptionSortModes[String(subscriptionUuid || "")]
     return value === "pingAsc" || value === "pingDesc" ? value : "default"
   }
 
-  function cycleSubscriptionPingSort(subscriptionUuid) {
-    var target = String(subscriptionUuid || "")
-    if (target === "" || subscriptionProbeSummary(target).tested === 0) return
-    rememberCursor()
-    var next = {}
-    for (var key in subscriptionSortModes) next[key] = subscriptionSortModes[key]
-    next[target] = subscriptionSortMode(target) === "pingAsc" ? "pingDesc" : "pingAsc"
-    subscriptionSortModes = next
-    Qt.callLater(restoreCursor)
-  }
-
-  function subscriptionProbeSummary(subscriptionUuid) {
-    var profiles = subscriptionProfiles(subscriptionUuid)
-    var tested = 0
-    var unavailable = 0
-    var unresolved = 0
-    for (var i = 0; i < profiles.length; i++) {
-      var result = vless.probeResult(profiles[i].uuid)
-      if (result === null) continue
-      tested++
-      if (!result.resolved) unresolved++
-      else if (!result.reachable) unavailable++
-    }
-    return { tested: tested, unavailable: unavailable, unresolved: unresolved }
-  }
-
-  function activeSubscriptionProfile(subscriptionUuid) {
-    var profiles = subscriptionProfiles(subscriptionUuid)
-    for (var i = 0; i < profiles.length; i++) {
-      if (profiles[i].active) return profiles[i]
-    }
-    return null
-  }
-
-  function probeLabel(profileUuid) {
-    var result = vless.probeResult(profileUuid)
-    if (result === null) return ""
-    return result.reachable ? result.latencyMs + " ms"
-      : (result.resolved ? "Unavailable" : "DNS failed")
-  }
-
-  function buildProfileRows() {
-    var top = []
-    var query = profileFilter.trim().toLowerCase()
-    for (var i = 0; i < vless.profiles.length; i++) {
-      var profile = vless.profiles[i]
-      if (!profile.managed && profileMatches(profile, null, query)) {
-        top.push({
-          kind: "profile", profile: profile, active: profile.active,
-          favorite: profile.favorite, name: profile.name
-        })
-      }
-    }
-    for (var s = 0; s < vless.subscriptions.length; s++) {
-      var subscription = vless.subscriptions[s]
-      var allProfiles = subscriptionProfiles(subscription.uuid)
-      var providerMatch = query !== "" && (
-        String(subscription.name || "").toLowerCase().indexOf(query) >= 0
-        || String(subscription.rawName || "").toLowerCase().indexOf(query) >= 0)
-      var visibleProfiles = []
-      for (var m = 0; m < allProfiles.length; m++) {
-        if (providerMatch || profileMatches(allProfiles[m], subscription, query))
-          visibleProfiles.push(allProfiles[m])
-      }
-      if (query !== "" && !providerMatch && visibleProfiles.length === 0) continue
-      var activeProfile = activeSubscriptionProfile(subscription.uuid)
-      top.push({
-        kind: "subscription", subscription: subscription,
-        profiles: query === "" ? allProfiles : visibleProfiles,
-        active: activeProfile !== null, favorite: favoriteCount(allProfiles) > 0,
-        name: subscription.name
-      })
-    }
-    top.sort(function(a, b) {
-      if (a.active !== b.active) return a.active ? -1 : 1
-      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1
-      return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0)
-    })
-    var rows = []
-    for (var t = 0; t < top.length; t++) {
-      rows.push(top[t])
-      if (top[t].kind !== "subscription"
-          || (query === "" && expandedSubscriptions[top[t].subscription.uuid] !== true))
-        continue
-      rows.push({ kind: "subscription-sort", subscription: top[t].subscription })
-      for (var p = 0; p < top[t].profiles.length; p++) {
-        rows.push({ kind: "profile", profile: top[t].profiles[p], nested: true })
-      }
-    }
-    return rows
-  }
-
-  readonly property var profileRows: buildProfileRows()
-
-  function rowKey(row) {
-    if (!row) return ""
-    return row.kind === "subscription"
-      ? "subscription:" + row.subscription.uuid
-      : (row.kind === "subscription-sort"
-        ? "subscription-sort:" + row.subscription.uuid
-      : "profile:" + row.profile.uuid
-      )
-  }
-
-  function toggleSubscriptionGroup(subscriptionUuid) {
-    var target = String(subscriptionUuid || "")
-    if (target === "") return
-    rememberCursor()
-    var next = {}
-    for (var key in expandedSubscriptions) next[key] = expandedSubscriptions[key]
-    next[target] = next[target] !== true
-    expandedSubscriptions = next
-    Qt.callLater(restoreCursor)
-  }
-
   // Rows can re-sort after a connection or latency test, so the cursor tracks
   // the item it was on instead of the numeric slot that item used to occupy.
-  property string cursorKey: ""
-
-  function rememberCursor() {
-    cursorKey = rowKey(selectedRow())
-  }
-
-  function restoreCursor() {
-    if (focusSection === "configs" && cursorKey !== "") {
-      for (var i = 0; i < profileRows.length; i++) {
-        if (rowKey(profileRows[i]) === cursorKey) {
-          configIndex = i
-          break
-        }
-      }
-    }
-    ensureCursor()
-  }
-
-  function ensureCursor() {
-    if (profileRows.length === 0) {
-      focusSection = "header"
-      configIndex = 0
-      return
-    }
-    if (focusSection !== "configs" && focusSection !== "header") focusSection = "configs"
-    if (configIndex >= profileRows.length) configIndex = Math.max(0, profileRows.length - 1)
-    if (configIndex < 0) configIndex = 0
-    // Whatever the cursor ended up on is what it should follow next time —
-    // a clamp that lands on a different profile must not keep chasing the
-    // one it left behind.
-    rememberCursor()
-  }
-
-  function moveCursor(dx, dy) {
-    cursorActive = true
-    if (page === "subscriptions") {
-      if (vless.subscriptions.length === 0 || dy === 0) return
-      subscriptionIndex = Math.max(0, Math.min(
-        vless.subscriptions.length - 1, subscriptionIndex + dy
-      ))
-      scrollSubscriptionCursorIntoView()
-      return
-    }
-    ensureCursor()
-    if (dy === 0) return
-    if (focusSection === "header") {
-      if (dy > 0 && profileRows.length > 0) {
-        focusSection = "configs"
-        configIndex = 0
-        scrollCursorIntoView()
-      }
-      return
-    }
-    if (focusSection === "configs") {
-      if (dy < 0 && configIndex === 0) {
-        setHeaderCursor()
-        return
-      }
-      configIndex = Math.max(0, Math.min(profileRows.length - 1, configIndex + dy))
-      scrollCursorIntoView()
-    }
-  }
-
-  function setHeaderCursor() {
-    cursorActive = true
-    focusSection = "header"
-    if (panelFlick) panelFlick.contentY = 0
-  }
-
-  function setConfigCursor(index) {
-    cursorActive = true
-    focusSection = "configs"
-    pointerSelectingConfig = true
-    configIndex = index
-    pointerSelectingConfig = false
-    // Explicit, because hovering the row the cursor already sits on after a
-    // reorder changes no index and so fires no change handler.
-    rememberCursor()
-  }
-
-  function selectedRow() {
-    if (profileRows.length === 0) return null
-    return profileRows[Math.max(0, Math.min(configIndex, profileRows.length - 1))]
-  }
-
-  function selectedProfile() {
-    var row = selectedRow()
-    return row && row.kind === "profile" ? row.profile : null
-  }
-
-  function activateConfig(profile) {
-    if (vless.busy || !profile) return
-    if (profile.active) vless.disconnectOne(profile)
-    else vless.connectTo(profile)
-  }
-
-  function activateCursor() {
-    if (page === "subscriptions") {
-      var subscription = selectedSubscription()
-      if (subscription) toggleSubscriptionGroup(subscription.uuid)
-      return
-    }
-    ensureCursor()
-    if (focusSection === "header") vless.toggle()
-    else if (focusSection === "configs") {
-      var row = selectedRow()
-      if (row && row.kind === "subscription") toggleSubscriptionGroup(row.subscription.uuid)
-      else if (row && row.kind === "subscription-sort")
-        cycleSubscriptionPingSort(row.subscription.uuid)
-      else activateConfig(row ? row.profile : null)
-    }
-  }
 
   function requestDelete(profile) {
-    if (vless.nativeOwner) {
-      if (!vless.nativeCanAct || !profile || profile.managed) return false
-      pendingDelete = profile
-      return true
-    }
-    if (vless.busy || vless.editing || vless.importSourceBusy || !profile) return
-    if (profile.managed) {
-      openSubscriptions()
-      vless.subscriptionStatus = "Managed by " + profile.sourceName + " — edit or remove the subscription here"
-      return
-    }
+    if (!vless.nativeCanAct || !profile || profile.managed) return false
     pendingDelete = profile
+    return true
   }
 
-  function beginImport(kind, payload, suggested) {
+  function beginImport(kind, suggested) {
     importKind = String(kind)
-    importPayload = String(payload)
     // A provider filename can come back empty; offer a neutral profile name.
     importDialog.openWith(suggested !== "" ? String(suggested) : vless.suggestName())
   }
 
-  function beginSubscriptionImport(kind, payload, suggested) {
-    vless.clearSubscriptionMessage()
-    editingSubscription = null
-    subscriptionPrompt.title = kind === "file"
-      ? textFor("subscription.add_from_file")
-      : textFor("subscription.add_from_clipboard")
-    subscriptionPrompt.confirmLabel = textFor("common.add")
-    var name = suggested !== "" ? String(suggested) : "Subscription"
-    if (kind === "file") {
-      subscriptionImportFile = String(payload)
-      subscriptionPrompt.openFromFile(name)
-    } else {
-      subscriptionImportFile = ""
-      subscriptionPrompt.openWith(name, String(payload))
-    }
-  }
-
   function cancelImport(preserveNative) {
-    if (vless.nativeOwner && !preserveNative) vless.cancelNativeImport()
+    if (!preserveNative) vless.imports.cancel()
     importKind = ""
-    importPayload = ""
     importDialog.dismiss()
     bundleImportPrompt.dismiss()
     keyCatcher.forceActiveFocus()
   }
 
-  function requestEdit(profile) {
-    if (vless.nativeOwner) return false
-    if (vless.busy || vless.editing || vless.importSourceBusy || !profile) return
-    if (profile.managed) {
-      openSubscriptions()
-      vless.subscriptionStatus = "Managed by " + profile.sourceName + " — edit the subscription instead"
-      return
-    }
-    pendingEdit = profile
-  }
-
-  // Either target takes the panel with it: the config goes to a zenity window
-  // that would otherwise open behind a layer surface holding exclusive
-  // keyboard focus, and the name goes to a centred window of its own.
-  function confirmEdit(kind) {
-    var profile = pendingEdit
-    pendingEdit = null
-    if (!profile || kind === "") return
-    // A refused rename (a profile went away, an operation is running) leaves
-    // nothing on screen — closing then would just lose the list.
-    if (kind === "name") {
-      if (!requestRename(profile)) return
-    } else {
-      if (!handOffToEditor(profile)) return
-    }
-    close()
-  }
-
   function handOffToEditor(profile) {
-    if (vless.nativeOwner) {
-      if (!vless.startNativeEditor(profile)) return false
-      editHandedOff = true
-      return true
-    }
-    if (profile && profile.managed) {
-      openSubscriptions()
-      vless.subscriptionStatus = "Managed by " + profile.sourceName + " — edit the subscription instead"
-      return false
-    }
-    if (!vless.editConfig(profile, "")) return false
+    if (!vless.startNativeEditor(profile)) return false
     editHandedOff = true
     return true
   }
@@ -1839,24 +1215,10 @@ Panel {
   // Returns whether the prompt opened, so callers know whether the panel has
   // anything to hand over to.
   function requestRename(profile) {
-    if (vless.nativeOwner) {
-      if (!vless.nativeLocalProfile(profile)) return false
-      pendingRename = profile
-      renameWindow.openWith(profile.name)
-      close()
-      return true
-    }
-    if (vless.busy || vless.editing || vless.importSourceBusy || !profile) return false
-    if (profile.managed) {
-      openSubscriptions()
-      vless.subscriptionStatus = "Profile names are supplied by " + profile.sourceName
-      return false
-    }
-    // Two overlay surfaces with exclusive keyboard focus would fight; the
-    // code the user is no longer looking at loses.
-    if (vless.qrVisible) vless.closeQr()
+    if (!vless.nativeLocalProfile(profile)) return false
     pendingRename = profile
-    renameWindow.openWith(profile.rawName || profile.name)
+    renameWindow.openWith(profile.name)
+    close()
     return true
   }
 
@@ -1909,47 +1271,17 @@ Panel {
     var profile = pendingRename
     var name = renameClean
     cancelRename()
-    vless.renameConfig(profile, name)
+    vless.requestNativeProfileAction("profile-rename", profile.uuid, name)
     // Native operation results live in the panel, not the closed editor.
-    if (vless.nativeOwner) open()
+    open()
   }
 
   function confirmImport() {
-    if (!importAccepted) return
-    if (vless.nativeOwner) {
-      if (vless.confirmNativeImport(importNameClean)) cancelImport()
-      return
-    }
-    var kind = importKind
-    var payload = importPayload
-    var name = importNameClean
-    cancelImport()
-    if (kind === "file") vless.importFile(payload, name)
-    else if (kind === "text") vless.importText(payload, name)
+    if (importAccepted && vless.imports.confirmProfile(importNameClean)) cancelImport()
   }
 
   function copyToClipboard(value) {
     vless.copyText(value)
-  }
-
-  function scrollCursorIntoView() {
-    if (focusSection !== "configs" || !configRepeater) return
-    // itemAt, not configColumn.children[i]: the Repeater itself sits in the
-    // children list ahead of its delegates, so raw indexing is off by one.
-    var item = configRepeater.itemAt(configIndex)
-    if (!panelFlick || !item) return
-    Qt.callLater(function() {
-      if (!item) return
-      var margin = Style.space(6)
-      var point = item.mapToItem(panelFlick.contentItem, 0, 0)
-      var top = point.y
-      var bottom = top + item.height
-      var viewTop = panelFlick.contentY
-      var viewBottom = viewTop + panelFlick.height
-      var maxY = Math.max(0, panelFlick.contentHeight - panelFlick.height)
-      if (top < viewTop + margin) panelFlick.contentY = Math.max(0, top - margin)
-      else if (bottom > viewBottom - margin) panelFlick.contentY = Math.min(maxY, bottom + margin - panelFlick.height)
-    })
   }
 
   implicitWidth: button.implicitWidth
@@ -1977,10 +1309,6 @@ Panel {
     }
     pendingDelete = null
     pendingSubscriptionDelete = null
-    pendingEdit = null
-    profileSearchRequested = false
-    editingSubscription = null
-    subscriptionImportFile = ""
     subscriptionPrompt.dismiss()
     routingPresetPrompt.dismiss()
     nativeRoutingPresetSwitchMode = false
@@ -2002,23 +1330,15 @@ Panel {
       // now needs no rescue.
       editHandedOff = false
       cursorActive = false
-      hoveredSubscriptionServerUuid = ""
-      if (panelFlick) panelFlick.contentY = 0
       if (nativeFlick) nativeFlick.contentY = 0
       vless.refresh()
       Qt.callLater(function() {
         if (removeReview.terminalOpened) { removeReview.openReview(); return }
         keyCatcher.forceActiveFocus()
-        if (vless.onboardingNeeded && !root.onboardingDismissed) root.openOnboarding(1)
         root.syncNativeOnboarding()
       })
     }
   }
-  onConfigIndexChanged: {
-    rememberCursor()
-    if (!pointerSelectingConfig) scrollCursorIntoView()
-  }
-  onProfileRowsChanged: restoreCursor()
 
   Timer {
     interval: 60000
@@ -2031,6 +1351,18 @@ Panel {
   Service {
     id: vless
     objectName: "omavlessService"
+    Component.onDestruction: {
+      closeQr()
+      // Omarchy has no uninstall hook: `plugin remove` first unloads this QML,
+      // then deletes the checkout. The detached guard waits through hot reloads
+      // but cleans runtime units after an explicit disable or checkout removal.
+      // Discovery may not have completed before unload. This fixed OS wrapper
+      // survives checkout removal, is quiet without the optional package, and
+      // the Rust command independently checks committed ownership before effects.
+      Quickshell.execDetached(["/bin/sh", "-c", "if [ -x /usr/bin/omavless ]; then exec /usr/bin/omavless plugin watch-removal; fi"])
+      if (!nativeOwner)
+        Quickshell.execDetached(["bash", backendPath, "watch-plugin-removal"])
+    }
     settings: root.settings
     panelVisible: root.opened
     nativeRuntimeUnavailable: root.runtimePanelState !== ""
@@ -2044,10 +1376,8 @@ Panel {
     nativeDetailsProfileId: root.opened && nativeOwner && nativeCanAct && root.nativeExpandedDetailsId === root.nativeSelectedProfile
       && (root.page === "main" || root.page === "subscription") ? root.nativeExpandedDetailsId : ""
     diagnosticsPageVisible: root.opened && root.page === "diagnostics"
-    trafficMonitoring: !vless.nativeOwner && ((root.opened && root.page === "main") || vless.showBarThroughput)
     nativeTrafficMonitoring: vless.nativeOwner && ((root.opened && root.page === "main") || vless.showBarThroughput)
     nativePingMonitoring: root.showMainLatencySection && vless.nativeOwner && root.opened && root.page === "main"
-    pingMonitoring: !vless.nativeOwner && root.opened && root.page === "main"
   }
 
   Connections {
@@ -2063,8 +1393,6 @@ Panel {
     }
     function onNativeSubscriptionReady(name, url, kind, editing) {
       if (!root.opened) root.open()
-      root.editingSubscription = null
-      root.subscriptionImportFile = ""
       subscriptionPrompt.title = root.textFor(editing ? "native.subscription.edit" : kind === "file" ? "native.subscription.file" : "subscription.add_title")
       subscriptionPrompt.confirmLabel = root.textFor(editing ? "common.save" : "common.add")
       subscriptionPrompt.openWith(name, url)
@@ -2073,21 +1401,22 @@ Panel {
       if (root.nativeSubscriptionRecovery && root.nativeSubscriptionRecovery.id === vless.nativeSubscriptionStatusId)
         root.nativeSubscriptionRecovery = null
       subscriptionPrompt.dismiss()
-      root.editingSubscription = null
     }
     function onNativeRoutingRuleAdded(operationId) {
       routingToolsPrompt.completeRule(operationId)
     }
-    function onNativeSnapshotChanged() {
+    function onNativeCatalogChanged() {
       if (!vless.nativeOwner || !vless.nativeSnapshot) return
-      if (root.page === "subscription" && !vless.nativeSnapshot.subscriptions.some(function(s) { return s.id === root.nativeSubscriptionId })) root.openSubscriptions()
-      if (!vless.nativeSnapshot.profiles.some(function(p) { return p.id === root.nativeSelectedProfile })) {
+      if (root.page === "subscription" && !vless.nativeCatalog.subscriptions.some(function(s) { return s.id === root.nativeSubscriptionId })) root.openSubscriptions()
+      if (!vless.nativeCatalog.profiles.some(function(p) { return p.id === root.nativeSelectedProfile })) {
         root.nativeSelectedProfile = ""
         // A group is a separate keyboard target. Losing/no profile selection
         // must not clear that still-present group during ordinary polling.
         if (root.nativeCursorTarget && root.nativeCursorTarget.kind === "profile") root.nativeCursor = -1
       }
-      root.syncNativeOnboarding()
+    }
+    function onNativeSnapshotChanged() {
+      if (vless.nativeOwner && vless.nativeSnapshot) root.syncNativeOnboarding()
     }
     // The exit handler publishes error fields after releasing nativePending.
     // Observe its completed publication, not an intermediate success-shaped state.
@@ -2111,7 +1440,6 @@ Panel {
       root.quitConfirmation = false
       root.pendingDelete = null
       root.pendingSubscriptionDelete = null
-      root.pendingEdit = null
       root.pendingRename = null
       root.cursorActive = false
       subscriptionPrompt.dismiss()
@@ -2120,41 +1448,6 @@ Panel {
       onboardingWizard.dismiss()
       routingToolsPrompt.dismiss()
       root.cancelImport()
-    }
-    function onProfilesChanged() { root.restoreCursor() }
-    function onOnboardingNeededChanged() {
-      if (root.opened && vless.onboardingNeeded && !root.onboardingDismissed)
-        root.openOnboarding(1)
-    }
-    function onSubscriptionsChanged() {
-      root.subscriptionIndex = Math.max(0, Math.min(
-        root.subscriptionIndex, vless.subscriptions.length - 1
-      ))
-    }
-    function onSubscriptionUrlReady(uuid, url) {
-      if (!root.subscriptionPrompt.visible || root.editingSubscription === null
-          || root.editingSubscription.uuid !== uuid) return
-      root.subscriptionPrompt.urlValue = url
-      root.subscriptionPrompt.focusUrl()
-    }
-    // The picker runs whether or not the popup is open (bar right-click,
-    // IPC); open the popup so the name prompt has somewhere to appear.
-    function onImportReady(kind, payload, suggestedName) {
-      if (vless.nativeOwner && ["native-file", "native-clipboard", "native-entry"].indexOf(kind) < 0) return
-      if (!root.opened) root.open()
-      root.beginImport(kind, payload, suggestedName)
-    }
-    function onNativeBundleReady() {
-      if (!root.opened) root.open()
-      bundleImportPrompt.open()
-    }
-    function onNativeImportCodeChanged() {
-      if (vless.nativeOwner && vless.nativeImportCode !== "" && !root.opened) root.open()
-    }
-    function onSubscriptionImportReady(kind, payload, suggestedName) {
-      if (vless.nativeOwner) return
-      if (!root.opened) root.open()
-      root.beginSubscriptionImport(kind, payload, suggestedName)
     }
     // The QR window is centred on the screen and takes keyboard focus; the
     // panel behind it is in the way, so it goes — as does a rename prompt,
@@ -2168,11 +1461,6 @@ Panel {
     // The panel stepped aside for an editor that never appeared — and it is
     // the only place lastError is read, so it comes back to say why. Cancel
     // and no-change do not reach this: they are not failures.
-    function onEditFailed(reason) {
-      if (!root.editHandedOff) return
-      root.editHandedOff = false
-      if (!root.opened) root.open()
-    }
     // Cancel, no-change and completed saves are terminal but not failures.
     // Retire the UI-only marker so a later headless editor failure cannot
     // mistake this panel for the caller that needs reopening.
@@ -2180,6 +1468,22 @@ Panel {
     function onNativeEditorAttention() {
       root.editHandedOff = false
       if (!root.opened) root.open()
+    }
+  }
+
+  Connections {
+    target: vless.imports
+    // File and clipboard previews can finish while the popup is closed.
+    function onProfileReady(kind, suggestedName) {
+      if (!root.opened) root.open()
+      root.beginImport(kind, suggestedName)
+    }
+    function onBundleReady() {
+      if (!root.opened) root.open()
+      bundleImportPrompt.open()
+    }
+    function onErrorCodeChanged() {
+      if (vless.nativeOwner && vless.imports.errorCode !== "" && !root.opened) root.open()
     }
   }
 
@@ -2203,67 +1507,42 @@ Panel {
     // VPN toggle, not panel visibility — open/close/show/hide already cover
     // the popup, and the bar's left click promises the same thing.
     function toggle(): string {
-      if (vless.nativeOwner) {
-        var stopping = vless.nativeCanTargetedStop
-        if (!root.nativeToggleConnection()) return "error: native action unavailable"
-        if (stopping) return "ok: stop request pending"
-        return root.nativePendingPowerTarget !== null ? "ok: confirmation required" : "ok"
-      }
-      return vless.toggle() ? "ok" : "error: " + vless.actionRejection
+      var stopping = vless.nativeCanTargetedStop
+      if (!root.nativeToggleConnection()) return "error: native action unavailable"
+      if (stopping) return "ok: stop request pending"
+      return root.nativePendingPowerTarget !== null ? "ok: confirmation required" : "ok"
     }
     function refresh(): string {
       return vless.refresh() ? "ok" : "error: " + vless.actionRejection
     }
     function down(): string {
-      if (vless.nativeOwner) {
-        var stopping = vless.nativeCanTargetedStop
-        if (!vless.requestNativeAction("disconnect", "", "")) return "error: native action unavailable"
-        return stopping ? "ok: stop request pending" : "ok"
-      }
-      return vless.disconnectAll() ? "ok" : "error: " + vless.actionRejection
+      var stopping = vless.nativeCanTargetedStop
+      if (!vless.requestNativeAction("disconnect", "", "")) return "error: native action unavailable"
+      return stopping ? "ok: stop request pending" : "ok"
     }
-    function status(): string { return vless.nativeOwner ? root.nativeIpc.status : vless.statusText }
-    function routing(): string { return vless.nativeOwner ? root.nativeIpc.routing : vless.routingTitle + " · " + vless.routingSummary }
+    function status(): string { return root.nativeIpc.status }
+    function routing(): string { return root.nativeIpc.routing }
     // Credential-free support snapshot. Names, ids, endpoints, provider URLs
     // and free-form error strings stay out because they can identify a user
     // even when they do not contain the complete profile credential.
     function diagnostics(): string {
-      if (vless.nativeOwner) return JSON.stringify(root.nativeIpc.diagnostics)
-      return JSON.stringify({
-        active: vless.active,
-        profiles: vless.profiles.length,
-        favorites: vless.favoriteProfileCount,
-        subscriptions: vless.subscriptions.length,
-        routingMode: vless.routing.mode,
-        routingSource: vless.routing.source,
-        coreInstalled: vless.coreSetup.installed,
-        tunReady: vless.coreSetup.tunReady,
-        statusFailures: vless.statusFailureCount,
-        statusRunning: vless.statusProcessRunning
-      })
+      return JSON.stringify(root.nativeIpc.diagnostics)
     }
     // The connection grid without the panel. Rates and ping only move while
     // something is watching them, so a headless caller sees the totals and
     // the addresses live, and "--" where a sample would have to be paid for.
-    function details(): string { return vless.nativeOwner ? root.nativeIpc.details : vless.detailsText() }
+    function details(): string { return root.nativeIpc.details }
     // Native IPC requests a preview/confirmation, never implicit replacement.
-    // Legacy import retains its original filename-based behavior.
     // (`import` is a JS keyword, hence the longer name.)
     function importConfig(path: string): string {
-      if (vless.nativeOwner)
-        return vless.startNativeImport("file", path) ? "ok: confirmation required" : "error: native import unavailable"
-      var name = vless.sanitizeName(path)
-      if (!vless.isValidName(name)) return "error: cannot derive a profile name from " + path
-      if (vless.countByName(name) > 1) return "error: ambiguous profile name " + name
-      return vless.importFile(path, name) ? name : "error: " + vless.actionRejection
+      return vless.imports.openFile(path) ? "ok: confirmation required" : "error: native import unavailable"
     }
     // Takes a profile name or id; a name shared by several
     // profiles is refused rather than resolved to an arbitrary one.
     function edit(target: string): string {
       var resolved = vless.resolveTarget(target)
       if (!resolved.profile) return "error: " + resolved.error
-      if (vless.nativeOwner) return vless.editConfig(resolved.profile, "") ? "ok" : "error: native editor unavailable"
-      return vless.editConfig(resolved.profile, "") ? "ok" : "error: " + vless.actionRejection
+      return vless.startNativeEditor(resolved.profile) ? "ok" : "error: native editor unavailable"
     }
     // Same target resolution as edit; the new name is a display label, so
     // anything single-line goes — except a name another profile already
@@ -2275,19 +1554,14 @@ Panel {
       var value = String(newName || "").trim()
       if (value === "") return "error: the new name must not be empty"
       if (value !== profile.name && vless.countByName(value) > 0) return "error: a profile named " + value + " already exists"
-      if (vless.nativeOwner) return vless.renameConfig(profile, value) ? "ok" : "error: native rename unavailable"
-      return vless.renameConfig(profile, value) ? "ok" : "error: " + vless.actionRejection
+      return vless.requestNativeProfileAction("profile-rename", profile.uuid, value) ? "ok" : "error: native rename unavailable"
     }
     function importPick(): string {
-      if (vless.nativeOwner) {
-        root.close()
-        return vless.startNativeImport("file") ? "ok" : "error: native import unavailable"
-      }
-      return vless.pickConfigFile() ? "ok" : "error: " + vless.actionRejection
+      root.close()
+      return vless.imports.openFile() ? "ok" : "error: native import unavailable"
     }
     function importPaste(): string {
-      if (vless.nativeOwner) return vless.startNativeImport("clipboard") ? "ok" : "error: native import unavailable"
-      return vless.pasteConfig() ? "ok" : "error: " + vless.actionRejection
+      return vless.imports.paste() ? "ok" : "error: native import unavailable"
     }
     // Headless export — no warning dialog: an explicit path in argv is
     // already deliberate in a way a panel click is not. The file lands 0600.
@@ -2295,7 +1569,7 @@ Panel {
       var resolved = vless.resolveTarget(target)
       if (!resolved.profile) return "error: " + resolved.error
       if (String(path || "") === "") return "error: no destination path"
-      return vless.exportToPath(resolved.profile, path) ? "ok" : "error: " + vless.actionRejection
+      return vless.startNativeFileExport(resolved.profile, path) ? "ok" : "error: " + vless.actionRejection
     }
     // The QR has its own window, so this never touches the panel — a
     // headless caller gets the code centred on screen and nothing else.
@@ -2304,8 +1578,8 @@ Panel {
       if (!resolved.profile) return "error: " + resolved.error
       // "ok" has to mean a code is coming: with no panel in the way, the
       // return value is the only thing a headless caller gets back.
-      var problem = vless.showQr(resolved.profile)
-      return problem === "" ? "ok" : "error: " + (vless.nativeOwner ? root.textFor(problem) : problem)
+      var problem = vless.showNativeQr(resolved.profile)
+      return problem === "" ? "ok" : "error: " + root.textFor(problem)
     }
   }
 
@@ -2313,24 +1587,20 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: vless.showBarThroughput && (vless.nativeOwner ? root.nativeView.connected : vless.active) && vless.barThroughput !== ""
+    text: vless.showBarThroughput && root.nativeView.connected && vless.barThroughput !== ""
       ? root.barStatusIcon + " " + vless.barThroughput
       : root.barStatusIcon
-    slotSize: vless.showBarThroughput && (vless.nativeOwner ? root.nativeView.connected : vless.active) && vless.barThroughput !== "" && !vertical
+    slotSize: vless.showBarThroughput && root.nativeView.connected && vless.barThroughput !== "" && !vertical
       ? Style.bar.iconSlot * 4 : Style.bar.iconSlot
     tooltipText: root.safeTooltip(root.barTooltip, 220)
     foreground: root.barIconColor
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) {
-        if (vless.nativeOwner) {
-          if (root.nativeView.connected || vless.nativeCanTargetedStop || root.nativeObservedTransitionStop)
-            root.nativeToggleConnection()
-          else root.open()
-        } else if (vless.active) vless.disconnectAll()
+        if (root.nativeView.connected || vless.nativeCanTargetedStop || root.nativeObservedTransitionStop)
+          root.nativeToggleConnection()
         else root.open()
       } else if (buttonCode === Qt.MiddleButton) {
         vless.refresh()
-        if (!vless.nativeOwner) vless.refreshExitIp()
       } else {
         // Left click opens/closes the panel — the VPN toggle lives on the
         // hero switch, the `t` key, and the IPC `toggle` command.
@@ -2353,10 +1623,8 @@ Panel {
     // endpoint can still outgrow it — that is what the tooltip is for.
     contentWidth: panel.fittedContentWidth(Style.space(460))
     contentHeight: panel.fittedContentHeight(
-      removeReview.visible || helpPrompt.visible || subscriptionUsagePrompt.visible ? Style.space(600) : root.bootstrapRequired ? setupPage.implicitHeight : onboardingWizard.visible ? Style.space(600) : root.page === "diagnostics" ? advancedDiagnosticsPage.implicitHeight : vless.nativeOwner ? nativeColumn.implicitHeight + (nativeProfileActions.visible ? nativeProfileActions.height + Style.space(12) : 0) + (nativeAppFooter.visible ? nativeAppFooter.height + Style.space(12) : 0) : root.page === "subscriptions" ? subscriptionsColumn.implicitHeight
-        : (root.page === "settings" ? settingsColumn.implicitHeight
-          : (root.page === "diagnostics"
-            ? advancedDiagnosticsPage.implicitHeight : column.implicitHeight)),
+      removeReview.visible || helpPrompt.visible || subscriptionUsagePrompt.visible ? Style.space(600) : root.bootstrapRequired ? setupPage.implicitHeight : onboardingWizard.visible ? Style.space(600) : root.page === "diagnostics" ? advancedDiagnosticsPage.implicitHeight : nativeColumn.implicitHeight + (nativeProfileActions.visible ? nativeProfileActions.height + Style.space(12) : 0)
+          + (nativeAppFooter.visible ? nativeAppFooter.height + Style.space(12) : 0),
       Style.space(600)
     )
 
@@ -2364,17 +1632,18 @@ Panel {
       id: keyCatcher
       anchors.fill: parent
       blocked: removeReview.visible || helpPrompt.visible || subscriptionUsagePrompt.visible || root.quitConfirmation || root.pendingDelete !== null || root.pendingSubscriptionDelete !== null
-        || root.pendingEdit !== null || importDialog.visible || importEntryPrompt.visible || bundleImportPrompt.visible || subscriptionPrompt.visible
+        || importDialog.visible || importEntryPrompt.visible || bundleImportPrompt.visible || subscriptionPrompt.visible
         || routingPresetPrompt.visible || startupPrompt.visible || onboardingWizard.visible
-        || routingToolsPrompt.visible || profileSearch.activeFocus || nativeSearch.activeFocus
+        || routingToolsPrompt.visible || nativeSearch.activeFocus
         || root.panelTabFocusActive || advancedDiagnosticsPage.keyboardControlActive
       onMoveRequested: function(dx, dy) {
-        if (root.bootstrapRequired) { root.focusPanelControl(dy < 0 ? -1 : 1); return }
-        if (vless.nativeOwner) { root.moveNativeCursor(dy); return }
-        if (!root.cursorActive) { root.cursorActive = true; return }
-        root.moveCursor(dx, dy)
+        if (root.bootstrapRequired) root.focusPanelControl(dy < 0 ? -1 : 1)
+        else root.moveNativeCursor(dy)
       }
-      onActivateRequested: { if (root.bootstrapRequired) root.focusPanelControl(1); else if (vless.nativeOwner) root.activateNativeCursor(); else if (root.cursorActive) root.activateCursor() }
+      onActivateRequested: {
+        if (root.bootstrapRequired) root.focusPanelControl(1)
+        else root.activateNativeCursor()
+      }
       onCloseRequested: {
         if (root.collapseNativeProtocolChooser()) return
         if (root.bootstrapRequired) root.close()
@@ -2385,89 +1654,21 @@ Panel {
         else root.close()
       }
       onTabRequested: function(direction) { root.focusPanelControl(direction) }
-      onDeleteRequested: {
-        if (root.bootstrapRequired) return
-        if (vless.nativeOwner) return
-        if (root.page === "subscriptions") {
-          if (root.cursorActive && !vless.probingProfiles)
-            root.pendingSubscriptionDelete = root.selectedSubscription()
-        } else if (root.cursorActive && root.focusSection === "configs") {
-          root.requestDelete(root.selectedProfile())
-        }
-      }
       onTextKey: function(t) {
         if (root.bootstrapRequired) return
         if (root.page === "diagnostics") {
-          if (t === "r" || t === "R") vless.refreshAdvancedDiagnostics()
+          if (t === "r" || t === "R") vless.refreshNativeDiagnostics()
           else if (t === "/") advancedDiagnosticsPage.resetSearchFocus()
           return
         }
-        if (vless.nativeOwner) {
-          if (t === "r" || t === "R") vless.refresh()
-          else if (t === "g" || t === "G") root.openSettings()
-          else if (t === "s" || t === "S") root.openSubscriptions()
-          else if (root.page === "main" || root.page === "subscription") {
-            if (t === "t" || t === "T") root.nativeToggleConnection()
-            else if (t === "/") nativeSearch.forceActiveFocus()
-            else if ((t === "q" || t === "Q") && root.nativeSelectedRecord() !== null)
-              root.nativeQrRefusalCode = vless.showQr(root.nativeSelectedRecord())
-          }
-          return
-        }
-        if (root.page === "diagnostics") {
-          if (t === "r" || t === "R") vless.refreshAdvancedDiagnostics()
-          else if (t === "/") advancedDiagnosticsPage.resetSearchFocus()
-          return
-        }
-        if (root.page === "settings") {
-          if (t === "s" || t === "S") root.openSubscriptions()
-          else if (t === "r" || t === "R") vless.refresh()
-          return
-        }
-        if (root.page === "subscriptions") {
-          if (t === "a" || t === "A") root.addSubscription()
-          else if (t === "r" || t === "R") vless.refreshAllSubscriptions()
-          else if ((t === "e" || t === "E") && root.cursorActive)
-            root.editSubscription(root.selectedSubscription())
-          else if ((t === "p" || t === "P") && root.cursorActive)
-            root.toggleSubscriptionProbe(root.selectedSubscription())
-          else if ((t === "x" || t === "X") && root.cursorActive && !vless.probingProfiles)
-            root.pendingSubscriptionDelete = root.selectedSubscription()
-          return
-        }
-        if (t === "t" || t === "T") vless.toggle()
+        if (t === "r" || t === "R") vless.refresh()
         else if (t === "g" || t === "G") root.openSettings()
-        else if (t === "/") root.openProfileSearch()
-        else if (t === "r" || t === "R") vless.refresh()
-        else if (t === "d" || t === "D") vless.disconnectAll()
-        else if (t === "i" || t === "I") vless.pickConfigFile()
-        else if (t === "v" || t === "V") vless.pasteConfig()
-        else if (t === "f" || t === "F") {
-          var favoriteProfile = root.selectedProfile()
-          if (root.cursorActive && root.focusSection === "configs" && favoriteProfile)
-            vless.toggleFavorite(favoriteProfile)
-        }
-        else if ((t === "s" || t === "S") && vless.supports("subscriptions")) root.openSubscriptions()
-        else if (t === "p" || t === "P") {
-          var row = root.selectedRow()
-          if (root.cursorActive && root.focusSection === "configs"
-              && row && row.kind === "subscription")
-            root.toggleSubscriptionProbe(row.subscription)
-        }
-        // e and n skip the chooser, but not the closing: the panel is as much
-        // in the way of zenity and of the rename window as it is of the QR.
-        else if (t === "e" || t === "E") {
-          if (root.cursorActive && root.focusSection === "configs") {
-            if (root.handOffToEditor(root.selectedProfile())) root.close()
-          }
-        }
-        else if (t === "n" || t === "N") {
-          if (root.cursorActive && root.focusSection === "configs"
-              && root.requestRename(root.selectedProfile())) root.close()
-        }
-        else if (t === "q" || t === "Q") {
-          if (root.cursorActive && root.focusSection === "configs") vless.showQr(root.selectedProfile())
-          else if (vless.active) vless.showQr(vless.primaryProfile)
+        else if (t === "s" || t === "S") root.openSubscriptions()
+        else if (root.page === "main" || root.page === "subscription") {
+          if (t === "t" || t === "T") root.nativeToggleConnection()
+          else if (t === "/") nativeSearch.forceActiveFocus()
+          else if ((t === "q" || t === "Q") && root.nativeSelectedRecord() !== null)
+            root.nativeQrRefusalCode = vless.showNativeQr(root.nativeSelectedRecord())
         }
       }
 
@@ -2542,7 +1743,7 @@ Panel {
         anchors.right: parent.right
         anchors.bottom: nativeProfileActions.visible ? nativeProfileActions.top : parent.bottom
         anchors.bottomMargin: nativeProfileActions.visible ? Style.space(12) : 0
-        visible: !root.bootstrapRequired && vless.nativeOwner && root.page !== "diagnostics"
+        visible: !root.bootstrapRequired && root.page !== "diagnostics"
         clip: true
         contentWidth: width
         contentHeight: nativeColumn.implicitHeight
@@ -2621,7 +1822,7 @@ Panel {
             Layout.fillWidth: true
             readonly property var target: root.nativePowerTarget()
             visible: root.page === "main" && (root.nativePowerConfirmationStale
-              || (root.nativeView.state === "disconnected" && root.nativeView.profiles.length > 0))
+              || (root.nativeView.state === "disconnected" && root.nativeCatalog.profiles.length > 0))
             text: root.nativePowerConfirmationStale ? root.textFor("native.power.changed")
               : target ? root.textFor("native.power.target", {name:target.name}) : root.textFor("native.power.choose")
             textFormat: Text.PlainText
@@ -2751,8 +1952,8 @@ Panel {
           PlainText { Layout.fillWidth: true; visible: vless.nativeActionRunning && root.nativeTransitionKind === "" && !vless.nativeMetadataBusy; text: root.textFor("native.pending"); textFormat: Text.PlainText; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeOutcomeUnknown; text: root.textFor("native.unknownOutcome"); textFormat: Text.PlainText; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeActionCode !== ""; text: vless.nativeActionCode ? root.textFor("error." + vless.nativeActionCode) : ""; textFormat: Text.PlainText; color: vless.nativeActionCode === "dns_pair_required" ? root.foreground : root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-          PlainText { Layout.fillWidth: true; visible: vless.nativeImportBusy; text: root.textFor("native.importBusy"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-          PlainText { Layout.fillWidth: true; visible: vless.nativeImportCode !== ""; text: vless.nativeImportCode ? root.nativeImportErrorText() : ""; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+          PlainText { Layout.fillWidth: true; visible: vless.imports.busy; text: root.textFor("native.importBusy"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+          PlainText { Layout.fillWidth: true; visible: vless.imports.errorCode !== ""; text: vless.imports.errorCode ? root.nativeImportErrorText() : ""; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           Button {
             id: nativeRecoveryDisconnect
             visible: vless.nativeCanTargetedStop || vless.nativeStopAttempt !== null || recoveryStop
@@ -2796,7 +1997,7 @@ Panel {
             Layout.fillWidth: true
             spacing: Style.space(6)
             Button { id: nativeGlobal; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("global"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "global" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && root.nativeView.mode !== "global"; onClicked: vless.requestNativeAction("mode", "", "global") }
-            Button { id: nativeRule; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("rule"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "rule" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && (root.nativeView.mode !== "rule" || vless.nativeSnapshot.routing.storedPreset === ""); onClicked: root.requestRoutingMode("rule") }
+            Button { id: nativeRule; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("rule"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "rule" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && !!vless.nativeSnapshot && (root.nativeView.mode !== "rule" || vless.nativeSnapshot.routing.storedPreset === ""); onClicked: root.requestRoutingMode("rule") }
             Button { id: nativeDirect; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.nativeModeLabel("direct"); foreground: root.nativeView.modeConfirmed && root.nativeView.mode === "direct" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanAct && root.nativeView.mode !== "direct"; onClicked: vless.requestNativeAction("mode", "", "direct") }
           }
           PlainText { Layout.fillWidth: true; visible: root.page === "settings"; text: root.textFor("native.settings.modeHelp"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
@@ -2822,7 +2023,7 @@ Panel {
             PlainText { Layout.fillWidth: true; text: root.textFor("dns.title"); color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
             PlainText {
               Layout.fillWidth: true
-              text: !vless.nativeFactsCurrent || !vless.nativeSnapshot.dns || vless.nativeSnapshot.dns.source === "unavailable" ? root.textFor("dns.unavailable")
+              text: !vless.nativeFactsCurrent || !vless.nativeSnapshot || !vless.nativeSnapshot.dns || vless.nativeSnapshot.dns.source === "unavailable" ? root.textFor("dns.unavailable")
                 : vless.nativeSnapshot.dns.source === "custom" ? root.textFor("dns.custom")
                 : vless.nativeSnapshot.desired.connected || vless.nativeSnapshot.lastKnownActual !== "disconnected"
                   ? root.textFor("dns.disconnect_first") : root.textFor("dns.next_connection")
@@ -2831,44 +2032,31 @@ Panel {
             RowLayout {
               Layout.fillWidth: true
               spacing: Style.space(6)
-              Button { id: nativeDnsDefault; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.textFor("dns.preset-default"); foreground: vless.nativeFactsCurrent && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.source === "bundled" && vless.nativeSnapshot.dns.preset === "preset-default" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanSaveDns && vless.nativeSnapshot.dns.preset !== "preset-default"; onClicked: vless.requestNativeDns("preset-default") }
-              Button { id: nativeDnsGoogle; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.textFor("dns.google"); foreground: vless.nativeFactsCurrent && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.source === "bundled" && vless.nativeSnapshot.dns.preset === "google" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanSaveDns && vless.nativeSnapshot.dns.preset !== "google"; onClicked: vless.requestNativeDns("google") }
-              Button { id: nativeDnsCloudflare; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.textFor("dns.cloudflare"); foreground: vless.nativeFactsCurrent && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.source === "bundled" && vless.nativeSnapshot.dns.preset === "cloudflare" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanSaveDns && vless.nativeSnapshot.dns.preset !== "cloudflare"; onClicked: vless.requestNativeDns("cloudflare") }
+              Button { id: nativeDnsDefault; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.textFor("dns.preset-default"); foreground: vless.nativeFactsCurrent && vless.nativeSnapshot && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.source === "bundled" && vless.nativeSnapshot.dns.preset === "preset-default" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanSaveDns && vless.nativeSnapshot && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.preset !== "preset-default"; onClicked: vless.requestNativeDns("preset-default") }
+              Button { id: nativeDnsGoogle; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.textFor("dns.google"); foreground: vless.nativeFactsCurrent && vless.nativeSnapshot && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.source === "bundled" && vless.nativeSnapshot.dns.preset === "google" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanSaveDns && vless.nativeSnapshot && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.preset !== "google"; onClicked: vless.requestNativeDns("google") }
+              Button { id: nativeDnsCloudflare; Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.textFor("dns.cloudflare"); foreground: vless.nativeFactsCurrent && vless.nativeSnapshot && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.source === "bundled" && vless.nativeSnapshot.dns.preset === "cloudflare" ? Commons.Color.accent : root.foreground; focusable: true; bordered: true; enabled: vless.nativeCanSaveDns && vless.nativeSnapshot && vless.nativeSnapshot.dns && vless.nativeSnapshot.dns.preset !== "cloudflare"; onClicked: vless.requestNativeDns("cloudflare") }
             }
           }
-          ColumnLayout {
+          RecordedTrafficSettings {
             id: recordedTrafficSetting
             Layout.fillWidth: true
             visible: root.page === "settings"
-            spacing: Style.space(6)
-            PlainText { Layout.fillWidth: true; text: root.textFor("stats.title"); font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.foreground; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; text: root.textFor("stats.scope"); font.family: root.fontFamily; font.pixelSize: Style.font.caption; color: root.dim; wrapMode: Text.Wrap }
-            PlainText {
-              Layout.fillWidth: true
-              text: vless.nativeStatisticsPending !== null ? root.textFor("stats.saving")
-                : vless._nativeStatisticsRead !== null && !vless.nativeStatisticsCurrent ? root.textFor("stats.checking")
-                : !vless.nativeStatisticsCurrent ? root.textFor("stats.unavailable")
-                : root.textFor(vless.nativeStatisticsFact.enabled ? "stats.enabled" : "stats.disabled")
-              font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.foreground; wrapMode: Text.Wrap
-            }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeStatisticsCurrent && vless.nativeStatisticsFact.since > 0; text: visible ? root.textFor("stats.since", {date:NativeSnapshot.statisticsSince(vless.nativeStatisticsFact.since)}) : ""; font.family: root.fontFamily; font.pixelSize: Style.font.caption; color: root.dim; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeStatisticsCurrent; text: visible ? root.textFor("stats.received", {bytes:NativeSnapshot.statisticsBytes(vless.nativeStatisticsFact.received, root.uiLocale)}) : ""; font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.foreground; wrapMode: Text.WrapAnywhere }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeStatisticsCurrent; text: visible ? root.textFor("stats.sent", {bytes:NativeSnapshot.statisticsBytes(vless.nativeStatisticsFact.sent, root.uiLocale)}) : ""; font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.foreground; wrapMode: Text.WrapAnywhere }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeStatisticsCurrent && vless.nativeStatisticsFact.partial; text: root.textFor(vless.nativeStatisticsFact && vless.nativeStatisticsFact.overflow ? "stats.overflow" : "stats.partial"); font.family: root.fontFamily; font.pixelSize: Style.font.caption; color: root.dim; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; visible: !!vless.nativeSnapshot && (vless.nativeSnapshot.desired.connected || vless.nativeSnapshot.lastKnownActual !== "disconnected") && vless.nativeStatisticsCurrent; text: root.textFor("stats.disconnect_first"); font.family: root.fontFamily; font.pixelSize: Style.font.caption; color: root.dim; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeStatisticsError !== ""; text: visible ? root.textFor(vless.nativeStatisticsError) : ""; font.family: root.fontFamily; font.pixelSize: Style.font.caption; color: root.urgent; wrapMode: Text.Wrap }
-            Button { id: nativeStatisticsToggle; Layout.fillWidth: true; text: root.textFor(vless.nativeStatisticsFact && vless.nativeStatisticsFact.enabled ? "stats.disable" : "stats.enable"); foreground: Commons.Color.accent; bordered: true; focusable: true; enabled: vless.nativeCanSaveStatistics; onClicked: { root.statisticsResetRevision = -1; vless.requestNativeStatistics(vless.nativeStatisticsFact.enabled ? "off" : "on", vless.nativeStatisticsFact.revision) } }
-            Button { id: nativeStatisticsCheck; Layout.fillWidth: true; text: root.textFor("stats.check"); bordered: true; focusable: true; enabled: vless.nativeStatisticsEligible && vless.nativeStatisticsPending === null && vless._nativeStatisticsRead === null; onClicked: vless.readNativeStatistics(true) }
-            Button { id: nativeStatisticsReviewReset; Layout.fillWidth: true; text: root.textFor("stats.reset_review"); bordered: true; focusable: true; enabled: vless.nativeCanSaveStatistics && vless.nativeStatisticsFact.since > 0; onClicked: { root.statisticsResetRevision = vless.nativeStatisticsFact.revision; root.statisticsResetInstance = vless.nativeSnapshot.instanceId; root.statisticsResetSince = vless.nativeStatisticsFact.since; nativeStatisticsCancelReset.forceActiveFocus() } }
-            ColumnLayout {
-              id: nativeStatisticsResetReview
-              Layout.fillWidth: true
-              visible: root.statisticsResetRevision >= 0 && vless.nativeStatisticsCurrent && vless.nativeSnapshot !== null && vless.nativeSnapshot.instanceId === root.statisticsResetInstance && vless.nativeStatisticsFact.revision === root.statisticsResetRevision && vless.nativeStatisticsFact.since === root.statisticsResetSince
-              Keys.onEscapePressed: function(event) { root.statisticsResetRevision = -1; nativeStatisticsReviewReset.forceActiveFocus(); event.accepted = true }
-              PlainText { Layout.fillWidth: true; text: root.textFor("stats.reset_notice"); font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.foreground; wrapMode: Text.Wrap }
-              Button { id: nativeStatisticsCancelReset; Layout.fillWidth: true; text: root.textFor("common.cancel"); bordered: true; focusable: true; onClicked: { root.statisticsResetRevision = -1; nativeStatisticsReviewReset.forceActiveFocus() } }
-              Button { id: nativeStatisticsConfirmReset; Layout.fillWidth: true; text: root.textFor("stats.reset"); foreground: root.urgent; bordered: true; focusable: true; enabled: vless.nativeCanSaveStatistics && vless.nativeStatisticsFact.revision === root.statisticsResetRevision; onClicked: { var revision = root.statisticsResetRevision; root.statisticsResetRevision = -1; vless.requestNativeStatistics("reset", revision); nativeStatisticsReviewReset.forceActiveFocus() } }
-            }
+            locale: root.uiLocale
+            fontFamily: root.fontFamily
+            foreground: root.foreground
+            dim: root.dim
+            urgent: root.urgent
+            active: vless.nativeStatistics.eligible
+            currentFact: vless.nativeStatistics.currentFact
+            reading: vless.nativeStatistics.reading
+            saving: vless.nativeStatistics.saving
+            error: vless.nativeStatistics.error
+            canCheck: vless.nativeStatistics.canCheck
+            canSave: vless.nativeStatistics.canSave
+            disconnectRequired: !!vless.nativeSnapshot && (vless.nativeSnapshot.desired.connected
+              || vless.nativeSnapshot.lastKnownActual !== "disconnected")
+            onCheckRequested: vless.nativeStatistics.read(true)
+            onChangeRequested: function(action, target) { vless.nativeStatistics.requestChange(action, target) }
           }
           SettingsActionRow {
             id: nativeRoutingToolsSetting
@@ -2880,8 +2068,8 @@ Panel {
             onAction: root.openRoutingTools()
           }
           PlainText { Layout.fillWidth: true; visible: root.page === "settings" && vless.nativeRoutingErrorCode !== ""; text: root.textFor(vless.nativeRoutingErrorCode); color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-          SettingsActionRow { id: nativeProvidersRefresh; Layout.fillWidth: true; visible: root.page === "settings"; title: root.textFor("settings.remote_rules"); description: root.nativeProviderUpdateDescription(); actionText: root.textFor("common.refresh"); actionEnabled: vless.nativeCanAct && !vless.nativeBatchBusy; onAction: vless.refreshRuleProviders() }
-          SettingsActionRow { id: nativeSubscriptionsSetting; Layout.fillWidth: true; visible: root.page === "settings"; title: root.textFor("settings.subscriptions"); description: root.runtimePanelState !== "" ? root.runtimeDataUnavailableText() : root.localizedCount("provider", root.nativeView.subscriptions.length); actionText: root.textFor("common.open"); onAction: root.openSubscriptions() }
+          SettingsActionRow { id: nativeProvidersRefresh; Layout.fillWidth: true; visible: root.page === "settings"; title: root.textFor("settings.remote_rules"); description: root.nativeProviderUpdateDescription(); actionText: root.textFor("common.refresh"); actionEnabled: vless.batch.canStart; onAction: vless.batch.start("providers") }
+          SettingsActionRow { id: nativeSubscriptionsSetting; Layout.fillWidth: true; visible: root.page === "settings"; title: root.textFor("settings.subscriptions"); description: root.runtimePanelState !== "" ? root.runtimeDataUnavailableText() : root.localizedCount("provider", root.nativeCatalog.subscriptions.length); actionText: root.textFor("common.open"); onAction: root.openSubscriptions() }
           PanelSectionHeader { Layout.fillWidth: true; visible: root.page === "settings"; text: root.textFor("settings.setup_startup"); foreground: root.foreground; fontFamily: root.fontFamily }
           SettingsActionRow {
             id: nativeCoreSetupRow
@@ -3019,7 +2207,7 @@ Panel {
                 font.family: root.fontFamily; font.pixelSize: Style.font.body
                 wrapMode: Text.Wrap
               }
-              Button { id: nativeTestButton; readonly property Item focusScrollItem: nativeConnectionTestSection; text: root.textFor(vless.nativeTestProcess ? "common.loading" : "native.test.action"); bordered: true; focusable: true; enabled: vless.nativeCanAct && vless.nativeTestProcess === null; Keys.onPressed: function(event) { root.handlePanelControlKey(event) }; onClicked: vless.startNativeConnectionTest() }
+              Button { id: nativeTestButton; readonly property Item focusScrollItem: nativeConnectionTestSection; text: root.textFor(vless.nativeTestRunning ? "common.loading" : "native.test.action"); bordered: true; focusable: true; enabled: vless.nativeCanAct && !vless.nativeTestRunning; Keys.onPressed: function(event) { root.handlePanelControlKey(event) }; onClicked: vless.startNativeConnectionTest() }
             }
             PlainText { Layout.fillWidth: true; text: root.textFor("native.test.scope"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
             PlainText {
@@ -3113,7 +2301,7 @@ Panel {
             title: root.textFor("native.quit.title")
             description: root.textFor(vless.nativeQuitFeedback || "native.quit.description")
             actionText: root.textFor(vless.nativeQuitting ? "native.quit.running" : "native.quit.action")
-            actionEnabled: vless.nativeCanStop && !vless.nativeEditorRunning && !vless.nativeImportBusy
+            actionEnabled: vless.nativeCanStop && !vless.nativeEditorRunning && !vless.imports.busy
             onAction: root.quitConfirmation = true
           }
           SettingsActionRow {
@@ -3143,28 +2331,30 @@ Panel {
             Layout.fillWidth: true
             spacing: Style.space(8)
             Button { id: nativeSubscriptionAdd; visible: root.page === "subscriptions"; text: root.textFor("common.add"); focusable: true; bordered: true; enabled: vless.nativeCanAct && !vless.nativeSubscriptionLoading && !vless.nativeSubscriptionDraft; onClicked: root.addSubscription() }
-            Button { id: nativeSubscriptionRefreshAll; visible: root.page === "subscriptions" && root.nativeView.subscriptions.length > 0; text: root.textFor("native.subscriptions.update_all"); focusable: true; bordered: true; enabled: vless.nativeCanAct && !vless.nativeBatchBusy && root.nativeView.subscriptions.length > 0; onClicked: vless.refreshAllSubscriptions() }
+            Button { id: nativeSubscriptionRefreshAll; visible: root.page === "subscriptions" && root.nativeCatalog.subscriptions.length > 0; text: root.textFor("native.subscriptions.update_all"); focusable: true; bordered: true; enabled: vless.batch.canStart && root.nativeCatalog.subscriptions.length > 0; onClicked: vless.batch.start("subscriptions") }
           }
           ColumnLayout {
+            id: batchProgress
+            readonly property var progress: vless.batch.progress
             Layout.fillWidth: true
-            visible: vless.nativeBatchJob !== null
-            PlainText { Layout.fillWidth: true; text: vless.nativeBatchJob ? root.textFor(vless.nativeBatchJob.kind === "probe" ? "action.test" : "native.batch." + vless.nativeBatchJob.kind) + " · " + root.textFor("native.batch." + (vless.nativeBatchUnknown ? "unknown" : vless.nativeBatchJob.state)) : ""; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; text: vless.nativeBatchJob ? root.textFor("native.batch.progress", {completed:vless.nativeBatchJob.completed,total:vless.nativeBatchJob.total}) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeBatchJob !== null && vless.nativeBatchJob.importSummary !== undefined && !vless.nativeBatchUnknown; text: visible ? I18n.importSummary(vless.nativeBatchJob.importSummary, root.uiLocale) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeBatchJob !== null && vless.nativeBatchJob.importReasons !== undefined && !vless.nativeBatchUnknown; text: visible ? I18n.importReasons(vless.nativeBatchJob.importReasons, root.uiLocale, true) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-            PlainText { Layout.fillWidth: true; visible: vless.nativeBatchErrorCode !== "" || (vless.nativeBatchJob !== null && vless.nativeBatchJob.errorCode !== ""); text: root.textFor(vless.nativeBatchErrorCode !== "" ? vless.nativeBatchErrorCode : "error." + (vless.nativeBatchJob ? vless.nativeBatchJob.errorCode : "capability_unavailable")); color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+            visible: progress !== null
+            PlainText { Layout.fillWidth: true; text: batchProgress.progress ? root.textFor(batchProgress.progress.kind === "probe" ? "action.test" : "native.batch." + batchProgress.progress.kind) + " · " + root.textFor("native.batch." + batchProgress.progress.state) : ""; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+            PlainText { Layout.fillWidth: true; text: batchProgress.progress ? root.textFor("native.batch.progress", batchProgress.progress) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+            PlainText { Layout.fillWidth: true; visible: batchProgress.progress !== null && batchProgress.progress.summary !== undefined; text: visible ? I18n.importSummary(batchProgress.progress.summary, root.uiLocale) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+            PlainText { Layout.fillWidth: true; visible: batchProgress.progress !== null && batchProgress.progress.reasons !== undefined; text: visible ? I18n.importReasons(batchProgress.progress.reasons, root.uiLocale, true) : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+            PlainText { Layout.fillWidth: true; visible: batchProgress.progress !== null && batchProgress.progress.errorKey !== ""; text: visible ? root.textFor(batchProgress.progress.errorKey) : ""; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
             Flow {
               Layout.fillWidth: true
               spacing: Style.space(8)
-              Button { id: nativeBatchCheck; visible: vless.nativeBatchUnknown; text: root.textFor("native.batch.check"); focusable: true; bordered: true; enabled: !vless.nativeBatchRequestRunning; onClicked: vless.retryNativeBatch() }
-              Button { id: nativeBatchCancel; visible: vless.nativeBatchBusy; text: root.textFor("common.cancel"); focusable: true; bordered: true; enabled: !vless.nativeBatchRequestRunning && vless.nativeBatchJob !== null && vless.nativeBatchJob.cancellable && !vless.nativeBatchJob.cancelRequested; onClicked: vless.cancelNativeBatch() }
-              Button { id: nativeBatchDismiss; visible: !vless.nativeBatchBusy; text: root.textFor("common.close"); focusable: true; bordered: true; onClicked: vless.dismissNativeBatch() }
-              Button { id: nativeBatchAbandon; visible: vless.nativeBatchAbandonable; text: root.textFor("native.acceptState"); focusable: true; bordered: true; onClicked: vless.abandonNativeBatch() }
+              Button { id: nativeBatchCheck; visible: batchProgress.progress !== null && batchProgress.progress.showCheck; text: root.textFor("native.batch.check"); focusable: true; bordered: true; enabled: batchProgress.progress !== null && batchProgress.progress.canCheck; onClicked: vless.batch.check() }
+              Button { id: nativeBatchCancel; visible: batchProgress.progress !== null && batchProgress.progress.showCancel; text: root.textFor("common.cancel"); focusable: true; bordered: true; enabled: batchProgress.progress !== null && batchProgress.progress.canCancel; onClicked: vless.batch.cancel() }
+              Button { id: nativeBatchDismiss; visible: batchProgress.progress !== null && batchProgress.progress.canDismiss; text: root.textFor("common.close"); focusable: true; bordered: true; onClicked: vless.batch.dismiss() }
+              Button { id: nativeBatchAbandon; visible: batchProgress.progress !== null && batchProgress.progress.canAbandon; text: root.textFor("native.acceptState"); focusable: true; bordered: true; onClicked: vless.batch.abandon() }
             }
           }
           PlainText { Layout.fillWidth: true; visible: vless.nativeSubscriptionCode !== "" && !(root.page === "main" && vless.nativeSubscriptionCode === "saved" && vless.nativeSubscriptionStatusId !== ""); text: root.nativeSubscriptionResultText(); color: vless.nativeSubscriptionCode === "unknown" ? root.urgent : root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: root.nativeMetadataAction.indexOf("subscription-") === 0 && !(root.page === "main" && root.nativeMetadataTargetId !== ""); text: root.nativeMetadataText; textFormat: Text.PlainText; color: Commons.Color.accent; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
-          PlainText { Layout.fillWidth: true; visible: root.page === "subscriptions" && root.nativeView.subscriptions.length === 0; text: root.nativeEmptySubscriptionsText(); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+          PlainText { Layout.fillWidth: true; visible: root.page === "subscriptions" && root.nativeCatalog.subscriptions.length === 0; text: root.nativeEmptySubscriptionsText(); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           Repeater {
             id: nativeSubscriptions
             model: root.page === "subscriptions" ? nativeSubscriptionModel : null
@@ -3189,9 +2379,9 @@ Panel {
             visible: root.page === "subscription" && root.nativeSubscription !== null
             Layout.fillWidth: true
             spacing: Style.space(8)
-            Button { id: nativeSubscriptionTest; text: root.textFor("native.probe.test"); focusable: true; bordered: true; enabled: vless.nativeCanAct && !vless.nativeBatchBusy && !vless.nativeBatchRequestRunning && root.nativeSubscription !== null && root.nativeView.profiles.some(function(p) { return p.subscriptionId === root.nativeSubscriptionId && !p.missing && !p.compatibilityIssue }); onClicked: vless.startNativeBatch("probe", root.nativeSubscriptionId) }
-            Button { id: nativeSubscriptionSort; text: root.textFor("native.probe.sort") + (root.subscriptionSortMode(root.nativeSubscriptionId) === "pingDesc" ? " ↓" : " ↑"); focusable: true; bordered: true; enabled: root.nativeView.profiles.some(function(p) { return p.subscriptionId === root.nativeSubscriptionId && vless.probeResult(p.id) !== null }); onClicked: root.sortNativeProbeResults() }
-            Button { id: nativeSubscriptionRefresh; text: root.textFor("common.refresh"); focusable: true; bordered: true; enabled: vless.nativeCanAct && !vless.nativeBatchBusy && root.nativeSubscription !== null; onClicked: vless.startNativeBatch("subscriptions", root.nativeSubscriptionId) }
+            Button { id: nativeSubscriptionTest; text: root.textFor("native.probe.test"); focusable: true; bordered: true; enabled: vless.batch.canStart && root.nativeSubscription !== null && root.nativeCatalog.profiles.some(function(p) { return p.subscriptionId === root.nativeSubscriptionId && !p.missing && !p.compatibilityIssue }); onClicked: vless.batch.start("probe", root.nativeSubscriptionId) }
+            Button { id: nativeSubscriptionSort; text: root.textFor("native.probe.sort") + (root.subscriptionSortMode(root.nativeSubscriptionId) === "pingDesc" ? " ↓" : " ↑"); focusable: true; bordered: true; enabled: root.nativeCatalog.profiles.some(function(p) { return p.subscriptionId === root.nativeSubscriptionId && vless.batch.probeResult(p.id) !== null }); onClicked: root.sortNativeProbeResults() }
+            Button { id: nativeSubscriptionRefresh; text: root.textFor("common.refresh"); focusable: true; bordered: true; enabled: vless.batch.canStart && root.nativeSubscription !== null; onClicked: vless.batch.start("subscriptions", root.nativeSubscriptionId) }
             Button { id: nativeSubscriptionUsage; text: root.textFor("usage.check"); focusable: true; bordered: true; enabled: vless.nativeSubscriptionUsageEligible && !vless.nativeSubscriptionUsageBusy && root.nativeSubscription !== null; opacity: enabled ? 1 : 0.45; onClicked: root.openNativeUsage() }
             Button { id: nativeSubscriptionEdit; text: root.textFor("common.edit"); focusable: true; bordered: true; enabled: vless.nativeCanAct && root.nativeSubscription !== null && !vless.nativeSubscriptionLoading && !vless.nativeSubscriptionDraft; onClicked: root.editSubscription(root.nativeSubscription) }
             Button { id: nativeSubscriptionDelete; text: root.textFor("common.delete"); focusable: true; bordered: true; enabled: vless.nativeCanAct && root.nativeSubscription !== null; onClicked: root.requestNativeSubscriptionDelete(root.nativeSubscription) }
@@ -3203,20 +2393,20 @@ Panel {
             spacing: Style.space(6)
             PlainText { Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter; text: root.textFor("profiles.title"); color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body }
             OmaNavigationButton { id: nativeSubscriptionsButton; iconText: "󰒍"; tooltipText: root.textFor("settings.subscriptions"); focusable: true; Layout.alignment: Qt.AlignVCenter; onClicked: root.openSubscriptions() }
-            OmaNavigationButton { id: nativeImportEntry; iconText: "+"; tooltipText: root.textFor("import.entry.title"); focusable: true; Layout.alignment: Qt.AlignVCenter; enabled: vless.nativeCanAct && !vless.nativeImportBusy; onClicked: importEntryPrompt.open() }
-            OmaNavigationButton { id: nativeImportClipboard; iconText: "󰅍"; tooltipText: root.textFor("native.importClipboard"); focusable: true; Layout.alignment: Qt.AlignVCenter; enabled: vless.nativeCanAct && !vless.nativeImportBusy; onClicked: vless.startNativeImport("clipboard") }
-            OmaNavigationButton { id: nativeImportFile; iconText: "󰉓"; tooltipText: root.textFor("native.importFile"); focusable: true; Layout.alignment: Qt.AlignVCenter; enabled: vless.nativeCanAct && !vless.nativeImportBusy; onClicked: { root.close(); vless.startNativeImport("file") } }
+            OmaNavigationButton { id: nativeImportEntry; iconText: "+"; tooltipText: root.textFor("import.entry.title"); focusable: true; Layout.alignment: Qt.AlignVCenter; enabled: vless.imports.canStart; onClicked: importEntryPrompt.open() }
+            OmaNavigationButton { id: nativeImportClipboard; iconText: "󰅍"; tooltipText: root.textFor("native.importClipboard"); focusable: true; Layout.alignment: Qt.AlignVCenter; enabled: vless.imports.canStart; onClicked: vless.imports.paste() }
+            OmaNavigationButton { id: nativeImportFile; iconText: "󰉓"; tooltipText: root.textFor("native.importFile"); focusable: true; Layout.alignment: Qt.AlignVCenter; enabled: vless.imports.canStart; onClicked: { root.close(); vless.imports.openFile() } }
           }
           PlainText { Layout.fillWidth: true; visible: root.page === "main" && root.nativeMetadataAction.indexOf("profile-") === 0; text: root.nativeMetadataText; textFormat: Text.PlainText; color: Commons.Color.accent; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: (root.page === "main" || root.page === "subscription") && vless.nativeMetadataErrorCode !== "" && vless.nativeMetadataErrorAction.indexOf("profile-") === 0; text: vless.nativeMetadataErrorCode ? root.textFor("error." + vless.nativeMetadataErrorCode) : ""; textFormat: Text.PlainText; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeEditorCode !== ""; text: vless.nativeEditorCode ? root.textFor("native.editor." + vless.nativeEditorCode) : ""; textFormat: Text.PlainText; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
-          PlainText { Layout.fillWidth: true; visible: vless.nativeEditorDraft !== null; text: root.textFor("native.editor.privateDraft"); textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+          PlainText { Layout.fillWidth: true; visible: vless.nativeEditorHasDraft; text: root.textFor("native.editor.privateDraft"); textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           Flow {
-            visible: vless.nativeEditorDraft !== null
+            visible: vless.nativeEditorHasDraft
             Layout.fillWidth: true
             spacing: Style.space(6)
-            Button { id: nativeEditorReopen; visible: vless.nativeEditorDraft !== null; text: root.textFor("native.editor.reopen"); focusable: true; bordered: true; enabled: !vless.nativeEditorRunning && !vless.nativePending; onClicked: { if (vless.reopenNativeEditor()) root.close() } }
-            Button { id: nativeEditorDiscard; visible: vless.nativeEditorDraft !== null; text: root.textFor("native.editor.discard"); focusable: true; bordered: true; enabled: !vless.nativeEditorRunning && !vless.nativePending && !vless.nativeActionRunning; onClicked: vless.discardNativeEditor() }
+            Button { id: nativeEditorReopen; visible: vless.nativeEditorHasDraft; text: root.textFor("native.editor.reopen"); focusable: true; bordered: true; enabled: !vless.nativeEditorRunning && !vless.nativePending; onClicked: { if (vless.reopenNativeEditor()) root.close() } }
+            Button { id: nativeEditorDiscard; visible: vless.nativeEditorHasDraft; text: root.textFor("native.editor.discard"); focusable: true; bordered: true; enabled: !vless.nativeEditorRunning && !vless.nativePending && !vless.nativeActionRunning; onClicked: vless.discardNativeEditor() }
           }
           Button { id: nativeReconcile; visible: vless.nativeOutcomeUnknown && (!vless.nativeStopAttempt || vless.nativeStopAttempt.state === "accepted"); text: root.textFor("native.reconcile"); focusable: true; bordered: true; enabled: !vless.nativeActionRunning; onClicked: vless.reconcileNativeAction() }
           Button { id: nativeAcceptState; visible: vless.nativeOutcomeUnknown; text: root.textFor("native.acceptState"); focusable: true; bordered: true; enabled: vless.nativeFactsCurrent && !vless.nativeActionRunning; onClicked: vless.acceptRefreshedNativeState() }
@@ -3343,8 +2533,8 @@ Panel {
                       foreground: root.foreground
                       hoverColor: Commons.Color.accent
                       focusable: true
-                      enabled: !nativeRow.isProfile && vless.nativeCanAct && !vless.nativeBatchBusy
-                      onClicked: if (enabled) vless.startNativeBatch("subscriptions", nativeRow.modelData.subscription.id)
+                      enabled: !nativeRow.isProfile && vless.batch.canStart
+                      onClicked: if (enabled) vless.batch.start("subscriptions", nativeRow.modelData.subscription.id)
                     }
                   }
                   PlainText {
@@ -3403,7 +2593,7 @@ Panel {
                   }
                   PlainText { Layout.fillWidth: true; visible: text !== ""; text: nativeRow.isProfile && nativeRow.profile.compatibilityIssue ? root.textFor("subscription.compatibility." + nativeRow.profile.compatibilityIssue) : ""; textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
                   PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && nativeRow.profile.missing; text: root.textFor("subscription.refresh.not_confirmed"); textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
-                  PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && vless.probeResult(nativeRow.profile.id) !== null; text: nativeRow.isProfile ? root.nativeProbeLabel(nativeRow.profile.id) : ""; textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
+                  PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && vless.batch.probeResult(nativeRow.profile.id) !== null; text: nativeRow.isProfile ? root.nativeProbeLabel(nativeRow.profile.id) : ""; textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
                   PlainText { Layout.fillWidth: true; visible: nativeRow.isProfile && ["wireguard", "amneziawg"].indexOf(nativeRow.profile.protocol) >= 0; text: root.textFor("import.managed_scope"); textFormat: Text.PlainText; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
                   ColumnLayout {
                     Layout.fillWidth: true
@@ -3447,7 +2637,7 @@ Panel {
       BorderSurface {
         id: nativeProfileActions
         Keys.onPressed: function(event) { root.handleNativeNavigationKey(event) }
-        visible: !root.bootstrapRequired && vless.nativeOwner && (root.page === "main" || root.page === "subscription")
+        visible: !root.bootstrapRequired && (root.page === "main" || root.page === "subscription")
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.rightMargin: root.scrollGutter
@@ -3486,10 +2676,10 @@ Panel {
           RowLayout {
             Layout.fillWidth: true
             spacing: Style.space(8)
-            OmaNavigationButton { id: rowPin; iconText: root.nativeActionProfile && root.nativeActionProfile.favorite ? "󰓎" : "󰓒"; tooltipText: root.textFor(root.nativeActionProfile && root.nativeActionProfile.favorite ? "native.unpin" : "native.pin"); focusable: true; enabled: nativeProfileActions.canAct; onClicked: vless.toggleFavorite(nativeProfileActions.record) }
+            OmaNavigationButton { id: rowPin; iconText: root.nativeActionProfile && root.nativeActionProfile.favorite ? "󰓎" : "󰓒"; tooltipText: root.textFor(root.nativeActionProfile && root.nativeActionProfile.favorite ? "native.unpin" : "native.pin"); focusable: true; enabled: nativeProfileActions.canAct; onClicked: vless.requestNativeProfileAction("profile-favorite", nativeProfileActions.record.uuid, !nativeProfileActions.record.favorite) }
             OmaNavigationButton { id: rowRename; iconText: "󰑕"; tooltipText: root.textFor("common.rename"); focusable: true; enabled: !!vless.nativeLocalProfile(nativeProfileActions.record); onClicked: root.requestRename(nativeProfileActions.record) }
-            OmaNavigationButton { id: rowEdit; iconText: "󰏫"; tooltipText: root.textFor("native.editor.open"); focusable: true; enabled: !!vless.nativeLocalProfile(nativeProfileActions.record) && vless.nativeEditorDraft === null && !vless.nativeEditorRunning; onClicked: { if (root.handOffToEditor(nativeProfileActions.record)) root.close() } }
-            OmaNavigationButton { id: rowQr; readonly property string refusal: vless.nativeQrRefusal(nativeProfileActions.record); iconText: "󰐲"; tooltipText: root.textFor(refusal === "native.main.qr_native_unavailable" ? refusal : "native.main.qr"); focusable: true; enabled: refusal === ""; onClicked: root.nativeQrRefusalCode = vless.showQr(nativeProfileActions.record) }
+            OmaNavigationButton { id: rowEdit; iconText: "󰏫"; tooltipText: root.textFor("native.editor.open"); focusable: true; enabled: !!vless.nativeLocalProfile(nativeProfileActions.record) && !vless.nativeEditorHasDraft && !vless.nativeEditorRunning; onClicked: { if (root.handOffToEditor(nativeProfileActions.record)) root.close() } }
+            OmaNavigationButton { id: rowQr; readonly property string refusal: vless.nativeQrRefusal(nativeProfileActions.record); iconText: "󰐲"; tooltipText: root.textFor(refusal === "native.main.qr_native_unavailable" ? refusal : "native.main.qr"); focusable: true; enabled: refusal === ""; onClicked: root.nativeQrRefusalCode = vless.showNativeQr(nativeProfileActions.record) }
             OmaNavigationButton { id: rowExport; iconText: "󰈔"; tooltipText: root.textFor("native.fileExport.title"); focusable: true; enabled: nativeProfileActions.canAct && vless.nativeFileExportProcess === null; onClicked: root.requestFileExport(nativeProfileActions.record) }
             OmaNavigationButton { id: rowDetails; iconText: "󰋽"; tooltipText: root.textFor("native.details.open"); focusable: true; enabled: nativeProfileActions.canAct && !root.nativeActionProfile.compatibilityIssue; onClicked: root.toggleNativeProfileDetails() }
             Item { Layout.fillWidth: true }
@@ -3502,7 +2692,7 @@ Panel {
       // below the fixed management dock and outside profile-list scrolling.
       ColumnLayout {
         id: nativeAppFooter
-        visible: !root.bootstrapRequired && vless.nativeOwner && root.page === "main"
+        visible: !root.bootstrapRequired && root.page === "main"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.rightMargin: root.scrollGutter
@@ -3556,1205 +2746,26 @@ Panel {
             + "\n" + root.textFor("native.core.capabilities." + vless.nativeCoreSetupFacts.fileNetworkCapabilities) : ""
         anchors.fill: parent
         visible: !root.bootstrapRequired && root.page === "diagnostics"
-        service: vless
+        loading: vless.advancedDiagnosticsLoading
+        errorCode: vless.advancedDiagnosticsErrorCode
+        loadedRules: vless.loadedRules
+        loadedRuleTotal: vless.loadedRuleTotal
+        loadedRulesTruncated: vless.loadedRulesTruncated
+        loadedRuleProviders: vless.loadedRuleProviders
+        loadedRuleProviderTotal: vless.loadedRuleProviderTotal
+        loadedRuleProvidersTruncated: vless.loadedRuleProvidersTruncated
         foreground: root.foreground
         dim: root.dim
         urgent: root.urgent
         fontFamily: root.fontFamily
         locale: root.uiLocale
         onBackRequested: root.closeAdvancedDiagnostics()
-        onRefreshRequested: vless.refreshAdvancedDiagnostics()
-        onRefreshProvidersRequested: if (!vless.nativeOwner) vless.refreshRuleProviders()
-      }
-
-      Flickable {
-        id: panelFlick
-        visible: !root.bootstrapRequired && !vless.nativeOwner && root.page === "main"
-        anchors.fill: parent
-        contentWidth: width
-        contentHeight: column.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        flickableDirection: Flickable.VerticalFlick
-        interactive: contentHeight > height && !root.modalInputActive
-        ScrollBar.vertical: OmaScrollBar {
-          policy: root.modalInputActive ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
-        }
-
-        Column {
-          id: column
-          width: Math.max(0, panelFlick.width - root.scrollGutter)
-          spacing: Style.space(12)
-
-          Item {
-            id: header
-            width: parent.width
-            implicitHeight: hero.implicitHeight
-            // Exposed for the hero's trailingControl, whose `root` resolves to
-            // PanelHero (not this Panel) — reach panel state via `header`.
-            readonly property bool ringVisible: root.headerHasCursor
-            readonly property real controlHeight: Math.max(Style.space(32),
-              Style.font.icon + Style.spacing.sm * 2,
-              Style.font.body + Style.spacing.controlPaddingY * 2)
-
-            // Only keyboard navigation owns the persistent header cursor.
-            // A pointer already gives each control its own hover state; making
-            // every hero action select the header as well caused the power
-            // switch's outer cursor ring to light up while the pointer was on
-            // Settings, QR or Test. Besides looking like a joined hover state,
-            // that left the ring behind while crossing between controls.
-            function clearKeyboardCursorOnHover(isHovered) {
-              if (isHovered) root.cursorActive = false
-            }
-
-            PanelHero {
-              id: hero
-              width: parent.width
-              title: "OmaVLESS"
-              // PanelHero uses stock Text/AutoText for its metadata line.
-              // Keep provider-controlled profile names inert at this sink too,
-              // even though Service already normalizes its public model.
-              meta: vless.active
-                ? root.safeTooltip(root.textFor("status.connected_named",
-                    { names: vless.activeNames.join(", ") }), 220)
-                : root.textFor("status.disconnected")
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              iconOpacity: vless.active ? 1.0 : 0.5
-              // At display size the protected-link detail remains legible.
-              iconComponent: Component {
-                PlainText {
-                  text: root.heroStatusIcon
-                  color: vless.lastError !== "" ? root.urgent : root.iconColor
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.display
-                }
-              }
-
-              // The switch stays last, hard against the trailing edge — the
-              // detail grid below aligns to its track, and anything parked to
-              // its right would break that.
-              trailingControl: Component {
-                Row {
-                  spacing: Style.space(4)
-
-                  // Keep uptime on the same optical centerline as the QR,
-                  // Test and power controls. PanelHero's built-in detail pill
-                  // belongs to the title row and therefore sits visibly high
-                  // when the hero also has a second metadata line.
-                  BorderSurface {
-                    visible: vless.active && vless.uptimeSeconds > 0
-                    width: uptimeText.implicitWidth + Style.space(10)
-                    height: header.controlHeight
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: "transparent"
-                    borderSpec: Border.controlSpec("normal", hero.foreground, Commons.Color.accent)
-                    radius: Style.cornerRadius
-
-                    PlainText {
-                      id: uptimeText
-                      anchors.centerIn: parent
-                      text: root.formatUptime(vless.uptimeSeconds)
-                      color: root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.body
-                      font.bold: true
-                    }
-                  }
-
-                  OmaNavigationButton {
-                    size: header.controlHeight
-                    iconText: "󰒓"
-                    tooltipText: root.textFor("tooltip.settings")
-                    anchors.verticalCenter: parent.verticalCenter
-                    foreground: hero.foreground
-                    bordered: true
-                    fontFamily: hero.fontFamily
-                    enabled: !vless.busy && !vless.editing && !vless.importSourceBusy
-                    onHovered: function(on) { header.clearKeyboardCursorOnHover(on) }
-                    onClicked: root.openSettings()
-                  }
-
-                  // The QR of the tunnel you are on, without going to its row
-                  // first. Only while something is up: with nothing connected
-                  // it would have no subject.
-                  OmaNavigationButton {
-                    size: header.controlHeight
-                    iconText: "󰐲"
-                    tooltipText: root.safeTooltip(root.textFor("tooltip.show_qr",
-                      { name: vless.primaryName }), 180)
-                    visible: vless.active && vless.supports("qr")
-                    anchors.verticalCenter: parent.verticalCenter
-                    // Full brightness at rest, like every other hero control:
-                    // dimming until hover is for the row actions, which are
-                    // many and would otherwise shout over the list. This one
-                    // is alone beside the switch and reads as disabled when
-                    // it is merely unhovered. Hover/focus use the shared role.
-                    foreground: hero.foreground
-                    bordered: true
-                    fontFamily: hero.fontFamily
-                    enabled: !vless.busy && !vless.editing && !vless.importSourceBusy
-                    onHovered: function(on) { header.clearKeyboardCursorOnHover(on) }
-                    onClicked: vless.showQr(vless.primaryProfile)
-                  }
-
-                  // A deliberate, one-shot sample of the same live TUN path
-                  // shown in the detail grid. It sits between the QR action
-                  // and power switch, preserving the switch's edge alignment.
-                  Button {
-                    height: header.controlHeight
-                    text: root.textFor("action.test")
-                    iconText: vless.testingConnection ? "󰑓" : ""
-                    iconSpinning: vless.testingConnection
-                    tooltipText: root.safeTooltip(vless.testingConnection
-                      ? root.textFor("tooltip.testing_active_tunnel")
-                      : root.textFor("tooltip.test_active_tunnel", { target: vless.pingHost }), 180)
-                    visible: vless.active && vless.supports("connectionTest")
-                    anchors.verticalCenter: parent.verticalCenter
-                    bordered: true
-                    foreground: hero.foreground
-                    fontFamily: hero.fontFamily
-                    fontSize: Style.font.bodySmall
-                    enabled: !vless.testingConnection && !vless.busy
-                      && !vless.editing && !vless.importSourceBusy
-                      && vless.primaryDevice !== "" && vless.pingHost !== ""
-                    onHovered: function(on) { header.clearKeyboardCursorOnHover(on) }
-                    onClicked: vless.testActiveConnection()
-                  }
-
-                  ToggleSwitch {
-                    id: powerSwitch
-                    visible: vless.profiles.length > 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    checked: vless.active
-                    busy: vless.busy
-                    hasCursor: header.ringVisible
-                    // Keep the native track/knob, without an extra hover box.
-                    // Reserve a stable hit area and show keyboard selection
-                    // through the switch color instead of an outer rectangle.
-                    cursorRing: false
-                    width: trackWidth + Style.space(12)
-                    height: header.controlHeight
-                    foreground: header.ringVisible ? Commons.Color.accent : hero.foreground
-                    onHovered: function(on) { header.clearKeyboardCursorOnHover(on) }
-                    onToggled: vless.toggle()
-
-                    PanelToolTip {
-                      visible: powerSwitch.containsMouse
-                      text: root.safeTooltip(root.toggleHint, 120)
-                      fontFamily: hero.fontFamily
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          RowLayout {
-            visible: vless.actionStatus !== "" || vless.lastError !== ""
-            width: parent.width
-            spacing: Style.space(6)
-
-            PlainText {
-              Layout.fillWidth: true
-              text: vless.actionStatus !== "" ? vless.actionStatus : root.visibleErrorText()
-              color: vless.lastError !== "" && vless.actionStatus === "" ? root.urgent : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              wrapMode: Text.WordWrap
-            }
-
-            PanelActionButton {
-              visible: root.desktopHelperRecoveryActive() && vless.actionStatus === ""
-              iconText: "󰅍"
-              tooltipText: root.textFor("common.copy_command")
-              foreground: root.urgent
-              hoverColor: root.foreground
-              fontFamily: root.fontFamily
-              Layout.alignment: Qt.AlignTop
-              onClicked: vless.copyText(root.profileEditorInstallCommand)
-            }
-
-            PanelActionButton {
-              visible: vless.messageDismissible
-              iconText: "󰅖"
-              tooltipText: root.textFor("tooltip.dismiss_message")
-              foreground: vless.lastError !== "" ? root.urgent : root.dim
-              hoverColor: root.foreground
-              fontFamily: root.fontFamily
-              Layout.alignment: Qt.AlignTop
-              onClicked: vless.clearMessage()
-            }
-          }
-
-          BorderSurface {
-            visible: vless.supports("conflictDetection") && vless.hasRoutingConflict
-            width: parent.width
-            implicitHeight: conflictRow.implicitHeight + Style.space(12)
-            color: "transparent"
-            borderSpec: Border.flat(Util.alpha(root.foreground, 0.34), Style.normalBorderWidth)
-            radius: 0
-
-            RowLayout {
-              id: conflictRow
-              anchors.fill: parent
-              anchors.margins: Style.space(6)
-              spacing: Style.space(8)
-
-              PlainText {
-                text: "󰀦"
-                color: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
-              }
-              PlainText {
-                Layout.fillWidth: true
-                text: root.textFor("warning.full_tunnel_conflict",
-                  { summary: vless.conflictSummary })
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                wrapMode: Text.WordWrap
-              }
-            }
-          }
-
-          // Mode and policy are separate facts. A plain "Rule" badge used to
-          // imply smart split routing even when the template only exempted the
-          // LAN and sent every public destination to the VPN. Keep the source
-          // and the human outcome together, visible before connection too.
-          Column {
-            visible: vless.supports("routingModes")
-            width: parent.width
-            spacing: Style.space(8)
-
-            RowLayout {
-              width: parent.width
-              spacing: Style.space(10)
-
-              PanelSectionHeader {
-                text: vless.active
-                  ? root.textFor("routing.active") : root.textFor("routing.on_connect")
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-              }
-
-              PlainText {
-                Layout.fillWidth: true
-                text: root.routingTitleText()
-                color: vless.routingUnavailable ? root.urgent : root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight
-              }
-            }
-
-            Row {
-              id: routingModeButtons
-              width: parent.width
-              spacing: Style.space(6)
-
-              Repeater {
-                model: [
-                  { label: root.textFor("mode.full_vpn"), mode: "global" },
-                  { label: root.textFor("mode.routing"), mode: "rule" },
-                  { label: root.textFor("mode.direct"), mode: "direct" }
-                ]
-
-                BorderSurface {
-                  required property var modelData
-
-                  readonly property bool selected: vless.routing.mode === modelData.mode
-                  readonly property bool available: !vless.busy && !vless.routingUnavailable
-
-                  width: (routingModeButtons.width - routingModeButtons.spacing * 2) / 3
-                  height: Style.space(34)
-                  color: selected ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent"
-                  borderSpec: Border.flat(selected
-                    ? Commons.Color.accent
-                    : Util.alpha(root.foreground, available ? 0.38 : 0.18),
-                    Style.normalBorderWidth)
-                  radius: 0
-
-                  PlainText {
-                    anchors.centerIn: parent
-                    text: modelData.label
-                    color: selected
-                      ? Commons.Color.accent
-                      : (available ? root.foreground : root.dim)
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                  }
-
-                  MouseArea {
-                    anchors.fill: parent
-                    enabled: parent.available && !parent.selected
-                    hoverEnabled: enabled
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: root.requestRoutingMode(parent.modelData.mode)
-                  }
-                }
-              }
-            }
-
-            PlainText {
-              width: parent.width
-              text: root.routingSummaryText()
-              color: vless.routingUnavailable ? root.urgent : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
-          }
-
-          // What the tunnel is doing, in the shape the network panel uses for
-          // the same job. Rates and totals come from the TUN interface counters,
-          // the address and endpoint from the profile — nothing here needs a
-          // privilege the widget does not already have. Only the first active
-          // tunnel is described: one endpoint and one ping cannot stand for
-          // two, and the rows below keep their own traffic lines.
-          Column {
-            visible: vless.active && vless.supports("liveTraffic")
-            // Short of the full width by the hero switch's padded hit area:
-            // its item is flush with the edge, while the visible track is not.
-            // Optical alignment beats geometric here — the numbers and the
-            // track are what the eye lines up.
-            width: parent.width - Style.space(6)
-            spacing: Style.spacing.labelGap
-
-            // Says which tunnel the grid picked when several are active.
-            PlainText {
-              visible: text !== ""
-              width: parent.width
-              text: vless.activeNames.length > 1
-                ? root.textFor("profile.showing", { name: vless.primaryName }) : ""
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-              bottomPadding: Style.spacing.labelGap
-            }
-
-            // Two columns of pairs, not four columns of cells: a four-column
-            // grid sizes every column to its own widest value, and one long
-            // endpoint then makes the right half visibly wider than the left.
-            // Each pair takes exactly half instead, whatever is in it.
-            GridLayout {
-              width: parent.width
-              columns: 2
-              columnSpacing: Style.space(14)
-              rowSpacing: Style.spacing.labelGap
-
-              // The whole row goes when the probe is off — a permanent pair of
-              // dashes would suggest a measurement that failed rather than one
-              // nobody asked for. GridLayout skips invisible items, so the
-              // rows below close the gap.
-              DetailPair {
-                visible: vless.pingHost !== ""
-                label: root.textFor("metric.ping")
-                value: vless.fmtPing(vless.pingLatency)
-                valueColor: root.foreground
-              }
-              DetailPair {
-                visible: vless.pingHost !== ""
-                label: root.textFor("metric.packet_loss")
-                value: vless.fmtLoss(vless.pingLoss)
-                valueColor: root.foreground
-              }
-
-              // "--" until a rate has actually been measured: the first
-              // sample of a session has no interval behind it, and printing
-              // its zero would claim an idle tunnel on no evidence.
-              DetailPair {
-                label: root.textFor("metric.receiving")
-                value: vless.trafficRate(vless.primaryDevice, "rxRate")
-              }
-              DetailPair {
-                label: root.textFor("metric.sending")
-                value: vless.trafficRate(vless.primaryDevice, "txRate")
-              }
-
-              // Session totals from the Mihomo TUN interface.
-              DetailPair {
-                label: root.textFor("metric.downloaded")
-                value: vless.trafficTotal(vless.primaryDevice, "rx")
-              }
-              DetailPair {
-                label: root.textFor("metric.uploaded")
-                value: vless.trafficTotal(vless.primaryDevice, "tx")
-              }
-
-              DetailPair {
-                label: root.textFor("metric.tun_address")
-                value: root.detailText(vless.detail("address"))
-                tooltipText: root.textFor("tooltip.copy_tunnel_address")
-              }
-              DetailPair {
-                label: root.textFor("metric.server")
-                value: root.detailText(vless.detail("server"))
-                tooltipText: root.textFor("tooltip.copy_endpoint")
-              }
-
-              // Copyable like the two above, and for the same reason: a route
-              // list is exactly what a user pastes into the next config.
-              DetailPair {
-                label: root.textFor("metric.transport")
-                value: root.detailText(vless.detail("transport"))
-                tooltipText: root.textFor("tooltip.copy_transport_security")
-              }
-              DetailPair {
-                label: "SNI"
-                value: root.detailText(vless.detail("sni"))
-                tooltipText: root.textFor("tooltip.copy_server_name")
-              }
-
-              DetailPair {
-                visible: vless.supports("exitIp")
-                label: root.textFor("metric.exit_ip")
-                value: vless.exitIpFetching ? "Checking…"
-                  : (vless.exitIp !== "" ? vless.exitIp : "--")
-                tooltipText: vless.exitIp !== ""
-                  ? root.textFor("tooltip.copy_exit_ip") : ""
-              }
-            }
-
-            PlainText {
-              visible: vless.supports("exitIp") && vless.exitIp !== ""
-              width: parent.width
-              text: root.textFor("metric.exit_ip_note")
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
-
-            Column {
-              visible: vless.supports("trafficHistory")
-                && (vless.rxHistory.length > 1 || vless.txHistory.length > 1)
-              width: parent.width
-              spacing: Style.space(10)
-
-              RowLayout {
-                width: parent.width
-                PlainText {
-                  text: root.textFor("traffic.last_seconds",
-                    { seconds: vless.historyMaxPoints * 2 })
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                }
-                Item { Layout.fillWidth: true }
-                PlainText {
-                  text: "↓ " + vless.trafficRate(vless.primaryDevice, "rxRate")
-                  color: root.trafficRxColor
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
-                }
-                PlainText {
-                  text: "↑ " + vless.trafficRate(vless.primaryDevice, "txRate")
-                  color: root.trafficTxColor
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
-                }
-              }
-
-              Sparkline {
-                width: parent.width
-                height: Style.space(42)
-                rxValues: vless.rxHistory
-                txValues: vless.txHistory
-                rxColor: root.trafficRxColor
-                txColor: root.trafficTxColor
-                guideColor: Util.alpha(root.foreground, 0.16)
-              }
-            }
-          }
-
-          PanelSeparator {
-            foreground: root.foreground
-          }
-
-          Column {
-            width: parent.width
-            spacing: Style.space(10)
-
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(sectionLabel.implicitHeight, importActions.implicitHeight)
-
-              PanelSectionHeader {
-                id: sectionLabel
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.textFor("profiles.title")
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-              }
-
-              Row {
-                id: importActions
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.space(2)
-
-                Button {
-                  id: subscriptionsButton
-                  text: root.textFor("subscriptions.open")
-                  visible: vless.supports("subscriptions")
-                  tooltipText: root.textFor("tooltip.manage_subscriptions")
-                  bordered: true
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  enabled: !vless.busy && !vless.importSourceBusy && !vless.editing
-                  focusable: true
-                  Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
-                  onHovered: function(on) { if (on) root.cursorActive = false }
-                  onClicked: root.openSubscriptions()
-                }
-
-                // These two are not cursor targets, but they are the one thing
-                // close enough to the first row that a fast pointer can reach
-                // them without ever crossing the sink below. Drop the cursor
-                // here too, or that row stays lit while the pointer is here.
-                PanelActionButton {
-                  id: fileImportButton
-                  iconText: "󰐕"
-                  tooltipText: vless.filePicker.available
-                    ? root.textFor("tooltip.import_file")
-                    : root.textFor("tooltip.import_file_unavailable")
-                  foreground: root.dim
-                  hoverColor: root.foreground
-                  fontFamily: root.fontFamily
-                  size: subscriptionsButton.implicitHeight
-                  anchors.verticalCenter: parent.verticalCenter
-                  enabled: !vless.busy && !vless.importSourceBusy && !vless.editing
-                  focusable: true
-                  Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
-                  onHovered: function(on) { if (on) root.cursorActive = false }
-                  onClicked: vless.pickConfigFile()
-                }
-
-                PanelActionButton {
-                  id: clipboardImportButton
-                  iconText: "󰅌"
-                  tooltipText: root.textFor("tooltip.import_clipboard")
-                  foreground: root.dim
-                  hoverColor: root.foreground
-                  fontFamily: root.fontFamily
-                  size: subscriptionsButton.implicitHeight
-                  anchors.verticalCenter: parent.verticalCenter
-                  enabled: !vless.busy && !vless.importSourceBusy && !vless.editing
-                  focusable: true
-                  Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
-                  onHovered: function(on) { if (on) root.cursorActive = false }
-                  onClicked: vless.pasteConfig()
-                }
-              }
-            }
-
-            SubscriptionStatusRow {
-              width: parent.width
-            }
-
-            SafeTextField {
-              id: profileSearch
-              locale: root.uiLocale
-              maximumLength: 128
-              visible: root.profileSearchVisible()
-              width: parent.width
-              placeholderText: root.textFor("profiles.search")
-              text: root.profileFilter
-              color: root.foreground
-              placeholderTextColor: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              selectByMouse: true
-              leftPadding: Style.space(10)
-              rightPadding: Style.space(10)
-              onTextChanged: root.profileFilter = text
-              Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
-                  root.focusPanelControl((event.modifiers & Qt.ShiftModifier)
-                    || event.key === Qt.Key_Backtab ? -1 : 1)
-                  event.accepted = true
-                }
-              }
-              Keys.onEscapePressed: function(event) {
-                root.dismissProfileSearch()
-                event.accepted = true
-              }
-              background: Rectangle {
-                color: profileSearch.activeFocus
-                  ? Util.alpha(root.foreground, 0.06) : "transparent"
-                border.color: profileSearch.activeFocus
-                  ? Commons.Color.accent : Util.alpha(root.foreground, 0.38)
-                border.width: Style.normalBorderWidth
-                radius: 0
-              }
-            }
-
-            PlainText {
-              visible: vless.profiles.length === 0
-              width: parent.width
-              text: root.textFor("profiles.empty")
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              wrapMode: Text.WrapAnywhere
-              horizontalAlignment: Text.AlignHCenter
-            }
-
-            PlainText {
-              visible: vless.profiles.length > 0 && root.profileRows.length === 0
-                && root.profileFilter.trim() !== ""
-              width: parent.width
-              text: root.textFor("profiles.no_match", { query: root.profileFilter.trim() })
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              wrapMode: Text.WordWrap
-              horizontalAlignment: Text.AlignHCenter
-            }
-
-            Column {
-              id: configColumn
-              visible: root.profileRows.length > 0
-              width: parent.width
-              spacing: Style.space(6)
-
-              Repeater {
-                id: configRepeater
-                model: root.profileRows
-                Item {
-                  required property var modelData
-                  required property int index
-                  width: configColumn.width
-                  implicitHeight: modelData.kind === "subscription"
-                    ? groupRow.implicitHeight
-                    : (modelData.kind === "subscription-sort"
-                      ? sortRow.implicitHeight : profileRow.implicitHeight)
-
-                  SubscriptionGroupRow {
-                    id: groupRow
-                    visible: parent.modelData.kind === "subscription"
-                    width: parent.width
-                    subscription: visible ? parent.modelData.subscription : null
-                    profiles: visible ? parent.modelData.profiles : []
-                    rowIndex: parent.index
-                  }
-
-                  SubscriptionSortRow {
-                    id: sortRow
-                    visible: parent.modelData.kind === "subscription-sort"
-                    width: parent.width
-                    subscription: visible ? parent.modelData.subscription : null
-                    rowIndex: parent.index
-                  }
-
-                  ConfigRow {
-                    id: profileRow
-                    visible: parent.modelData.kind === "profile"
-                    width: parent.width
-                    profile: visible ? parent.modelData.profile : null
-                    nested: visible && parent.modelData.nested === true
-                    rowIndex: parent.index
-                  }
-                }
-              }
-            }
-
-            Item {
-              width: 1
-              height: Style.space(8)
-            }
-          }
-        }
-      }
-
-      Flickable {
-        id: settingsFlick
-        anchors.fill: parent
-        visible: !root.bootstrapRequired && !vless.nativeOwner && root.page === "settings"
-        contentWidth: width
-        contentHeight: settingsColumn.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        flickableDirection: Flickable.VerticalFlick
-        interactive: contentHeight > height && !root.modalInputActive
-        ScrollBar.vertical: OmaScrollBar {
-          policy: root.modalInputActive ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
-        }
-
-        Column {
-          id: settingsColumn
-          width: Math.max(0, settingsFlick.width - root.scrollGutter)
-          spacing: Style.space(12)
-
-          RowLayout {
-            width: parent.width
-            spacing: Style.space(8)
-
-            OmaNavigationButton {
-              id: settingsBackButton
-              iconText: "󰁍"
-              tooltipText: root.textFor("tooltip.back_profiles")
-              foreground: root.foreground
-              hoverColor: Commons.Color.accent
-              fontFamily: root.fontFamily
-              focusable: true
-              Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
-              onClicked: root.closeSettings()
-            }
-
-            ColumnLayout {
-              Layout.fillWidth: true
-              spacing: 0
-              PlainText {
-                Layout.fillWidth: true
-                text: root.textFor("settings.title")
-                color: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.title
-              }
-              PlainText {
-                Layout.fillWidth: true
-                text: root.textFor("settings.subtitle")
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-              }
-            }
-          }
-
-          PlainText {
-            visible: vless.actionStatus !== "" || vless.lastError !== ""
-            width: parent.width
-            text: vless.actionStatus !== "" ? vless.actionStatus : root.visibleErrorText()
-            color: vless.lastError !== "" && vless.actionStatus === "" ? root.urgent : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.WordWrap
-          }
-
-          PanelSeparator { foreground: root.foreground }
-
-          PanelSectionHeader {
-            text: root.textFor("settings.appearance")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          SettingsActionRow {
-            id: settingsLanguageRow
-            title: root.textFor("settings.language")
-            description: root.textFor("settings.language_description")
-            actionText: root.languageSettingLabel()
-            onAction: root.cycleLanguageSetting()
-          }
-
-          SettingsActionRow {
-            id: settingsThroughputRow
-            title: root.textFor("settings.bar_throughput")
-            description: root.textFor("settings.bar_throughput_description")
-            actionText: vless.showBarThroughput
-              ? root.textFor("common.on") : root.textFor("common.off")
-            onAction: root.setWidgetSetting("showBarThroughput", !vless.showBarThroughput, true)
-          }
-
-          PanelSeparator { foreground: root.foreground }
-
-          PanelSectionHeader {
-            text: root.textFor("settings.setup_startup")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          SettingsActionRow {
-            id: settingsCoreRow
-            title: root.textFor("settings.mihomo_core")
-            description: root.textFor(!vless.coreSetup.installed
-                ? "settings.core_missing" : (vless.coreSetup.tunReady
-                  ? "settings.core_ready" : "settings.core_tun_required"))
-              + (vless.coreSetup.path !== "" ? " · " + vless.coreSetup.path : "")
-            actionText: vless.coreSetup.tunReady
-              ? root.textFor("common.ready") : root.textFor("common.setup")
-            onAction: root.openOnboarding(1)
-          }
-
-          SettingsActionRow {
-            id: settingsFileImportRow
-            title: root.textFor("settings.file_import")
-            description: vless.filePicker.available
-              ? (vless.filePicker.provider === "gtk4"
-                ? root.textFor("settings.file_picker_system")
-                : root.textFor("settings.file_picker_provider",
-                    { provider: vless.filePicker.provider }))
-              : root.textFor("settings.file_picker_missing")
-            actionText: vless.filePicker.available
-              ? root.textFor("common.ready") : root.textFor("common.copy_command")
-            actionEnabled: !vless.filePicker.available
-            onAction: vless.copyText(root.filePickerInstallCommand)
-          }
-
-          SettingsActionRow {
-            id: settingsProfileEditorRow
-            title: root.textFor("settings.profile_editor")
-            description: vless.desktopHelpers.configEditorAvailable
-              ? root.textFor("settings.profile_editor_ready")
-              : root.textFor("settings.profile_editor_missing")
-            actionText: vless.desktopHelpers.configEditorAvailable
-              ? root.textFor("common.ready") : root.textFor("common.copy_command")
-            actionEnabled: !vless.desktopHelpers.configEditorAvailable
-            onAction: vless.copyText(root.profileEditorInstallCommand)
-          }
-
-          SettingsActionRow {
-            id: settingsQrExportRow
-            title: root.textFor("settings.qr_export")
-            description: vless.desktopHelpers.qrEncoderAvailable
-              ? root.textFor("settings.qr_export_ready")
-              : root.textFor("settings.qr_export_missing")
-            actionText: vless.desktopHelpers.qrEncoderAvailable
-              ? root.textFor("common.ready") : root.textFor("common.copy_command")
-            actionEnabled: !vless.desktopHelpers.qrEncoderAvailable
-            onAction: vless.copyText(root.qrEncoderInstallCommand)
-          }
-
-          SettingsActionRow {
-            id: settingsStartupRow
-            title: root.textFor("settings.start_at_login")
-            description: root.startupSummaryText()
-            actionText: root.textFor("common.configure")
-            onAction: startupPrompt.openWith(vless.startup)
-          }
-
-          PanelSeparator { foreground: root.foreground }
-
-          PanelSectionHeader {
-            text: root.textFor("settings.routing_profile")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          PlainText {
-            width: parent.width
-            text: !vless.routingPresetConfigured
-              ? root.textFor("settings.routing_choose")
-              : (vless.activeRoutingPreset
-                ? root.textFor("settings.routing_selected", { name: vless.routingPresetName })
-                : root.textFor("settings.routing_current", { name: root.routingSourceText() }))
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-
-          Repeater {
-            model: vless.routingPresets
-
-            BorderSurface {
-              id: routingPresetCard
-              required property var modelData
-              readonly property bool selected: vless.routingPresetConfigured
-                && vless.routing.preset === modelData.id
-
-              width: settingsColumn.width
-              height: routingPresetContent.implicitHeight + Style.space(18)
-              color: selected ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent"
-              borderSpec: Border.flat(selected ? Commons.Color.accent : Util.alpha(root.foreground, 0.30),
-                Style.normalBorderWidth)
-              radius: Style.cornerRadius
-
-              Column {
-                id: routingPresetContent
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Style.space(10)
-                anchors.rightMargin: Style.space(10)
-                spacing: Style.space(5)
-
-                RowLayout {
-                  width: parent.width
-                  spacing: Style.space(8)
-
-                  PlainText {
-                    Layout.fillWidth: true
-                    text: root.routingPresetCountryText(routingPresetCard.modelData)
-                      + " · " + routingPresetCard.modelData.name
-                    color: routingPresetCard.selected ? Commons.Color.accent : root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.body
-                    font.bold: true
-                    elide: Text.ElideRight
-                  }
-
-                  Button {
-                    text: routingPresetCard.selected
-                      ? root.textFor("common.selected") : root.textFor("common.use")
-                    bordered: true
-                    enabled: !routingPresetCard.selected && !vless.busy
-                    foreground: enabled ? root.foreground : root.dim
-                    fontFamily: root.fontFamily
-                    onClicked: vless.useRoutingPreset(routingPresetCard.modelData.id, true)
-                  }
-                }
-
-                PlainText {
-                  width: parent.width
-                  text: root.routingPresetSummaryText(routingPresetCard.modelData)
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                  wrapMode: Text.WordWrap
-                }
-
-                Button {
-                  text: root.textFor("settings.source", { source: routingPresetCard.modelData.source })
-                  tooltipText: root.textFor("settings.open_source")
-                  bordered: false
-                  foreground: root.dim
-                  fontFamily: root.fontFamily
-                  fontSize: Style.font.caption
-                  onClicked: Qt.openUrlExternally(routingPresetCard.modelData.sourceUrl)
-                }
-              }
-            }
-          }
-
-          SettingsActionRow {
-            id: settingsRoutingToolsRow
-            title: root.textFor("settings.routing_tools")
-            description: root.textFor("settings.routing_tools_description", {
-              count: root.localizedCount("custom_rule", vless.routing.customRuleCount)
-            })
-            actionText: root.textFor("common.open")
-            onAction: root.openRoutingTools()
-          }
-
-          SettingsActionRow {
-            id: settingsRuleRefreshRow
-            title: root.textFor("settings.remote_rules")
-            description: vless.routing.rulesUpdatedAt > 0
-              ? root.subscriptionAge(vless.routing.rulesUpdatedAt)
-              : root.textFor("settings.rules_automatic")
-            actionText: vless.busy
-              ? root.textFor("common.updating") : root.textFor("common.refresh")
-            actionEnabled: vless.routing.ruleUpdateAvailable && !vless.busy
-            onAction: vless.refreshRuleProviders()
-          }
-
-          PanelSeparator { foreground: root.foreground }
-
-          PanelSectionHeader {
-            text: root.textFor("settings.connections")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          SettingsActionRow {
-            id: settingsSubscriptionsRow
-            title: root.textFor("settings.subscriptions")
-            description: root.localizedCount("provider", vless.subscriptions.length)
-              + " · " + (vless.latestSubscriptionUpdatedAt > 0
-                ? root.subscriptionAge(vless.latestSubscriptionUpdatedAt).toLowerCase()
-                : root.textFor("age.never"))
-            actionText: root.textFor("common.manage")
-            onAction: root.openSubscriptions()
-          }
-
-          SettingsActionRow {
-            title: root.textFor("settings.monitoring")
-            description: root.textFor("settings.monitoring_description", {
-              open: vless.refreshIntervalSec,
-              background: Math.max(30, vless.refreshIntervalSec),
-              host: vless.pingHost !== "" ? vless.pingHost : root.textFor("common.off")
-            })
-            actionText: root.textFor("common.configured")
-            actionEnabled: false
-          }
-
-          PanelSeparator { foreground: root.foreground }
-
-          PanelSectionHeader {
-            text: root.textFor("settings.diagnostics_privacy")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          SettingsActionRow {
-            id: settingsDiagnosticsRow
-            title: root.textFor("settings.live_diagnostics")
-            description: root.textFor("settings.live_diagnostics_description")
-            actionText: root.textFor("common.open")
-            actionEnabled: !vless.busy
-            onAction: root.openAdvancedDiagnostics()
-          }
-
-          SettingsActionRow {
-            id: settingsDiagnosticsExportRow
-            title: root.textFor("settings.safe_diagnostics")
-            description: vless.diagnosticsStatus !== ""
-              ? vless.diagnosticsStatus
-              : root.textFor("settings.safe_diagnostics_private")
-            actionText: vless.diagnosticsExporting
-              ? root.textFor("common.exporting") : root.textFor("common.export")
-            actionEnabled: !vless.diagnosticsExporting && !vless.busy
-            onAction: vless.exportDiagnostics()
-          }
-
-          SettingsActionRow {
-            id: settingsExitIpRow
-            title: root.textFor("settings.observed_exit_ip")
-            description: root.textFor("settings.exit_ip_description")
-            actionText: vless.showExitIp
-              ? root.textFor("common.on") : root.textFor("common.off")
-            onAction: root.setWidgetSetting("showExitIp", !vless.showExitIp, true)
-          }
-
-          Item { width: 1; height: Style.space(8) }
-        }
-      }
-
-      Flickable {
-        id: subscriptionsFlick
-        anchors.fill: parent
-        visible: !root.bootstrapRequired && !vless.nativeOwner && root.page === "subscriptions"
-        contentWidth: width
-        contentHeight: subscriptionsColumn.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        flickableDirection: Flickable.VerticalFlick
-        interactive: contentHeight > height && !root.modalInputActive
-        ScrollBar.vertical: OmaScrollBar {
-          policy: root.modalInputActive ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
-        }
-
-        Column {
-          id: subscriptionsColumn
-          width: Math.max(0, subscriptionsFlick.width - root.scrollGutter)
-          spacing: Style.space(12)
-
-          RowLayout {
-            width: parent.width
-            spacing: Style.space(8)
-
-            OmaNavigationButton {
-              id: subscriptionBackButton
-              iconText: "󰁍"
-              tooltipText: root.textFor("tooltip.back_profiles")
-              foreground: root.foreground
-              hoverColor: Commons.Color.accent
-              fontFamily: root.fontFamily
-              focusable: true
-              Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
-              onClicked: root.closeSubscriptions()
-            }
-
-            ColumnLayout {
-              Layout.fillWidth: true
-              spacing: 0
-              PlainText {
-                Layout.fillWidth: true
-                text: root.textFor("subscriptions.title")
-                color: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.title
-              }
-              PlainText {
-                Layout.fillWidth: true
-                text: root.localizedCount("provider", vless.subscriptions.length)
-                  + " · " + root.localizedCount("managed_profile", vless.managedProfileCount)
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-              }
-            }
-
-            OmaNavigationButton {
-              id: subscriptionRefreshButton
-              iconText: "󰑓"
-              tooltipText: root.textFor("tooltip.update_all_subscriptions")
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              enabled: !vless.busy && !vless.probingProfiles && vless.subscriptions.length > 0
-              focusable: true
-              Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
-              onClicked: vless.refreshAllSubscriptions()
-            }
-
-            Button {
-              id: subscriptionAddButton
-              text: root.textFor("subscriptions.add")
-              tooltipText: root.textFor("tooltip.add_subscription")
-              bordered: true
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-              enabled: !vless.busy && !vless.probingProfiles && !vless.subscriptionEditorLoading
-              focusable: true
-              Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
-              onClicked: root.addSubscription()
-            }
-          }
-
-          PlainText {
-            width: parent.width
-            text: root.textFor("subscriptions.help")
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-
-          SubscriptionStatusRow {
-            width: parent.width
-          }
-
-          PanelSeparator { foreground: root.foreground }
-
-          PlainText {
-            visible: vless.subscriptions.length === 0
-            width: parent.width
-            text: root.textFor("subscriptions.empty")
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-            wrapMode: Text.WordWrap
-            horizontalAlignment: Text.AlignHCenter
-            topPadding: Style.space(18)
-          }
-
-          Column {
-            width: parent.width
-            visible: vless.subscriptions.length > 0
-            spacing: Style.space(6)
-          Repeater {
-            id: subscriptionsRepeater
-              model: vless.subscriptions
-              SubscriptionRow {
-                required property var modelData
-                required property int index
-                width: parent.width
-                subscription: modelData
-                rowIndex: index
-              }
-            }
-          }
-
-          Item {
-            width: 1
-            height: Style.space(8)
-          }
-        }
+        onRefreshRequested: vless.refreshNativeDiagnostics()
       }
 
       OnboardingWizard {
         id: onboardingWizard
         anchors.fill: parent
-        nativeContext: vless.nativeOwner
         nativeCoreFacts: vless.nativeCoreSetupFacts
         firstRun: vless.nativeOwner && vless.nativeSnapshot !== null && !vless.nativeSnapshot.onboardingComplete
         nativeDesktopFacts: vless.nativeDesktopCapabilities
@@ -4772,16 +2783,11 @@ Panel {
           : vless.nativeActionCode !== "" ? root.textFor("error." + vless.nativeActionCode)
           : vless.nativeMetadataErrorCode !== "" ? root.textFor("error." + vless.nativeMetadataErrorCode)
           : root.nativeOnboardingCompletionUnconfirmed ? root.textFor("onboarding.finish_unconfirmed")
-          : vless.nativeImportCode !== "" ? root.nativeImportErrorText() : ""
-        coreSetup: vless.coreSetup
-        filePicker: vless.filePicker
+          : vless.imports.errorCode !== "" ? root.nativeImportErrorText() : ""
         presets: vless.routingPresets
-        profiles: vless.nativeOwner ? root.nativeView.profiles : vless.profiles
-        routingPreset: vless.nativeOwner ? (vless.nativeSnapshot ? vless.nativeSnapshot.routing.storedPreset : "") : vless.routingPresetConfigured ? vless.routing.preset : ""
-        busy: vless.nativeOwner ? vless.nativeActionRunning || vless.nativeImportBusy || vless.nativeCoreSetupBusy : vless.busy || vless.importSourceBusy
-        installCommand: root.mihomoInstallCommand
-        capabilityCommand: root.mihomoCapabilityCommand
-        verifyCommand: root.mihomoVerifyCommand
+        profiles: root.nativeCatalog.profiles
+        routingPreset: vless.nativeSnapshot ? vless.nativeSnapshot.routing.storedPreset : ""
+        busy: vless.nativeActionRunning || vless.imports.busy || vless.nativeCoreSetupBusy
         locale: root.uiLocale
         foreground: root.foreground
         dim: root.dim
@@ -4797,8 +2803,8 @@ Panel {
         onComponentSetupRequested: root.reviewComponentSetup()
         onRemoveRequested: function(control) { root.openRemoval(control) }
         onPresetChosen: function(preset) { root.chooseOnboardingPreset(preset) }
-        onPasteRequested: { if (vless.nativeOwner) vless.startNativeImport("clipboard"); else vless.pasteConfig() }
-        onFileRequested: { if (vless.nativeOwner) vless.startNativeImport("file"); else vless.pickConfigFile() }
+        onPasteRequested: vless.imports.paste()
+        onFileRequested: vless.imports.openFile()
         onFinishRequested: root.finishOnboarding()
         onCanceled: root.dismissOnboarding()
       }
@@ -4833,8 +2839,8 @@ Panel {
         z: 30
         locale: root.uiLocale
         nativeEffectBlocked: vless.nativeActionRunning || vless.nativePending !== null
-          || vless.nativeOutcomeUnknown || vless.nativeQuitting || vless.nativeImportBusy
-          || vless.nativeBatchBusy || vless.nativeBatchUnknown || vless.nativeBatchRequestRunning
+          || vless.nativeOutcomeUnknown || vless.nativeQuitting || vless.imports.busy
+          || vless.batch.blocksRemoval
           || vless.nativeEditorRunning || vless.nativeFileExportProcess !== null
           || vless.nativeQrExportProcess !== null
         setupBusy: setupPage.busy
@@ -4847,13 +2853,12 @@ Panel {
       StartupPrompt {
         id: startupPrompt
         anchors.fill: parent
-        nativeContext: vless.nativeOwner
         applicationStartup: vless.nativeAppStartupState
-        profiles: vless.nativeOwner ? root.nativeView.profiles.filter(function(p) { return !p.missing && !p.compatibilityIssue }).map(function(p) { return root.nativeRecord(p) }) : vless.profiles
-        startup: vless.nativeOwner ? (vless.nativeSnapshot ? vless.nativeSnapshot.startup : {}) : vless.startup
-        routingAvailable: vless.nativeOwner ? !!(vless.nativeSnapshot && vless.nativeSnapshot.routing.storedPreset !== "") : vless.routingPresetConfigured
-        coreReady: vless.nativeOwner ? vless.nativeStartupAvailable : vless.coreSetup.tunReady
-        busy: vless.nativeOwner ? !vless.nativeStartupAvailable : vless.busy
+        profiles: root.nativeCatalog.profiles.filter(function(p) { return !p.missing && !p.compatibilityIssue }).map(function(p) { return root.nativeRecord(p) })
+        startup: vless.nativeSnapshot ? vless.nativeSnapshot.startup : {}
+        routingAvailable: !!(vless.nativeSnapshot && vless.nativeSnapshot.routing.storedPreset !== "")
+        coreReady: vless.nativeStartupAvailable
+        busy: !vless.nativeStartupAvailable
         locale: root.uiLocale
         foreground: root.foreground
         dim: root.dim
@@ -4883,13 +2888,11 @@ Panel {
         rules: vless.customRules
         result: vless.routeCheckResult
         loading: vless.routingToolsLoading || vless.routeChecking
-        busy: vless.busy || vless.routingToolsLoading || vless.routeChecking || (vless.nativeOwner && !vless.nativeCanAct)
-        refreshAvailable: !vless.nativeOwner && vless.routing.ruleUpdateAvailable
-        rulesUpdatedLabel: vless.routing.rulesUpdatedAt > 0
-          ? root.subscriptionAge(vless.routing.rulesUpdatedAt)
-          : root.textFor("settings.rules_automatic")
-        statusText: vless.nativeOwner ? (vless.nativeRoutingBusy ? root.textFor("native.pending") : "") : vless.routingToolStatus
-        errorText: vless.nativeOwner ? (vless.nativeRoutingErrorCode !== "" ? root.textFor(vless.nativeRoutingErrorCode) : "") : vless.routingToolError
+        busy: vless.routingToolsLoading || vless.routeChecking || !vless.nativeCanAct
+        refreshAvailable: false
+        rulesUpdatedLabel: root.textFor("settings.rules_automatic")
+        statusText: vless.nativeRoutingBusy ? root.textFor("native.pending") : ""
+        errorText: vless.nativeRoutingErrorCode !== "" ? root.textFor(vless.nativeRoutingErrorCode) : ""
         foreground: root.foreground
         dim: root.dim
         urgent: root.urgent
@@ -4897,12 +2900,12 @@ Panel {
         locale: root.uiLocale
         onAddRule: function(kind, action, value) {
           if (!vless.addCustomRule(kind, action, value)) return
-          var operationId = vless.nativeOwner ? vless.nativePending.operationId : ""
+          var operationId = vless.nativePending.operationId
           routingToolsPrompt.trackRule(operationId, kind, action, value)
         }
         onDeleteRule: function(rule) { vless.deleteCustomRule(rule) }
         onCheckRoute: function(value) { vless.checkRoute(value) }
-        onRefreshRules: vless.refreshRuleProviders()
+        onRefreshRules: vless.batch.start("providers")
         onCanceled: root.closeRoutingTools()
       }
 
@@ -4910,7 +2913,7 @@ Panel {
         id: routingPresetPrompt
         anchors.fill: parent
         presets: vless.routingPresets
-        accepted: selectedPreset !== "" && !vless.busy && (!vless.nativeOwner || (vless.nativeCanAct && !vless.nativeOutcomeUnknown))
+        accepted: selectedPreset !== "" && vless.nativeCanAct && !vless.nativeOutcomeUnknown
         foreground: root.foreground
         dim: root.dim
         fontFamily: root.fontFamily
@@ -4927,9 +2930,9 @@ Panel {
         id: importEntryPrompt
         anchors.fill: parent
         locale: root.uiLocale
-        available: vless.nativeCanAct && !vless.nativeImportBusy
+        available: vless.imports.canStart
         onSubmitted: function(value) {
-          if (vless.startNativeImportText(value)) dismiss()
+          if (vless.imports.previewText(value)) dismiss()
         }
         onCanceled: { dismiss(); keyCatcher.forceActiveFocus() }
       }
@@ -4938,10 +2941,10 @@ Panel {
         id: bundleImportPrompt
         anchors.fill: parent
         locale: root.uiLocale
-        counts: vless.nativeBundlePreview
-        available: vless.nativeCanAct && !vless.nativeImportBusy
-        errorText: vless.nativeImportCode !== "" ? root.nativeImportErrorText() : ""
-        onConfirmed: { if (vless.confirmNativeBundle()) { dismiss(); keyCatcher.forceActiveFocus() } }
+        counts: vless.imports.bundle
+        available: vless.imports.canStart
+        errorText: vless.imports.errorCode !== "" ? root.nativeImportErrorText() : ""
+        onConfirmed: { if (vless.imports.confirmBundle()) { dismiss(); keyCatcher.forceActiveFocus() } }
         onCanceled: root.cancelImport()
       }
 
@@ -4951,12 +2954,11 @@ Panel {
         id: importDialog
         anchors.fill: parent
         title: root.importSourceLabel
-        preview: vless.importPreview
+        preview: vless.imports.profile
         hint: root.importHintText
         accepted: root.importAccepted
         locale: root.uiLocale
-        confirmLabel: root.importReplaces
-          ? root.textFor("common.replace") : root.textFor("common.import")
+        confirmLabel: root.textFor("common.import")
         foreground: root.foreground
         dim: root.dim
         urgent: root.urgent
@@ -4971,8 +2973,8 @@ Panel {
         locale: root.uiLocale
         hint: root.subscriptionHint
         accepted: root.subscriptionAccepted
-        loading: vless.nativeOwner ? vless.nativeActionRunning : root.editingSubscription !== null && vless.subscriptionEditorLoading
-        error: vless.nativeOwner ? root.nativeSubscriptionStale || (vless.nativeSubscriptionCode !== "" && vless.nativeSubscriptionCode !== "saved") : vless.subscriptionError !== ""
+        loading: vless.nativeActionRunning
+        error: root.nativeSubscriptionStale || (vless.nativeSubscriptionCode !== "" && vless.nativeSubscriptionCode !== "saved")
         draftActionLabel: root.nativeSubscriptionStale ? root.textFor("native.subscription.keep_edits")
           : root.nativeSubscriptionCanRestore ? root.textFor("native.subscription.restore_edits") : ""
         foreground: root.foreground
@@ -4983,8 +2985,6 @@ Panel {
         onDraftAction: root.recoverNativeSubscriptionEdits()
         onCanceled: {
           if (vless.nativeOwner) vless.cancelNativeSubscription()
-          root.editingSubscription = null
-          root.subscriptionImportFile = ""
           dismiss()
           keyCatcher.forceActiveFocus()
         }
@@ -4993,130 +2993,6 @@ Panel {
       // One pencil, two targets: the chooser splits "edit" into the config
       // text (zenity round-trip) and the display name (rename prompt).
       // Keyboard users never see it — e and n go straight to either.
-      Item {
-        id: editChooser
-        anchors.fill: parent
-        visible: root.pendingEdit !== null
-
-        property int selectedIndex: 1
-        readonly property var choices: [
-          { label: root.textFor("common.cancel"), kind: "" },
-          { label: root.textFor("edit.config"), kind: "config" },
-          { label: root.textFor("edit.name"), kind: "name" }
-        ]
-
-        onVisibleChanged: {
-          if (visible) {
-            selectedIndex = 1
-            editChooser.forceActiveFocus()
-          } else {
-            // Harmless when a choice closed the panel: reopening puts the
-            // focus back on the key catcher anyway.
-            keyCatcher.forceActiveFocus()
-          }
-        }
-        Keys.onPressed: function(event) {
-          if (event.key === Qt.Key_Escape) root.pendingEdit = null
-          else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backtab)
-            selectedIndex = (selectedIndex + choices.length - 1) % choices.length
-          else if (event.key === Qt.Key_Right || event.key === Qt.Key_Tab)
-            selectedIndex = (selectedIndex + 1) % choices.length
-          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-            root.confirmEdit(choices[selectedIndex].kind)
-          else if (event.key === Qt.Key_E || event.key === Qt.Key_C) root.confirmEdit("config")
-          else if (event.key === Qt.Key_N) root.confirmEdit("name")
-          else return
-          event.accepted = true
-        }
-
-        Rectangle {
-          anchors.fill: parent
-          color: Util.alpha(Commons.Color.background, 0.7)
-
-          MouseArea { anchors.fill: parent; onClicked: root.pendingEdit = null }
-
-          BorderSurface {
-            id: editCard
-            width: Math.min(parent.width - Style.space(32), Style.space(340))
-            height: editCard.contentTopInset + editCard.contentBottomInset
-              + editMessage.implicitHeight + Style.space(20) + Style.space(34)
-            anchors.centerIn: parent
-            color: Commons.Color.background
-            borderSpec: Border.flat(Commons.Color.accent, Style.normalBorderWidth)
-            padding: Style.space(18)
-            radius: Style.cornerRadius
-
-            MouseArea { anchors.fill: parent; onClicked: {} }
-
-            Item {
-              anchors.fill: parent
-              anchors.topMargin: editCard.contentTopInset
-              anchors.rightMargin: editCard.contentRightInset
-              anchors.bottomMargin: editCard.contentBottomInset
-              anchors.leftMargin: editCard.contentLeftInset
-
-              PlainText {
-                id: editMessage
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                text: root.textFor("edit.profile_question",
-                  { name: root.pendingEdit ? root.pendingEdit.name : "" })
-                color: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.title
-                wrapMode: Text.WordWrap
-              }
-
-              Row {
-                id: editButtonsRow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                spacing: Style.space(10)
-
-                Repeater {
-                  model: editChooser.choices
-
-                  BorderSurface {
-                    required property int index
-                    required property var modelData
-
-                    readonly property bool selected: editChooser.selectedIndex === index
-
-                    // Three equal shares of the card, not the fixed 88 the
-                    // two-button ConfirmDialog gets away with — three of
-                    // those overflow this card's width.
-                    width: (editButtonsRow.width - Style.space(10) * 2) / 3
-                    height: Style.space(34)
-                    color: selected ? Util.alpha(Commons.Color.foreground, 0.08) : "transparent"
-                    borderSpec: Border.flat(selected
-                      ? Commons.Color.accent
-                      : Util.alpha(root.foreground, 0.38), Style.normalBorderWidth)
-                    radius: 0
-
-                    PlainText {
-                      anchors.centerIn: parent
-                      text: modelData.label
-                      color: selected ? Commons.Color.accent : root.foreground
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onEntered: editChooser.selectedIndex = index
-                      onClicked: root.confirmEdit(modelData.kind)
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
 
       ConfirmDialog {
         id: powerTargetDialog
@@ -5190,7 +3066,7 @@ Panel {
         onConfirmed: {
           var profile = root.pendingDelete
           root.pendingDelete = null
-          vless.deleteConfig(profile)
+          if (profile) vless.requestNativeProfileAction("profile-delete", profile.uuid, null)
         }
       }
 
@@ -5215,9 +3091,7 @@ Panel {
         onConfirmed: {
           var subscription = root.pendingSubscriptionDelete
           root.pendingSubscriptionDelete = null
-          if (vless.nativeOwner) {
-            if (subscription) vless.requestNativeSubscriptionAction("subscription-delete", subscription.id, "", "", subscription)
-          } else vless.deleteSubscription(subscription)
+          if (subscription) vless.requestNativeSubscriptionAction("subscription-delete", subscription.id, "", "", subscription)
         }
       }
     }
@@ -5231,7 +3105,6 @@ Panel {
     anchorItem: button
     open: vless.qrVisible
     name: vless.qrName
-    path: vless.qrPath
     dataUri: vless.qrDataUri
     loading: vless.qrLoading
     errorCode: vless.qrErrorCode
@@ -5282,31 +3155,6 @@ Panel {
     font.pixelSize: Style.font.bodySmall
   }
 
-  component SubscriptionStatusRow: RowLayout {
-    visible: vless.subscriptionStatus !== "" || vless.subscriptionError !== ""
-    spacing: Style.space(6)
-
-    PlainText {
-      Layout.fillWidth: true
-      text: root.subscriptionMessageText()
-      color: vless.subscriptionError !== "" ? root.urgent : root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.bodySmall
-      wrapMode: Text.WordWrap
-    }
-
-    PanelActionButton {
-      visible: !vless.probingProfiles
-      iconText: "󰅖"
-      tooltipText: root.textFor("tooltip.dismiss_message")
-      foreground: vless.subscriptionError !== "" ? root.urgent : root.dim
-      hoverColor: root.foreground
-      fontFamily: root.fontFamily
-      Layout.alignment: Qt.AlignTop
-      onClicked: vless.clearSubscriptionMessage()
-    }
-  }
-
   component SettingsActionRow: BorderSurface {
     id: settingRow
 
@@ -5318,7 +3166,6 @@ Panel {
     readonly property Item focusTarget: actionButton
     signal action()
 
-    width: settingsColumn.width
     implicitHeight: settingContent.implicitHeight + Style.space(16)
     height: implicitHeight
     color: "transparent"
@@ -5432,590 +3279,4 @@ Panel {
     }
   }
 
-  component SubscriptionGroupRow: CursorSurface {
-    id: groupRow
-    property var subscription: null
-    property var profiles: []
-    property int rowIndex: 0
-    readonly property bool expanded: subscription
-      && (root.profileFilter.trim() !== ""
-        || root.expandedSubscriptions[subscription.uuid] === true)
-    readonly property var activeProfile: subscription
-      ? root.activeSubscriptionProfile(subscription.uuid) : null
-    readonly property var probeSummary: subscription
-      ? root.subscriptionProbeSummary(subscription.uuid)
-      : ({ tested: 0, unavailable: 0, unresolved: 0 })
-
-    hasCursor: root.cursorActive && root.focusSection === "configs"
-      && root.configIndex === rowIndex
-    current: activeProfile !== null
-    bordered: true
-    foreground: root.foreground
-    implicitHeight: groupContent.implicitHeight + Style.spacing.rowPaddingX
-
-    MouseArea {
-      id: groupMouse
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onEntered: root.setConfigCursor(groupRow.rowIndex)
-      onClicked: if (groupRow.subscription)
-        root.toggleSubscriptionGroup(groupRow.subscription.uuid)
-    }
-
-    RowLayout {
-      id: groupContent
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.space(10)
-      anchors.rightMargin: Style.space(10)
-      spacing: Style.space(8)
-
-      PlainText {
-        text: groupRow.expanded ? "󰅀" : "󰅂"
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.icon
-        Layout.alignment: Qt.AlignVCenter
-      }
-
-      PlainText {
-        text: groupRow.current ? "󰄬" : "󰌷"
-        color: groupRow.current ? root.foreground : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.icon
-        Layout.alignment: Qt.AlignVCenter
-      }
-
-      ColumnLayout {
-        Layout.fillWidth: true
-        spacing: Style.space(1)
-        PlainText {
-          id: groupTitle
-          Layout.fillWidth: true
-          text: groupRow.subscription ? groupRow.subscription.name : ""
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.body
-          elide: Text.ElideRight
-        }
-        PlainText {
-          id: groupSummary
-          Layout.fillWidth: true
-          text: {
-            if (!groupRow.subscription) return ""
-            var line = root.localizedCount("server", groupRow.profiles.length)
-            var pinned = root.favoriteCount(groupRow.profiles)
-            if (pinned > 0) line += " · " + root.plural(pinned, "pinned", "pinned")
-            if (groupRow.activeProfile) line += " · connected: " + groupRow.activeProfile.name
-            if (groupRow.probeSummary.tested > 0) {
-              var age = root.probeAge(groupRow.subscription.uuid)
-              line += age === "" ? " · tested" : " · " + age
-              var available = groupRow.probeSummary.tested
-                - groupRow.probeSummary.unavailable - groupRow.probeSummary.unresolved
-              line += " · " + available + " available"
-              if (groupRow.probeSummary.unavailable > 0)
-                line += " · " + groupRow.probeSummary.unavailable + " unavailable"
-              if (groupRow.probeSummary.unresolved > 0)
-                line += " · " + groupRow.probeSummary.unresolved + " DNS failed"
-            }
-            return line
-          }
-          // A few unreachable provider nodes are routine availability data,
-          // not a broken plugin. Fatal probe/config errors still use the
-          // dedicated urgent message and bar state.
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
-        }
-      }
-
-      Button {
-        readonly property bool testing: vless.probingSubscriptionUuid
-          === (groupRow.subscription ? groupRow.subscription.uuid : "")
-        text: testing ? root.textFor("common.cancel") : root.textFor("action.test")
-        iconText: testing ? "󰑓" : ""
-        iconSpinning: testing
-        tooltipText: testing
-          ? root.textFor("tooltip.cancel_server_test")
-          : root.textFor("tooltip.test_all_servers")
-        bordered: true
-        foreground: root.foreground
-        fontFamily: root.fontFamily
-        enabled: groupRow.subscription && groupRow.profiles.length > 0 && !vless.busy
-          && (!vless.probingProfiles || testing)
-        onClicked: root.toggleSubscriptionProbe(groupRow.subscription)
-      }
-    }
-
-    PanelToolTip {
-      visible: groupMouse.containsMouse && (groupTitle.truncated || groupSummary.truncated)
-      text: root.safeTooltip(groupTitle.text + "\n" + groupSummary.text, 320)
-      fontFamily: root.fontFamily
-    }
-  }
-
-  component SubscriptionServerRow: CursorSurface {
-    id: serverRow
-    property var profile: null
-    readonly property var probe: vless.probeResult(profile ? profile.uuid : "")
-    hasCursor: profile !== null && root.hoveredSubscriptionServerUuid === profile.uuid
-    current: profile !== null && profile.active === true
-    bordered: true
-    foreground: root.foreground
-    implicitHeight: serverContent.implicitHeight + Style.space(10)
-
-    MouseArea {
-      id: serverMouse
-      anchors.fill: parent
-      enabled: !vless.busy && serverRow.profile !== null
-      hoverEnabled: enabled
-      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onEntered: {
-        root.cursorActive = false
-        root.hoveredSubscriptionServerUuid = serverRow.profile ? serverRow.profile.uuid : ""
-      }
-      onExited: if (root.hoveredSubscriptionServerUuid
-          === (serverRow.profile ? serverRow.profile.uuid : ""))
-        root.hoveredSubscriptionServerUuid = ""
-      onClicked: root.activateConfig(serverRow.profile)
-    }
-
-    RowLayout {
-      id: serverContent
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.space(30)
-      anchors.rightMargin: Style.space(10)
-      spacing: Style.space(8)
-
-      PlainText {
-        text: serverRow.profile && serverRow.profile.active ? "󰄬" : "󰌘"
-        color: serverRow.profile && serverRow.profile.active ? root.foreground : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.icon
-      }
-      ColumnLayout {
-        Layout.fillWidth: true
-        spacing: Style.space(1)
-        PlainText {
-          Layout.fillWidth: true
-          text: serverRow.profile ? serverRow.profile.name : ""
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          elide: Text.ElideRight
-        }
-        PlainText {
-          Layout.fillWidth: true
-          text: serverRow.profile && serverRow.profile.active
-            ? root.textFor("profiles.click_disconnect") : root.textFor("profiles.click_connect")
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
-        }
-      }
-      PlainText {
-        visible: serverRow.probe !== null
-        text: serverRow.probe === null ? "" : (serverRow.probe.reachable
-          ? serverRow.probe.latencyMs + " ms"
-          : (serverRow.probe.resolved ? "Unavailable" : "DNS failed"))
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      PanelActionButton {
-        iconText: serverRow.profile && serverRow.profile.favorite ? "󰓎" : "󰓒"
-        tooltipText: root.safeTooltip(root.textFor(
-          serverRow.profile && serverRow.profile.favorite
-            ? "tooltip.unpin_profile" : "tooltip.pin_profile",
-          { name: serverRow.profile ? serverRow.profile.name : "" }), 160)
-        foreground: serverRow.profile && serverRow.profile.favorite ? Commons.Color.accent : root.dim
-        hoverColor: Commons.Color.accent
-        fontFamily: root.fontFamily
-        enabled: !vless.busy && serverRow.profile !== null
-        visible: serverRow.hasCursor || (serverRow.profile && serverRow.profile.favorite)
-        onClicked: vless.toggleFavorite(serverRow.profile)
-      }
-    }
-  }
-
-  component SubscriptionSortRow: CursorSurface {
-    id: sortRow
-    property var subscription: null
-    property int rowIndex: -1
-    readonly property string subscriptionUuid: subscription ? subscription.uuid : ""
-    readonly property string sortMode: root.subscriptionSortMode(subscriptionUuid)
-    readonly property int testedCount: root.subscriptionProbeSummary(subscriptionUuid).tested
-
-    hasCursor: root.cursorActive && root.focusSection === "configs"
-      && root.configIndex === rowIndex
-    current: sortMode !== "default"
-    foreground: root.foreground
-    // RowLayout's implicit height is not propagated while it is fully
-    // anchored inside a Column child on every Qt 6 build Omarchy ships.
-    // Give the compact toolbar a token-sized row so it cannot collapse to 0.
-    implicitHeight: Style.space(38)
-
-    RowLayout {
-      id: sortContent
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.space(30)
-      anchors.rightMargin: Style.space(10)
-      spacing: Style.space(8)
-
-      PlainText {
-        Layout.fillWidth: true
-        text: sortRow.testedCount > 0
-          ? root.textFor("profiles.failed_last")
-          : root.textFor("profiles.run_test_sort")
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        elide: Text.ElideRight
-      }
-
-      Button {
-        text: sortRow.sortMode === "pingAsc" ? "Ping ↑"
-          : (sortRow.sortMode === "pingDesc" ? "Ping ↓" : root.textFor("profiles.sort_ping"))
-        bordered: true
-        tooltipText: sortRow.sortMode === "default"
-          ? root.textFor("tooltip.sort_fastest")
-          : root.textFor("tooltip.reverse_latency")
-        foreground: root.foreground
-        fontFamily: root.fontFamily
-        enabled: sortRow.subscription !== null && sortRow.testedCount > 0
-          && !vless.probingProfiles
-        onClicked: root.cycleSubscriptionPingSort(sortRow.subscriptionUuid)
-      }
-    }
-  }
-
-  component SubscriptionRow: CursorSurface {
-    id: subscriptionRow
-    property var subscription: null
-    property int rowIndex: 0
-    readonly property bool expanded: subscription
-      && root.expandedSubscriptions[subscription.uuid] === true
-    readonly property var profiles: subscription
-      ? root.subscriptionProfiles(subscription.uuid) : []
-    readonly property var probeSummary: subscription
-      ? root.subscriptionProbeSummary(subscription.uuid)
-      : ({ tested: 0, unavailable: 0, unresolved: 0 })
-
-    implicitHeight: subscriptionColumn.implicitHeight + Style.space(12)
-    hasCursor: root.cursorActive && root.page === "subscriptions"
-      && root.subscriptionIndex === rowIndex
-    current: root.activeSubscriptionProfile(subscription ? subscription.uuid : "") !== null
-    bordered: true
-    foreground: root.foreground
-
-    Column {
-      id: subscriptionColumn
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(4)
-
-      Item {
-        width: parent.width
-        implicitHeight: subscriptionContent.implicitHeight
-
-        MouseArea {
-          id: subscriptionMouse
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onEntered: root.setSubscriptionCursor(subscriptionRow.rowIndex)
-          onClicked: if (subscriptionRow.subscription)
-            root.toggleSubscriptionGroup(subscriptionRow.subscription.uuid)
-        }
-
-        RowLayout {
-          id: subscriptionContent
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          anchors.leftMargin: Style.space(10)
-          anchors.rightMargin: Style.space(8)
-          spacing: Style.space(8)
-
-          PlainText {
-            text: subscriptionRow.expanded ? "󰅀" : "󰅂"
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.icon
-          }
-          PlainText {
-            text: subscriptionRow.subscription && subscriptionRow.subscription.staleCount > 0 ? "󰀦" : "󰌷"
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.icon
-          }
-          ColumnLayout {
-            Layout.fillWidth: true
-            spacing: Style.space(1)
-            PlainText {
-              id: subscriptionTitle
-              Layout.fillWidth: true
-              text: subscriptionRow.subscription ? subscriptionRow.subscription.name : ""
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              elide: Text.ElideRight
-            }
-            PlainText {
-              id: subscriptionSummary
-              Layout.fillWidth: true
-              text: {
-                if (!subscriptionRow.subscription) return ""
-                var line = root.localizedCount("server", subscriptionRow.profiles.length) + " · "
-                  + root.subscriptionAge(subscriptionRow.subscription.updatedAt)
-                if (subscriptionRow.probeSummary.tested > 0) {
-                  var age = root.probeAge(subscriptionRow.subscription.uuid)
-                  line += age === "" ? " · tested" : " · " + age
-                  var available = subscriptionRow.probeSummary.tested
-                    - subscriptionRow.probeSummary.unavailable
-                    - subscriptionRow.probeSummary.unresolved
-                  line += " · " + available + " available"
-                  if (subscriptionRow.probeSummary.unavailable > 0)
-                    line += " · " + subscriptionRow.probeSummary.unavailable + " unavailable"
-                  if (subscriptionRow.probeSummary.unresolved > 0)
-                    line += " · " + subscriptionRow.probeSummary.unresolved + " DNS failed"
-                }
-                if (subscriptionRow.subscription.staleCount > 0)
-                  line += " · " + root.plural(subscriptionRow.subscription.staleCount,
-                    "stale profile", "stale profiles")
-                return line
-              }
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-            }
-          }
-
-          Button {
-            readonly property bool testing: vless.probingSubscriptionUuid
-              === (subscriptionRow.subscription ? subscriptionRow.subscription.uuid : "")
-            text: testing ? root.textFor("common.cancel") : root.textFor("action.test")
-            iconText: testing ? "󰑓" : ""
-            iconSpinning: testing
-            tooltipText: testing
-              ? root.textFor("tooltip.cancel_server_test")
-              : root.textFor("tooltip.test_all_servers")
-            bordered: true
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            enabled: subscriptionRow.subscription && subscriptionRow.profiles.length > 0
-              && !vless.busy && (!vless.probingProfiles || testing)
-            onClicked: root.toggleSubscriptionProbe(subscriptionRow.subscription)
-          }
-          PanelActionButton {
-            iconText: "󰏫"
-            tooltipText: root.textFor("tooltip.edit_subscription")
-            foreground: root.dim
-            hoverColor: root.foreground
-            fontFamily: root.fontFamily
-            enabled: !vless.busy && !vless.probingProfiles && !vless.subscriptionEditorLoading
-            onClicked: root.editSubscription(subscriptionRow.subscription)
-          }
-          PanelActionButton {
-            iconText: "󰑓"
-            tooltipText: root.textFor("tooltip.update_subscription")
-            foreground: root.dim
-            hoverColor: root.foreground
-            fontFamily: root.fontFamily
-            enabled: !vless.busy && !vless.probingProfiles
-            onClicked: vless.refreshSubscription(subscriptionRow.subscription)
-          }
-          PanelActionButton {
-            iconText: "󰆴"
-            tooltipText: root.textFor("tooltip.remove_subscription")
-            foreground: root.dim
-            hoverColor: root.urgent
-            fontFamily: root.fontFamily
-            enabled: !vless.busy && !vless.probingProfiles
-            onClicked: root.pendingSubscriptionDelete = subscriptionRow.subscription
-          }
-        }
-
-        PanelToolTip {
-          visible: subscriptionMouse.containsMouse
-            && (subscriptionTitle.truncated || subscriptionSummary.truncated)
-          text: root.safeTooltip(
-            subscriptionTitle.text + "\n" + subscriptionSummary.text, 320)
-          fontFamily: root.fontFamily
-        }
-      }
-
-      Column {
-        visible: subscriptionRow.expanded
-        width: parent.width
-        spacing: Style.space(2)
-        SubscriptionSortRow {
-          width: parent.width
-          subscription: subscriptionRow.subscription
-        }
-        Repeater {
-          model: subscriptionRow.profiles
-          SubscriptionServerRow {
-            required property var modelData
-            width: subscriptionColumn.width
-            profile: modelData
-          }
-        }
-      }
-    }
-  }
-
-  component ConfigRow: CursorSurface {
-    id: configRow
-    // {uuid, name, active} — the row keeps the whole profile so its actions
-    // hit exactly this profile even when names collide.
-    property var profile: null
-    property int rowIndex: 0
-    property bool nested: false
-    readonly property bool connected: profile ? profile.active === true : false
-
-    hasCursor: root.cursorActive && root.focusSection === "configs" && root.configIndex === rowIndex
-    current: connected
-    bordered: true
-    foreground: root.foreground
-
-    implicitHeight: rowContent.implicitHeight + Style.spacing.rowPaddingX
-
-    MouseArea {
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: vless.busy ? Qt.ArrowCursor : Qt.PointingHandCursor
-      onEntered: root.setConfigCursor(configRow.rowIndex)
-      onClicked: root.activateConfig(configRow.profile)
-    }
-
-    RowLayout {
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: configRow.nested ? Style.space(32) : Style.space(10)
-      anchors.rightMargin: Style.space(10)
-      spacing: Style.space(8)
-
-      PlainText {
-        text: configRow.connected ? "󰄬" : "󰌘"
-        color: configRow.connected ? root.foreground : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.icon
-        Layout.alignment: Qt.AlignVCenter
-      }
-
-      ColumnLayout {
-        id: rowContent
-        Layout.fillWidth: true
-        spacing: Style.space(1)
-
-        PlainText {
-          Layout.fillWidth: true
-          text: configRow.profile ? configRow.profile.name : ""
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.body
-          elide: Text.ElideRight
-        }
-
-        PlainText {
-          Layout.fillWidth: true
-          // The grid above carries the primary tunnel's numbers in full, so
-          // this row states what it is instead of repeating them. Only a
-          // second active tunnel — which the grid does not describe, and
-          // which nothing in this widget can bring up — keeps a traffic
-          // line of its own.
-          text: {
-            if (configRow.profile && configRow.profile.missing)
-              return "Removed from " + configRow.profile.sourceName + " · disconnect to clean up"
-            var source = configRow.profile && configRow.profile.managed && !configRow.nested
-              ? configRow.profile.sourceName + " · " : ""
-            if (!configRow.connected) return source + root.textFor("profiles.click_connect")
-            if (configRow.profile && configRow.profile.uuid === vless.primaryUuid)
-              return source + root.textFor("profiles.click_disconnect")
-            var line = vless.trafficLine(configRow.profile ? configRow.profile.ifname : "")
-            return source + (line !== "" ? line : root.textFor("profiles.click_disconnect"))
-          }
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
-        }
-      }
-
-      PlainText {
-        visible: configRow.nested && root.probeLabel(configRow.profile ? configRow.profile.uuid : "") !== ""
-        text: root.probeLabel(configRow.profile ? configRow.profile.uuid : "")
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        Layout.alignment: Qt.AlignVCenter
-      }
-
-      PanelActionButton {
-        iconText: configRow.profile && configRow.profile.favorite ? "󰓎" : "󰓒"
-        tooltipText: root.safeTooltip(root.textFor(
-          configRow.profile && configRow.profile.favorite
-            ? "tooltip.unpin_profile" : "tooltip.pin_profile",
-          { name: configRow.profile ? configRow.profile.name : "" }), 160)
-        foreground: configRow.profile && configRow.profile.favorite ? Commons.Color.accent : root.dim
-        hoverColor: Commons.Color.accent
-        fontFamily: root.fontFamily
-        enabled: !vless.busy && !vless.editing && !vless.importSourceBusy
-        visible: configRow.hasCursor || (configRow.profile && configRow.profile.favorite)
-        Layout.alignment: Qt.AlignVCenter
-        onClicked: vless.toggleFavorite(configRow.profile)
-      }
-
-      PanelActionButton {
-        iconText: "󰏫"
-        tooltipText: root.safeTooltip(root.textFor("tooltip.edit_profile",
-          { name: configRow.profile ? configRow.profile.name : "" }), 180)
-        foreground: root.dim
-        hoverColor: root.foreground
-        fontFamily: root.fontFamily
-        enabled: !vless.busy && !vless.editing && !vless.importSourceBusy
-        visible: configRow.hasCursor && configRow.profile && !configRow.profile.managed
-        Layout.alignment: Qt.AlignVCenter
-        onClicked: root.requestEdit(configRow.profile)
-      }
-
-      PanelActionButton {
-        iconText: "󰐲"
-        tooltipText: root.safeTooltip(root.textFor("tooltip.show_qr",
-          { name: configRow.profile ? configRow.profile.name : "" }), 180)
-        foreground: root.dim
-        hoverColor: root.foreground
-        fontFamily: root.fontFamily
-        enabled: !vless.busy && !vless.editing && !vless.importSourceBusy
-        visible: configRow.hasCursor
-        Layout.alignment: Qt.AlignVCenter
-        onClicked: vless.showQr(configRow.profile)
-      }
-
-      PanelActionButton {
-        iconText: "󰆴"
-        tooltipText: root.safeTooltip(root.textFor("tooltip.delete_profile",
-          { name: configRow.profile ? configRow.profile.name : "" }), 160)
-        foreground: root.dim
-        hoverColor: root.urgent
-        fontFamily: root.fontFamily
-        enabled: !vless.busy && !vless.editing && !vless.importSourceBusy
-        visible: configRow.hasCursor && configRow.profile && !configRow.profile.managed
-        Layout.alignment: Qt.AlignVCenter
-        onClicked: root.requestDelete(configRow.profile)
-      }
-    }
-  }
 }

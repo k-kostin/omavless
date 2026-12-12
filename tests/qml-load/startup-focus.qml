@@ -18,6 +18,7 @@ ShellRoot {
     function fail(message) { console.error("M1_STARTUP_FAIL " + message); Qt.exit(41) }
     function profiles(reversed, updateName) {
       var rows = [{uuid:"synthetic-a",name:"Synthetic A"}, {uuid:"synthetic-b",name:updateName ? "Updated B" : "Synthetic B"}]
+      for (var i = 2; i < 256; i++) rows.push({uuid:"synthetic-row-" + i,name:"Synthetic row " + i})
       return reversed ? rows.reverse() : rows
     }
     function profileButton(name) {
@@ -36,7 +37,7 @@ ShellRoot {
           if (component.status !== Component.Ready) { screen.fail("component " + component.errorString()); return }
           screen.prompt = component.createObject(screen.contentItem,
             {width:screen.width,height:screen.height,profiles:screen.profiles(false,false),coreReady:true,
-              nativeContext:true,applicationStartup:"on",routingAvailable:true})
+              applicationStartup:"on",routingAvailable:true})
           if (!screen.prompt) { screen.fail("create"); return }
           screen.prompt.confirmed.connect(function() { screen.mutations++ })
           screen.prompt.openWith({enabled:true,target:"profile",profileId:"synthetic-b",mode:"global"})
@@ -72,7 +73,7 @@ ShellRoot {
           break
         case 6:
           if (!screen.saveButton().enabled || screen.mutations !== 0) { screen.fail("disable admission"); return }
-          console.log("M1_STARTUP_PASS stable delegate/focus, reorder/label, stale ID refusal and disabled admission")
+          console.log("M1_STARTUP_PASS 256 rows, stable delegate/focus, reorder/label, stale ID refusal and disabled admission")
           Qt.exit(0)
         }
       }
