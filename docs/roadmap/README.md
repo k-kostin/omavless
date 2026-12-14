@@ -1,6 +1,4 @@
-# OmaVLESS roadmap map
-
-Status: full-source design and delivery index, reconciled 2026-10-16.
+# Architecture and delivery
 
 Start with the [current delivery status](CURRENT_STATUS.md) and the
 [new-base queue](../development/DEVELOPMENT_INVENTORY.md#new-base-queue).
@@ -252,7 +250,7 @@ A change may be accepted on one axis and still pending on another:
 - Arch packaging acceptance;
 - NixOS packaging/generation acceptance.
 
-Keep those statuses explicit in PR bodies and handoffs.
+Record the scope and limits of each result in the relevant PR.
 
 ## Current priority
 

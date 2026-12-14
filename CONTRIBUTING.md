@@ -43,15 +43,17 @@ start from the declared full-source entry in the
 not a stripped main checkout or the user's installed plugin. Keep immutable
 released source separate from later developer-rule updates.
 
-Use a narrow `dev/<topic>` branch from declared full source or a versioned candidate
-base and an early meaningful Draft PR. Optional kind prefixes include
+Start a narrow `dev/<topic>` branch from `development` or the selected
+candidate. Open one Draft PR when the change is ready for feedback or needs
+hosted checks. Include the user impact, tests and remaining risks. Keep
+session notes and local experiments out of Git. Optional kind prefixes include
 `dev/fix/<topic>` and `dev/docs/<topic>`. A temporary `beta/<version>` assembles
 selected development checkpoints; a later `rc/<version>` freezes release scope.
 Neither is a second permanent product or a separate set of docs. Current
 0.9.8 delivery came from `dev/098-stable-preparation` (#726), now merged and
 retired, with the selected `rc/0.9.8` Backup-only scope and stable `v0.9.8-fix.1`
 delivery; see [selection and affected gates](docs/development/RC_098.md). New work
-uses a declared main/candidate base, not that retired preparation branch. Internal RC
+uses the current full-source base. Internal RC
 freeze need not repeat public provisioning at each version. The publicly
 accepted artifact baseline is `rc/0.9.5`; `beta/0.9.5` retains development history and
 `rc/0.9.0` remains unchanged as superseded acceptance history. Only release

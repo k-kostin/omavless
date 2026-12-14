@@ -21,6 +21,12 @@ inventories stay outside Git. Use the owning contracts before implementation.
 
 ## Current backlog (October 21, 2026)
 
+This section captures the October baseline. In December, 24 dormant drafts
+were closed without merging. Their discussions and exact commits remain
+references. Reassess any missing behavior against current source before
+opening new work. Follow the [current release matrix](RELEASE_099_READINESS.md)
+for active scope.
+
 Start with the [individual PR/issue disposition ledger](https://github.com/k-kostin/omavless/issues/553#issuecomment-6312681149).
 The complete remaining-queue review is dated against development source
 `7932893eff9a3184ce4cc65c8e61045be9947174`. It distinguishes carried source,

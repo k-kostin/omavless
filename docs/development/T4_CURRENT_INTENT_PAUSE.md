@@ -136,7 +136,7 @@ selected originals, not a dispatcher, startup factory or automatic scenario.
 ROOT must first earn genuine normal current/login admission with exact d0ab
 normal package and the compatible whole LegacyMeta2 bundle. A fresh private
 archive is exported by the existing current backup API; the fixed private
-schema-1 request at `/home/kdk_vm/.cache/t4-installed-current-recovery-review43/request.json`
+schema-1 request at `$HOME/.cache/t4-installed-current-recovery-review43/request.json`
 names only sibling `actual-current.ovb`. Neither a private password nor a path
 is supplied through arguments/environment/output. Two required correlation
 fields `expectedInstanceId`/`expectedRevision` come from ROOT's original normal

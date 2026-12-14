@@ -28,16 +28,16 @@ fixture generator, not a plugin dependency. Nothing under tests is shipped.
 
 Read the local Omarchy capture/UI instructions. Use the current normal theme
 and native screen scale; never change the real plugin's locale/store/runtime.
-On this VM the user runtime is `/run/user/1000`, display `wayland-1`.
+Run as the VM desktop user with its normal home directory. On this VM the user runtime is `/run/user/1000`, display `wayland-1`.
 Replace `CAPTURE` below with the exact freshly created directory. Do not run the
 fixture outside the isolation boundary just to avoid configuring its paths.
 
 ```sh
 bwrap --die-with-parent --unshare-net --unshare-pid \
-  --ro-bind / / --proc /proc --tmpfs /home/kdk --tmpfs /run/user/1000 \
+  --ro-bind / / --proc /proc --tmpfs "$HOME" --tmpfs /run/user/1000 \
   --bind CAPTURE CAPTURE --bind CAPTURE/runtime /run/user/1000 \
   --ro-bind /run/user/1000/wayland-1 /run/user/1000/wayland-1 \
-  --ro-bind /home/kdk/.local/state/omarchy/current/theme /home/kdk/.local/state/omarchy/current/theme \
+  --ro-bind "$HOME/.local/state/omarchy/current/theme" "$HOME/.local/state/omarchy/current/theme" \
   --setenv OMAVLESS_CAPTURE_DIR CAPTURE --unsetenv DBUS_SESSION_BUS_ADDRESS \
   qs -p CAPTURE
 ```

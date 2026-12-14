@@ -332,6 +332,12 @@ only where that diagnostic surface is already admitted.
 
 ## 6. Publish meaningful checkpoints, not bookkeeping pushes
 
+Prepare a local change before requesting review. A reviewable change or a
+required hosted test earns its first Draft. A session transfer, a progress
+report or an unchanged wait does not. On completion apply the
+[branch cleanup lifecycle](../roadmap/DEVELOPMENT_WORKFLOW.md#branch-cleanup-lifecycle)
+and the [retention policy](README.md#proactive-retention-gate).
+
 Reviewers retain their own reports. The primary records its decision, original
 evidence links and remaining gates in one material checkpoint. Fold dispatch-only
 metadata into the next such checkpoint unless authority, custody or a new blocker

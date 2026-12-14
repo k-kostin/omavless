@@ -191,7 +191,7 @@ second coordinator, installed service or new effect authority is used.
 The primary CLI is a separately byte-pinned8,571,248-byte artifact, SHA
 75263631e03f8b99bc8d1dd511901148cb7798fa5ad35b71797e9efdbed1a304,
 compiled from the UI-footer successor. Its fixed guest path is
-`/home/kdk_vm/.cache/t3-live-ui-r1/omavless`: UID/GID1000, single regular inode,
+`$HOME/.cache/t3-live-ui-r1/omavless`: UID/GID1000, single regular inode,
 mode500, nofollow original File retained after exact hash/metadata/named checks.
 The library-test image needs a separate exact build/hash and reviewed delivery;
 the CLI hash does not identify or authorize that driver image. Neither is run by

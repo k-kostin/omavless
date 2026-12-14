@@ -320,9 +320,9 @@ the change.
   remote head; two agents must not concurrently rewrite or force-push the same
   branch. Independent branches may proceed in parallel when their scopes do
   not overlap.
-- Push the first meaningful checkpoint and open a Draft PR early enough to make
-  active scope visible. Do not create empty commits or ceremonial PRs merely to
-  reserve a name.
+- Use the [branch cleanup lifecycle](../roadmap/DEVELOPMENT_WORKFLOW.md#branch-cleanup-lifecycle).
+  Open a Draft PR for a coherent change that needs review or hosted checks.
+  Keep session coordination local. Batch edits before each required CI run.
 - Prepare agreed documentation-only updates in reviewed `dev/docs/*` PRs;
   readiness is not authorization to update `main`. The former automatic docs
   merge permission is revoked by the [2026-09-22 workflow decision](../roadmap/DEVELOPMENT_WORKFLOW.md#agreed-documentation-only-updates).
@@ -334,9 +334,8 @@ the change.
   remote head changed unexpectedly, stop and reconcile its commits before
   writing. Use `--force-with-lease` only against the exact observed remote head;
   never use an unguarded force push.
-- Preserve useful work on GitHub before ending an ephemeral/local VM session.
-  Never leave the only copy of a useful commit or test report inside Try
-  Omarchy.
+- Move useful work from disposable environments to the durable project
+  workspace before teardown. Verify the saved result before deleting a VM.
 - After inclusion in an authorized main update, classify the source branch
   before deletion. Generated main ancestry preserves full-source history but
   does not mean every ancestor's feature is enabled or its evidence is complete.
@@ -379,9 +378,9 @@ An agent handing work to another environment should report at minimum:
 - whether Python remains oracle/rollback for the migrated slice;
 - push/PR state.
 
-When an investigation produces findings that future agents need, store a
-credential-safe report or update canonical documentation in Git rather than
-leaving the result only in chat history.
+Keep the handoff itself in the local project workspace. Publish only the
+reusable decision, reproduction steps or verified limitation in the owning
+contract, test or issue. Omit machine paths, chat IDs and private logs.
 
 ## UI interaction and presentation work
 

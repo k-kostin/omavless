@@ -6,13 +6,13 @@ from tests.first_abort_cli.delivery_command import create_delivery_command
 
 
 class DeliveryCommandTests(unittest.TestCase):
-    # Public source observed at /home/kk/VMs/omarchy-dev/guest.sh. This is a
+    # Use synthetic paths for the guest.sh argument layout. This is a
     # lexical model only: neither this wrapper nor any command below is run.
     GUEST_EXEC = (
         'exec ssh -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=5 '
-        '-o UserKnownHostsFile=/home/kk/VMs/omarchy-dev/known_hosts '
-        '-i /home/kk/VMs/omarchy-dev/ssh_ed25519 -p 22240 '
-        'kdk_vm@127.0.0.1 "$@"'
+        '-o UserKnownHostsFile=/fixture/guest/known_hosts '
+        '-i /fixture/guest/ssh_ed25519 -p 22240 '
+        'fixture@127.0.0.1 "$@"'
     )
 
     def remote_argv(self, arguments):
@@ -22,7 +22,7 @@ class DeliveryCommandTests(unittest.TestCase):
         wrapper = shlex.split(self.GUEST_EXEC)
         self.assertEqual(wrapper[-1], '$@')
         ssh = [*wrapper[1:-1], *host[1:]]
-        destination = ssh.index('kdk_vm@127.0.0.1')
+        destination = ssh.index('fixture@127.0.0.1')
         remote = ssh[destination + 1:]
         return remote, shlex.split(' '.join(remote))
 

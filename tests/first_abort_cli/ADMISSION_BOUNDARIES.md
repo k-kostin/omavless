@@ -14,7 +14,7 @@ retained, never reused or queried by this new generation.
 
 - UID/GID48046, account `ov-t4-abort-v3`, HOME `/home/ov-t4-abort-v3`.
 - Runtime `/run/user/48046`; fixed artifacts below that new HOME.
-- Delivery `/home/kdk_vm/.cache/t4-first-abort-cli-delivery-v5`.
+- Delivery `$HOME/.cache/t4-first-abort-cli-delivery-v5`.
 - Root stage `/run/ov-t4-cli-guard-v5`; delivery schema v5.
 
 The native helper must be rebuilt and independently frozen along with the

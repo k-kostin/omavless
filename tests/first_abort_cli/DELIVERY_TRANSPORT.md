@@ -14,7 +14,7 @@ scopes and original evidence remain retained.
 
 - UID/GID48047; account `ov-t4-abort-v4`.
 - HOME `/home/ov-t4-abort-v4`; runtime `/run/user/48047`.
-- Delivery `/home/kdk_vm/.cache/t4-first-abort-cli-delivery-v6`.
+- Delivery `$HOME/.cache/t4-first-abort-cli-delivery-v6`.
 - Root stage `/run/ov-t4-cli-guard-v6`; delivery schema v6.
 - Native source checkpoint `285233049bc6c5e1356de0ffcc167185c9e1761d`.
 
