@@ -1,14 +1,13 @@
-# Documentation map
+# Documentation
 
 ## Using OmaVLESS
 
-Start with the [project README](../README.md). User instructions live in
-[`user/`](user/INSTALL.md): [installation](user/INSTALL.md),
-[native candidate installation](user/NATIVE_INSTALL.md),
-[native everyday use](user/NATIVE_USAGE.md), [legacy usage](user/USAGE.md),
-[troubleshooting](user/TROUBLESHOOTING.md) and [security](user/SECURITY.md).
-The published marketplace version and the locally accepted native candidate
-are different installation paths; do not mix their recovery commands.
+For the public release, read the [installation and user guide](https://github.com/k-kostin/omavless/blob/main/docs/user/NATIVE_INSTALL.md)
+or [removal instructions](https://github.com/k-kostin/omavless/blob/main/docs/user/CLEAN_REINSTALL_098.md).
+Use the guide matching the version you installed.
+
+For the 0.9.9 candidate, see the draft guide in
+[English](user/NATIVE_INSTALL.md) or [Russian](user/NATIVE_INSTALL_RU.md).
 
 ## Developing and reviewing
 

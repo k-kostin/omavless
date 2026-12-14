@@ -470,8 +470,8 @@ release approval, a signature or installed acceptance. No tag/upload/package
 installation/service action occurs. Tests build RC and stable pairs around a
 synthetic system ELF, not a falsely labelled OmaVLESS binary.
 
-The [VM-to-PC checklist](../../docs/testing/NATIVE_080_RELEASE_HANDOFF_2026-09-14.md)
-separates completed VM gates from the remaining exact-artifact/owner gates.
+See the [acceptance policy](../../docs/roadmap/ACCEPTANCE_ENVIRONMENTS.md)
+for the checks that require a physical machine.
 
 For an already activated native installation, the developer package gate can
 perform only the required update (no downgrade/removal rehearsal):

@@ -91,14 +91,9 @@ No tag, asset upload, main merge, marketplace change, package installation,
 service restart, VPN transition or privileged runtime path was introduced here.
 V0/#30, AUTO-1 and recorded DNS/provider limitations remain separate and open.
 
-## Consolidated PC handoff and instruction audit
+## PC acceptance and instruction audit
 
-Use [the September 15 PC prompt](PC_080_ACCEPTANCE_PROMPT_2026-09-15.md), not the
-older shareable September 14 prompt alone. It identifies the independent PRs,
-latest screenshot revision, retained A/B source evidence, actual x86_64 work,
-unpublished-asset blocker and separate per-architecture guided-install matrix.
-It grants no release/marketplace/merge authority and explicitly prevents another
-ceremonial R6 acceptance cycle.
+See the [physical PC results](PC_080_PREINSTALL_2026-09-21.md) for the later installed check.
 
 The instruction audit checked #249's `setup-runtime.sh`, `SetupPage.qml`,
 `RequiredComponents.qml`, onboarding handlers and the release assemblers:

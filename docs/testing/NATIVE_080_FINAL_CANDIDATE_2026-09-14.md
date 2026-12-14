@@ -44,7 +44,7 @@ ready/settled, force a password deadline, retry an unsettled effect or alter
 ownership/private state to make acceptance pass. On a failure, report the
 sanitized stage and inspect with the owner before another host effect.
 
-Final PC steps are in the [release handoff](NATIVE_080_RELEASE_HANDOFF_2026-09-14.md).
+The installed result is in the [0.8.0 PC acceptance record](PC_080_PREINSTALL_2026-09-21.md).
 Do not publish or advertise an architecture whose exact artifact was not tested.
 
 ## Built exact-source checkpoint

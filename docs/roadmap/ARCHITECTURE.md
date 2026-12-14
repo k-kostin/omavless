@@ -1,8 +1,24 @@
-# OmaVLESS architecture evolution
+# OmaVLESS architecture
 
-Status: selected Rust application architecture with accepted T0 control-plane
-and K0 security contracts; not a claim that the standalone runtime/TUI already
-exists. Updated 2026-08-30.
+The [QML panel](../../plugin/Panel.qml) and [terminal client](../../crates/omavless-tui)
+send requests to the [Rust runtime](../../crates/omavless-runtime) over the
+[local control protocol](CONTROL_PLANE.md). The runtime owns the connection
+lifecycle and the Mihomo process. Clients display observed state. After a
+lost reply, they must reconcile that state before requesting another change.
+
+The [profile parser](../../crates/omavless-profile) validates imported data.
+The [private store](../../crates/omavless-store) handles persistence. Keep
+credentials out of public snapshots, command arguments and diagnostics.
+
+The [DNS broker](../../crates/omavless-dns-broker) runs separately with the
+privileges needed for managed DNS. The application uses a limited protocol
+to request changes on its VPN link. See [DNS authorization](DNS_AUTHORIZATION.md)
+and [service security](ARCH_SERVICE_SECURITY.md).
+
+## Design history
+
+The following design from August 2026 records the original migration plan.
+For shipped behavior see [current delivery status](CURRENT_STATUS.md).
 
 Related canonical documents:
 

@@ -1338,8 +1338,8 @@ Unix sockets and production HTTP transport against controlled loopback fixtures
 cover success, failure, cancellation, ownership revocation and shutdown. This
 does not claim private-provider or installed QML acceptance. Interrupted preset
 state and uncertain batch persistence block the shared owner safely.
-See `docs/testing/R5_BATCH_SCHEDULER.md` for current evidence boundaries;
-`CLOUD_BATCH_SCHEDULER_HANDOFF_2026-09-04.md` is historical. Frontend compatibility
+See `docs/testing/R5_BATCH_SCHEDULER.md` for the evidence boundaries.
+Frontend compatibility
 client integration and the actual R5/T1 transition remain implementation work;
 this is not production cutover or permission to remove Python.
 

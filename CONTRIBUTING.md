@@ -17,7 +17,7 @@ and its mandatory detailed guide.
 | `docs/user/` | Installation, controls, troubleshooting and security |
 | `docs/development/` | Agent guidance and documentation/retention policy |
 | `docs/roadmap/` | Architecture, feature contracts and delivery status |
-| `docs/testing/` | Durable acceptance evidence and bounded handoffs |
+| `docs/testing/` | Acceptance procedures and reproducible evidence |
 | `skills/` | Reusable project review/localization procedures |
 
 Root manifest/launchers/install entry points remain where Omarchy expects them.
