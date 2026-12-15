@@ -5,7 +5,7 @@ older handoff instructions about uninstalled DNS experiments or pending
 post-reboot Routing restoration. Read the retained evidence, not a chat replay.
 
 The September 27 PC pre-install continuation is recorded in the
-[x86_64 evidence report](../testing/DNS_BROKER_PC_PREINSTALL_2026-09-27.md).
+[x86_64 evidence report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_BROKER_PC_PREINSTALL_2026-09-27.md).
 It built and inspected the pinned packages and passed isolated production-tag
 core probes, but did not install the pair or close any attended host gate.
 
@@ -40,12 +40,12 @@ Read `AGENTS.md` and its required documents, then:
 - [RC ledger and owner-required gates](RC_090.md).
 - [DNS authorization contract](../roadmap/DNS_AUTHORIZATION.md),
   [TUN authority](DNS_TUN_AUTHORITY.md), [retention](DNS_FDSTORE.md).
-- [Installed evidence and exact ARM64 composition](../testing/DNS_BROKER_TRY_OMARCHY_2026-09-25.md).
+- [Installed evidence and exact ARM64 composition](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_BROKER_TRY_OMARCHY_2026-09-25.md).
 - [Host candidate/enrollment contract](../../tests/dns_broker_host/README.md),
   [experimental package](../../tests/dns_broker_host/package/README.md),
   [pinned core patches](../../tests/core_dns_adapter/README.md).
 - [Host authorization](../testing/HOST_AUTHORIZATION_ACCEPTANCE.md) and
-  [owned-child cleanup](../testing/R5_OWNED_HELPER_CLEANUP.md#native-ownership-contract).
+  [owned-child cleanup](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_OWNED_HELPER_CLEANUP.md#native-ownership-contract).
 
 ## Implemented and evidenced — do not rebuild the design from zero
 

@@ -1,7 +1,7 @@
 # Current-candidate frontier owner composition
 
 The later batch/root-object coexistence cut has its own
-[exact-source acceptance report](../testing/FRONTIER_BATCH_OBJECT_COMPOSITION_2026-10-03.md).
+[exact-source acceptance report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/FRONTIER_BATCH_OBJECT_COMPOSITION_2026-10-03.md).
 Its evidence does not retroactively change the executed heads recorded below.
 
 Development-only compatibility audit based on `rc/0.9.7` at

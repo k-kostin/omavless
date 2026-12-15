@@ -95,7 +95,7 @@ local exact managed runtime/DNS/frontend assembly and bounded installed x86_64
 T3/T4 beta checks are recorded below; the ARM64 installed counterpart is next.
 Release scope freeze and publication remain separate decisions.
 
-The [x86_64 Omarchy Dev VM beta checkpoint](../testing/BETA_095_PC_VM_2026-09-30.md)
+The [x86_64 Omarchy Dev VM beta checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_095_PC_VM_2026-09-30.md)
 now covers an exact offline triple, disconnected package/frontend replacement,
 and an agent-operated working Rule-mode TUN cycle with a responsive subscription
 server and temporary VM-only firewall allowance. Installed T3 EN/RU/read-only

@@ -109,7 +109,7 @@ restored afterward. This does not close the negative/recovery gates. An
 already installed but incomplete app receives bounded setup guidance; a
 connected native owner retains explicit Disconnect even when setup discovery
 needs attention. The isolated x86_64
-[fresh-setup diagnostic](../testing/DNS_RELEASE_VM_FRESH_SETUP_2026-09-28.md)
+[fresh-setup diagnostic](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_RELEASE_VM_FRESH_SETUP_2026-09-28.md)
 used local offline asset transfer in place of unpublished GitHub downloads.
 It is not a marketplace install or formal owner-attended acceptance. The
 offline frontend triple assembler now checks two reviewed archives and the
@@ -224,7 +224,7 @@ firewall prerequisite and a read-only diagnostic; it must not silently install
 a broad interface rule or infer all-host IPv6/UDP behavior from the VM's IPv4
 HTTPS result. `Connected` means confirmed owner/core/TUN/DNS facts, not proof
 that every destination works. See the sanitized
-[VM network diagnostic](../testing/DNS_RELEASE_VM_NETWORK_2026-09-28.md).
+[VM network diagnostic](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_RELEASE_VM_NETWORK_2026-09-28.md).
 
 ## Promotion gates
 

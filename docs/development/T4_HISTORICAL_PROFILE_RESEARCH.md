@@ -115,4 +115,4 @@ normal mutation availability and T4 completion are not claimed.
 Later typed research admission preserves a genuinely bound original-owner context
 when a different actual coordinator refuses it, without weakening direct binding
 poison or any same-owner proof check. See
-[the bounded foreign-owner correction and exact evidence](../testing/T4_FOREIGN_OWNER_CONTEXT_ACCEPTANCE_2026-10-03.md).
+[the bounded foreign-owner correction and exact evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_FOREIGN_OWNER_CONTEXT_ACCEPTANCE_2026-10-03.md).

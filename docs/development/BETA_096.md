@@ -64,7 +64,7 @@ native-snapshot parser sources are unchanged from accepted RC 0.9.5.
   pass. Fourteen bounded read methods pass, private store stays byte-identical,
   and TUI close does not stop the sole runtime owner.
 
-The separate [installed x86_64 Omarchy Dev VM review](../testing/BETA_096_PC_VM_2026-10-01.md)
+The separate [installed x86_64 Omarchy Dev VM review](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_096_PC_VM_2026-10-01.md)
 passed for the later exact beta merge: matched unpublished app/DNS/frontend
 triple, preserved profile/subscription fingerprints, Rust owner and services,
 actual plugin Disconnected/search-empty/subscription-tooltip rendering, and

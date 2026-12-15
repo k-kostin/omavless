@@ -3,7 +3,7 @@
 Local test-tool correction, 2026-09-11. Normal Omarchy networking authorization
 is not a new Rust-only feature. A successful semantic CLI response and empty
 Mihomo/TUN inventory do **not** prove resolved/route authorization completed.
-The [interrupted Disconnect batch](R5_NATIVE_DISCONNECT_PROCESS_EXIT.md)
+The [interrupted Disconnect batch](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_DISCONNECT_PROCESS_EXIT.md)
 demonstrated why unattended repetitions cannot be used as full host acceptance.
 
 ## Fixed human barrier
@@ -36,7 +36,7 @@ Do not infer successful authorization from disappearance of a dialog/process.
 
 ### Rejection testing and account lockout
 
-The [RC DNS cancellation test](RC_090_DNS_AUTHORIZATION_2026-09-24.md) exposed a
+The [RC DNS cancellation test](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/RC_090_DNS_AUTHORIZATION_2026-09-24.md) exposed a
 second acceptance hazard: repeated polkit/PAM failures can temporarily lock the
 desktop account, so even a correct password is subsequently refused. Before a
 negative authorization case, inspect the effective PAM policy and available

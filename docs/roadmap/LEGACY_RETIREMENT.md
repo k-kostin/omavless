@@ -12,7 +12,7 @@ after the scoped R6 closure, not a new runtime migration or stable release.
 2. **Native RC distribution — merged in #239.**
    Source `4549f6921e908a951698617027b4971057278920` has fresh archives and
    an attended ARM64 installed update with actual restarted-binary evidence in
-   [the RC report](../testing/NATIVE_080_RC_PREPARATION_2026-09-13.md).
+   [the RC report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/NATIVE_080_RC_PREPARATION_2026-09-13.md).
    Existing native R6 acceptance is retained where unchanged. This is not a
    stable release or broader host claim.
 3. **Default source/frontend installation — merged in #242** at

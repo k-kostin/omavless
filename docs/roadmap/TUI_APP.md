@@ -12,7 +12,7 @@ this is not a released or fully accepted 0.9.9 client.
 Additional read-side TUI refinements are scope-frozen in the unaccepted
 [0.9.6 RC](../development/RC_096.md); no new action or security capability is
 enabled by this selection.
-Updated 2026-09-24; see [combined acceptance](../testing/T2_MVP_2026-09-24.md).
+Updated 2026-09-24; see [combined acceptance](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T2_MVP_2026-09-24.md).
 See [scope, commands and validation](../development/T2_READONLY_CLIENT.md).
 The [RC 0.9.5 ledger](../development/RC_095.md) supersedes pending-beta wording
 below: bounded installed ARM64/x86_64 review is recorded, while public
@@ -47,7 +47,7 @@ confirmed single-subscription refresh) are integrated in the next
 [RC candidate](../development/RC_090.md), not published main/default packages.
 The MVP below defines the accepted development scope, not a shipped 0.9.0
 claim. Historical pre-R6 wording does not reopen accepted migration gates.
-See the [combined inspection evidence](../testing/T2_INSPECTION_THEME_2026-09-22.md).
+See the [combined inspection evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T2_INSPECTION_THEME_2026-09-22.md).
 
 The integrated read-only checkpoint #281 adds a Subscriptions page from the existing
 `ui.snapshot`: all subscriptions (including empty ones), saved-profile/missing
@@ -58,7 +58,7 @@ bound. Empty-feed refresh, refresh-all and session attempt context were separate
 mutation/operation work at this checkpoint; they are implemented in the newer
 candidate above, with their own recorded acceptance. No installed package or
 runtime changes were implied by the original read-only checkpoint.
-See [ARM64 read-only acceptance](../testing/T2_SUBSCRIPTION_OVERVIEW_2026-09-24.md).
+See [ARM64 read-only acceptance](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T2_SUBSCRIPTION_OVERVIEW_2026-09-24.md).
 
 The integrated session-activity client checkpoint #282 keeps up to 32 typed events
 in memory: local observations/read failures, owner-instance changes, confirmed

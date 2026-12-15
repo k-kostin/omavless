@@ -75,7 +75,7 @@ from these deterministic checks.
 
 The original checkpoint emitted schema version 2, scope `native_support`. It retains the
 accepted counts/preferences configuration subset from
-[the original support checkpoint](R5_SUPPORT_DIAGNOSTICS.md) and adds a bounded
+[the original support checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_SUPPORT_DIAGNOSTICS.md) and adds a bounded
 `localObservation`. The QML clipboard/file report parser accepts both the old
 schema-1 configuration report and the strict new schema; an old frontend
 rejects the new schema instead of misinterpreting it. Install matching frontend

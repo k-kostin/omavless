@@ -124,18 +124,18 @@ Public **0.8.2** is stable and immutable; its
 are not replaced by this branch. The stable main/marketplace submission stays
 on its separately approved snapshot.
 Earlier public `v0.8.0` and `v0.8.1` prereleases and their assets remain immutable.
-The [0.8.1 artifact record](../../docs/testing/NATIVE_081_ARTIFACTS_2026-09-21.md)
+The [0.8.1 artifact record](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/NATIVE_081_ARTIFACTS_2026-09-21.md)
 is historical evidence, not proof of a 0.8.2 build.
 Use explicit `--stable` only for a stable-version source. This directory does not publish a GitHub
 release/tag, upload an artifact, update marketplace metadata or install software.
 Marketplace changes require the owner present and explicit approval.
-The [fresh-marketplace checkpoint](../../docs/testing/MARKETPLACE_FIRST_RUN_2026-09-15.md)
+The [fresh-marketplace checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/MARKETPLACE_FIRST_RUN_2026-09-15.md)
 is also required: the installed package acceptance alone does not prove that a
 marketplace user can obtain and initialize the application. The later
-[clean x86_64 0.8.2 run](../../docs/testing/NATIVE_082_FRESH_VM_2026-09-21.md)
+[clean x86_64 0.8.2 run](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/NATIVE_082_FRESH_VM_2026-09-21.md)
 now covers that guided path, including initially absent Mihomo. It does not
 itself promote the prerelease or submit a marketplace update.
-The [ARM64 preparation report](../../docs/testing/NATIVE_080_RC_PREPARATION_2026-09-13.md)
+The [ARM64 preparation report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/NATIVE_080_RC_PREPARATION_2026-09-13.md)
 records the actual built pair, checksums, isolated installer tests and remaining
 installed-release gates. It is not a stable-release acceptance claim.
 

@@ -14,7 +14,7 @@ unpublished source integration is not public release acceptance.
 The selected beta.4 scope is now frozen in [internal RC1](RC_098.md), exact
 executable/package/frontend source
 `5e7d425893f90c3e9d7849fd3512ef61d157bded`. The
-[RC installed report](../testing/RC_098_VM_2026-10-08.md) records both-architecture
+[RC installed report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/RC_098_VM_2026-10-08.md) records both-architecture
 offline pairs/native package CI and passing bounded x86_64 ordinary entry,
 known Quit/re-enable/Start and real cold configured-Off login preparation.
 Saved data and disabled startup units were preserved. Final full Test CI remains
@@ -71,7 +71,7 @@ pins remain empty, no package publication or main/RC/Marketplace update occurs.
 Owner clarification, 2026-10-07: this internal beta may include runnable
 experimental features with programmatic gates passed and human acceptance
 pending. Apply the [manual-acceptance rule](BETA_MANUAL_ACCEPTANCE.md) and
-[actual 0.9.8 test plan](../testing/BETA_098_MANUAL_PLAN.md). This does not
+[actual 0.9.8 test plan](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_098_MANUAL_PLAN.md). This does not
 activate missing client/runtime paths or claim unrun installed checks PASS.
 
 ### Beta.4 installed ordinary-entry and Restore checkpoint
@@ -215,7 +215,7 @@ new same-source release-pair acceptance or public artifact pin.
 The owner confirmed opt-in navigation/focus/Escape. A subsequent normal Open
 app invocation correctly lacked the opt-in Backup adapter, exposing an agent
 preparation gap rather than a reverted binary. The
-[manual-plan postmortem](../testing/BETA_098_MANUAL_PLAN.md#постмортем-ручного-входа--2026-10-07)
+[manual-plan postmortem](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_098_MANUAL_PLAN.md#постмортем-ручного-входа--2026-10-07)
 retains that failed handoff. A clearly named VM-only desktop entry now keeps
 the selector, title and app-id distinct. Actual desktop-entry launch, client-only
 close, same-entry reopen, visible `b/F2` and actual Backup navigation pass.
@@ -293,7 +293,7 @@ the older execution evidence above. Original failures/captures stay private.
 
 This is Backup-only, agent-attended integration, not owner hands-on acceptance,
 Restore UI, connected export, fresh-public installation, ARM experimental
-activation or whole T4. The [manual card](../testing/BETA_098_MANUAL_PLAN.md)
+activation or whole T4. The [manual card](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_098_MANUAL_PLAN.md)
 remains the bounded owner check; main/RC/release/Marketplace are unchanged.
 
 ## Historical beta.1 baseline checkpoint evidence

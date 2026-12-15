@@ -123,4 +123,4 @@ Main/RC/release gates stay distinct. Successful beta clicks do not authorize
 main merge, tag/assets or Marketplace. Carry this policy and actual evidence
 through the next candidate's normal documentation reconciliation.
 
-Current example: [0.9.8 hands-on plan](../testing/BETA_098_MANUAL_PLAN.md).
+Current example: [0.9.8 hands-on plan](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_098_MANUAL_PLAN.md).

@@ -93,7 +93,7 @@ V0/#30, AUTO-1 and recorded DNS/provider limitations remain separate and open.
 
 ## PC acceptance and instruction audit
 
-See the [physical PC results](PC_080_PREINSTALL_2026-09-21.md) for the later installed check.
+See the [physical PC results](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/PC_080_PREINSTALL_2026-09-21.md) for the later installed check.
 
 The instruction audit checked #249's `setup-runtime.sh`, `SetupPage.qml`,
 `RequiredComponents.qml`, onboarding handlers and the release assemblers:

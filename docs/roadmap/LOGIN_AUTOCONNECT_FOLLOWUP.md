@@ -14,7 +14,7 @@ startup-Off path, Python absence, one-owner lifecycle or cleanup requirements.
 - Rust owns preferences, validation, once-per-real-user-manager login intent,
   receipts, mutation admission and ordinary reconciliation. No Python fallback.
 - Startup Off has real installed Python-unavailable fresh-manager evidence in
-  [the Off acceptance record](../testing/R6_INSTALLED_NO_PYTHON_LOGIN_OFF_2026-09-11.md).
+  [the Off acceptance record](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_INSTALLED_NO_PYTHON_LOGIN_OFF_2026-09-11.md).
 - Last/pinned preference saving and deterministic state/replay tests exist.
   They do not prove connected fresh-login success.
 - The VM reboot showed On but networking failed; later manual profile changes
@@ -44,7 +44,7 @@ startup-Off path, Python absence, one-owner lifecycle or cleanup requirements.
 - [ ] Restore the owner's requested startup preference and runtime state;
   record actual results and any fixes in the owning bounded change.
 
-Use the [login integration contract](../testing/R5_NATIVE_LOGIN_INTEGRATION.md)
+Use the [login integration contract](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_LOGIN_INTEGRATION.md)
 and [human authorization procedure](../testing/HOST_AUTHORIZATION_ACCEPTANCE.md).
 Never fake a login by editing receipts, manually invoking preparation, deleting
 runtime state or reconnecting after login and calling it automatic success.

@@ -319,7 +319,7 @@ range. The historical foundation renderer used the lower bound; that behavior
 is superseded. Current managed execution refuses nonconstant ranges rather
 than changing their meaning, while private storage/export preserves them.
 Credential-safe local evidence is recorded in
-[`docs/testing/BARE_METAL_P4_AWG3_FOUNDATION_2026-09-03.md`](docs/testing/BARE_METAL_P4_AWG3_FOUNDATION_2026-09-03.md).
+[`docs/testing/BARE_METAL_P4_AWG3_FOUNDATION_2026-09-03.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BARE_METAL_P4_AWG3_FOUNDATION_2026-09-03.md).
 
 Rare/legacy families remain rejected until real fixtures justify support.
 

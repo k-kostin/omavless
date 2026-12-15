@@ -154,7 +154,7 @@ October 15 owner-authorized successor: prepare immutable `v0.9.8-fix.7`
 and main integration of the reviewed setup stack #783–787/#782. Common native
 app/DNS source is `d4d4310be6ade7e7e166f8b672cf90c7ad3e5b3b`; product/package
 versions remain 0.9.8 / 0.9.8-1. Exact installed x86_64 update/fresh/partial
-and CI results are in the [onboarding report](../testing/ONBOARDING_CORE_REVIEW_2026-10-14.md).
+and CI results are in the [onboarding report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/ONBOARDING_CORE_REVIEW_2026-10-14.md).
 The release PR owns final source/frontend identity, anonymous downloads,
 ordinary main installation and actual publication/merge outcomes. ARM64 archives
 are inspected but not installed, as explicitly permitted by the owner.
@@ -432,7 +432,7 @@ for the reconciled native branch. Do not restart R0–R6 from this historical li
   `69fe05b03129a23664fff3f8289821a7b7f80095`.
 - D1 / PR `#27` is merged; its selector-readiness and diagnostics acceptance is
   preserved in
-  [`docs/testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md`](../testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md).
+  [`docs/testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md).
 - V0 / PR `#30` remains Draft at exact tested head
   `a643db595ad5369b5fea200ebc601b4f0f70f18f`: XHTTP representative evidence
   passes, while VLESS Encryption/REALITY PQ, Trojan, Hysteria2 and TUIC fixtures

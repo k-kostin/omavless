@@ -93,7 +93,7 @@ facts or a durable daemon log. Normal ring eviction and new-window reset apply.
 - Real host transitions require the attended
   [authorization gate](../testing/HOST_AUTHORIZATION_ACCEPTANCE.md). The bounded
   ARM64 disconnect/reconnect/Full-VPN/restore sequence passed; see the
-  [exact-candidate report](../testing/T2_CONNECTION_ACTIONS_2026-09-22.md) for
+  [exact-candidate report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T2_CONNECTION_ACTIONS_2026-09-22.md) for
   evidence, test-tool findings and unrun gates.
 
 Run `bash tests/run-rust.sh` and `bash tests/run.sh`. The default runtime still

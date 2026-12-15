@@ -113,7 +113,7 @@ prior effects are not human-only gaps. Prepare actual matching artifacts and
 required capability setup before the user's quick interaction session; do not
 replace guarantees with a green icon or ask the user to debug internal protocols.
 Retain separate machine/fault/hardware gates and all release/main authorization.
-Current example: [0.9.8 manual plan](../testing/BETA_098_MANUAL_PLAN.md).
+Current example: [0.9.8 manual plan](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_098_MANUAL_PLAN.md).
 
 ## 2. Short-lived branch roles
 

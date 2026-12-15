@@ -679,7 +679,7 @@ failure. Unknown current store bytes are not blindly overwritten.
 
 These are registered native prerequisites, not activation of the installed
 frontend or a production ownership transition. The exact boundary and local
-acceptance are in [R5_BATCH_SCHEDULER.md](../testing/R5_BATCH_SCHEDULER.md).
+acceptance are in [R5_BATCH_SCHEDULER.md](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_BATCH_SCHEDULER.md).
 
 ### Selected-subscription supervised refresh (T4 source candidate)
 
@@ -710,7 +710,7 @@ rejected before mutation; existing canonical revision/replay logic owns effects.
 The frontend-specific CLI waits up to 120 seconds for a bounded response and
 reports transport loss as outcome unknown, never as rollback. Exact mappings,
 success schema and retry semantics are in
-[`R5_NATIVE_PLUGIN_ACTIONS.md`](../testing/R5_NATIVE_PLUGIN_ACTIONS.md).
+[`R5_NATIVE_PLUGIN_ACTIONS.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_PLUGIN_ACTIONS.md).
 The direct semantic CLI's connect/disconnect/mode calls use the same bounded
 client wait: a lost reply can follow a committed host transition, so exit 73
 requires a fresh status check before another action, never an automatic retry.
@@ -759,7 +759,7 @@ has null facts, never fabricated zero counts. Facts contain no profile identity
 or controller path. Strict visible process/TUN counts and PID-authenticated
 configuration verification do not prove service/TUN ownership, routes, DNS or
 internet access; those verification flags remain false. See
-[`R5_NATIVE_RUNTIME_OBSERVATION.md`](../testing/R5_NATIVE_RUNTIME_OBSERVATION.md).
+[`R5_NATIVE_RUNTIME_OBSERVATION.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_RUNTIME_OBSERVATION.md).
 This additive method leaves `ui.snapshot` v1 unchanged.
 
 The paired native candidate also returns optional `coreDiagnostics` (null before
@@ -794,7 +794,7 @@ stored startup/onboarding/routing metadata. The ordinary response revision is
 unchanged. This is private same-user UI data (IDs/display names included), not
 a shareable support report; credentials/endpoints/configuration are excluded.
 It does not implement legacy QML status or switch the frontend. See
-[R5_UI_METADATA_SNAPSHOT.md](../testing/R5_UI_METADATA_SNAPSHOT.md).
+[R5_UI_METADATA_SNAPSHOT.md](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_UI_METADATA_SNAPSHOT.md).
 
 ### Connection and routing methods
 
@@ -1162,7 +1162,7 @@ Connected Routing-mode queries without a custom-rule match use a bounded native
 observation only when the committed owner can prove its live core identity and
 the accepted local proxy connection. Otherwise they return
 `capability_unavailable`, never a guessed match. This does not change the pure
-fast paths above. See [route observation acceptance](../testing/R5_ROUTE_OBSERVATION.md).
+fast paths above. See [route observation acceptance](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_ROUTE_OBSERVATION.md).
 
 The detached operation shares the four-work admission cap with other bounded
 controller/provider work and has a three-second total deadline. No controller or
@@ -1208,7 +1208,7 @@ through complete strict-store validation and projection. It performs no host or
 controller I/O and changes no revision/state. Lifecycle is explicitly last-known;
 coverage marks live host observation, controller queries and login activation as
 unverified. Stored startup settings are not effective legacy-unit enablement.
-See [the support checkpoint](../testing/R5_SUPPORT_DIAGNOSTICS.md) for the Python
+See [the support checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_SUPPORT_DIAGNOSTICS.md) for the Python
 subset differential and fields still awaiting migration. This is distinct from
 live-rule `diagnostics.summary` and cannot replace full host diagnostics yet.
 
@@ -1350,7 +1350,7 @@ Owner-directed local contract amendment, 2026-09-10: **Full Quit is an explicit
 shutdown action, not UI close**. A local native implementation now exists;
 installed CLI/Service connected and disconnected gates pass. Human keyboard
 and authorization-rejection gates remain pending. See the
-[candidate evidence](../testing/R5_NATIVE_FULL_QUIT.md); this is not a shipped capability.
+[candidate evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_FULL_QUIT.md); this is not a shipped capability.
 
 - **Close panel** — UI only.
 - **Close TUI/terminal** — client only.

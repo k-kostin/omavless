@@ -35,7 +35,7 @@ refresh envelope as well as connection/mode actions; no production runtime
 implementation was changed.
 
 Full local Rust/developer/QML checks and real Foot synthetic EN/RU confirmation
-review passed. [Attended ARM64 provider refresh also passed](../testing/T2_SUBSCRIPTION_REFRESH_2026-09-22.md)
+review passed. [Attended ARM64 provider refresh also passed](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T2_SUBSCRIPTION_REFRESH_2026-09-22.md)
 at the recorded exact candidate; live success is not inferred from synthetic callbacks.
 
 This slice does not add refresh-all, scheduling, subscription editing, an empty

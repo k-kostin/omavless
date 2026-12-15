@@ -173,7 +173,7 @@ not an ARM retest, a fix.8 update or an upstream Omarchy release.
 No connected/Internet ARM scenario was earned. Mac repair/resume waits for
 that machine to return; never reset its removal records or masks to bypass it.
 
-See [the successor's owning report](../testing/REMOVAL_UNLOAD_ORDER_2026-10-15.md)
+See [the successor's owning report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/REMOVAL_UNLOAD_ORDER_2026-10-15.md)
 for source/installed proof boundaries. Current CI/head/VM ownership updates
 belong in the integration PR, not a new report commit per action. The existing
 [report-retention rule](README.md#acceptance-reports-stay-current) keeps one

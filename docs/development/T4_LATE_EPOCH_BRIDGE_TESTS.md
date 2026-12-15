@@ -3,7 +3,7 @@
 Test-only continuation of #586 documentation head
 `f61399fd72a3b95286b48c38ff1b84063e380a37`. The independently executed System
 mechanism remains attributed to code `fbe5fb9` in its
-[evidence report](../testing/T4_SYSTEM_PROVIDER_MECHANISM_2026-10-03.md), not to
+[evidence report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_SYSTEM_PROVIDER_MECHANISM_2026-10-03.md), not to
 this continuation. No new VM execution, normal registration or policy adoption
 is implied.
 

@@ -14,7 +14,7 @@ separately earned fresh ordinary availability. Exercise early/mixed/late cuts
 applicable to its declared guarantee. Unknown remains fenced; guessed FD
 adoption, automatic retry, socket/marker deletion and VM reset are not recovery.
 Happy-path Restore and same-live-holder Abort remain necessary but insufficient.
-The [RC report](../testing/RC_098_VM_2026-10-08.md) retains the fatal restart-loop/
+The [RC report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/RC_098_VM_2026-10-08.md) retains the fatal restart-loop/
 refused-Abort negative that motivated this boundary.
 
 The owner-approved [execution policy](../development/EXECUTION_POLICY.md)
@@ -43,7 +43,7 @@ VPN credentials and subscription bearer URLs; it is not a support report.
 
 Developer-only installed follow-up: the exact `9b7f33d9` genuine normal-current
 export→NEW/Committed completion→ordinary replay/readback→normal daemon restart
-passed the [agent-attended VM gate](../testing/T4_INSTALLED_CURRENT_VM_2026-10-06.md).
+passed the [agent-attended VM gate](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_INSTALLED_CURRENT_VM_2026-10-06.md).
 That report preserves the earlier refusals and harness correction and lists the
 remaining current-origin recovery, repeated-cycle and product-activation gates.
 It does not activate default/public Backup or Restore or close T4 as a whole;

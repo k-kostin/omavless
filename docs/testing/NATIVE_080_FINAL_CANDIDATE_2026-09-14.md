@@ -44,7 +44,7 @@ ready/settled, force a password deadline, retry an unsettled effect or alter
 ownership/private state to make acceptance pass. On a failure, report the
 sanitized stage and inspect with the owner before another host effect.
 
-The installed result is in the [0.8.0 PC acceptance record](PC_080_PREINSTALL_2026-09-21.md).
+The installed result is in the [0.8.0 PC acceptance record](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/PC_080_PREINSTALL_2026-09-21.md).
 Do not publish or advertise an architecture whose exact artifact was not tested.
 
 ## Built exact-source checkpoint

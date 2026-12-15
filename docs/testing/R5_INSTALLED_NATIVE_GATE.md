@@ -46,7 +46,7 @@ booleans, timing and bounded classifications only; raw subprocess/parser errors,
 private names, record IDs, endpoints and credentials are never emitted.
 
 References: [native service acceptance](../../tests/native_service_acceptance.py),
-[native action bridge](R5_NATIVE_PLUGIN_ACTIONS.md), and
+[native action bridge](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_PLUGIN_ACTIONS.md), and
 [Arch capability contract](../roadmap/ARCH_SERVICE_SECURITY.md). The original successful
 ad-hoc probe is replaced by this checked-in harness, not imported from a machine
 specific workspace. Deterministic parser/authorization/privacy tests run through

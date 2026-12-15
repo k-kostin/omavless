@@ -1,6 +1,6 @@
 # Fixed disposable login-stage diagnostic
 
-The [exact-source real System mechanism report](../testing/T4_SYSTEM_PROVIDER_MECHANISM_2026-10-03.md)
+The [exact-source real System mechanism report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_SYSTEM_PROVIDER_MECHANISM_2026-10-03.md)
 records the later successful v4 invocation without relabeling prior negatives
 or adopting normal historical policy.
 
