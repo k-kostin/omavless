@@ -105,6 +105,8 @@ class FirstRestoreOwnerExecution(unittest.TestCase):
                      "sync_and_verify_pair_checked(&mutbound,&stage,true,DecisionPhase::Aborted,true)",
                      "sync_decision_journal_checked(&mutbound,DecisionPhase::Aborted,|_|{},true)"):
             self.assertIn(call, compact)
+        self.assertIn('#[cfg(test)]#[path="restore_tests/executor.rs"]modtests;', compact)
+        text = (SRC / "restore_tests/executor.rs").read_text()
         for name in ("abort_terminal_checked_writer_stops_at_first_failed_gate_and_keeps_prefix",
                      "abort_terminal_checked_writer_never_rebaselines_pre_post_write_sync_swaps"):
             self.assertIn(name, text)
@@ -159,7 +161,7 @@ class FirstRestoreOwnerExecution(unittest.TestCase):
             self.assertNotIn(forbidden, text + support)
 
     def test_abort_created_identity_counterexamples_retained(self):
-        text = (SRC / "restore_executor_candidate.rs").read_text()
+        text = (SRC / "restore_tests/executor.rs").read_text()
         for name in ("created_abort_retains_exclusive_inode_and_refuses_replay_or_other_phase",
                      "created_abort_original_descriptor_refuses_same_byte_substitution",
                      "explicit_abort_owned_restores_mixed_pair_and_refuses_both_terminals",
