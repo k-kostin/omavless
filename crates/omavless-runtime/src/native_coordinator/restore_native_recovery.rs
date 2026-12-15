@@ -20,7 +20,7 @@ static CLOSURE_CUT_CAPTURE_BOUNDARY_REACHED: AtomicBool = AtomicBool::new(false)
 fn final_old_fd_capacity_refuses_before_original_acquisition() {
     const PROBE: &str = "OMAVLESS_SOURCE_FINAL_FD_PROBE";
     if std::env::var_os(PROBE).is_some() {
-        let limit = (crate::manager_actor_service::NATIVE_RETAINED_ROLE_CEILING + 3) as u64;
+        let limit = (crate::restore_engine::NATIVE_RETAINED_ROLE_CEILING + 3) as u64;
         nix::sys::resource::setrlimit(nix::sys::resource::Resource::RLIMIT_NOFILE, limit, limit)
             .unwrap();
         assert!(matches!(
@@ -477,7 +477,7 @@ struct RecoveryHeld {
     boundary: Option<Boundary>,
     authenticated: Option<omavless_domain::private_backup::OpenedBackup>,
     host: Option<ObservationOnlyNativeHost>,
-    engine: crate::manager_actor_service::NativeEngine,
+    engine: crate::restore_engine::NativeEngine,
     facts: Option<OriginFacts>,
 }
 fn move_prechecked_original(
@@ -508,7 +508,7 @@ fn old_release_without_positive_completion_keeps_original_migration_custody() {
         boundary: None,
         authenticated: None,
         host: None,
-        engine: crate::manager_actor_service::NativeEngine::reserve(),
+        engine: crate::restore_engine::NativeEngine::reserve(),
         facts: None,
     })));
     let weak = Arc::downgrade(&original);
@@ -561,7 +561,7 @@ fn native_completion_move_and_borrow_drop_keep_the_one_original_flock() {
         boundary: None,
         authenticated: None,
         host: None,
-        engine: crate::manager_actor_service::NativeEngine::reserve(),
+        engine: crate::restore_engine::NativeEngine::reserve(),
         facts: None,
     });
     let mut destination = None;
@@ -1040,7 +1040,7 @@ fn native_ordinary_current_marker_pending_and_lease_drift_are_permanent_refusal(
             boundary: None,
             authenticated: None,
             host: None,
-            engine: crate::manager_actor_service::NativeEngine::reserve(),
+            engine: crate::restore_engine::NativeEngine::reserve(),
             facts: None,
         })));
         let keeper = NativeOrdinaryLease {
@@ -1094,7 +1094,7 @@ fn native_ordinary_current_marker_pending_and_lease_drift_are_permanent_refusal(
 /// Private loan minted only from the moved original holder under its mutex.
 pub(crate) struct NativeMutationLease<'a, 'b> {
     origin: &'a mut NativeRecoveryOrigin<'b>,
-    engine: &'a mut crate::manager_actor_service::NativeEngine,
+    engine: &'a mut crate::restore_engine::NativeEngine,
     until: std::time::Instant,
 }
 impl NativeMutationLease<'_, '_> {
@@ -1323,7 +1323,7 @@ pub(crate) struct NativeRecoveryOrigin<'a> {
 /// HistoricalOff fabrication, caller boolean or missing-fence inference.
 pub(crate) struct NativeCompletedOff<'a, 'b> {
     origin: &'a mut NativeRecoveryOrigin<'b>,
-    engine: &'a mut crate::manager_actor_service::NativeEngine,
+    engine: &'a mut crate::restore_engine::NativeEngine,
     until: std::time::Instant,
 }
 impl NativeCompletedOff<'_, '_> {
@@ -1462,13 +1462,13 @@ impl NativeRecoveryOrigin<'_> {
     }
     pub(crate) fn check(
         &mut self,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
     ) -> Result<(), FirstError> {
         self.check_inner(view, None)
     }
     pub(crate) fn check_old_recovery(
         &mut self,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
         quiescence: &NativeOldRecoveryQuiescence,
     ) -> Result<(), FirstError> {
         // The concrete original guard, not inactive-unit bytes or a caller
@@ -1478,7 +1478,7 @@ impl NativeRecoveryOrigin<'_> {
     }
     fn check_inner(
         &mut self,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
         quiescence: Option<&NativeOldRecoveryQuiescence>,
     ) -> Result<(), FirstError> {
         if !view.recovery_exclusive() {
@@ -2137,7 +2137,7 @@ impl FreshRecovery {
             .map_err(|_| FirstError::StillFenced)?;
         let (limit, _) = nix::sys::resource::getrlimit(nix::sys::resource::Resource::RLIMIT_NOFILE)
             .map_err(|_| FirstError::Admission)?;
-        if limit < (crate::manager_actor_service::NATIVE_RETAINED_ROLE_CEILING + 4) as u64 {
+        if limit < (crate::restore_engine::NATIVE_RETAINED_ROLE_CEILING + 4) as u64 {
             return Err(FirstError::Admission);
         }
         Ok(Self {
@@ -2149,7 +2149,7 @@ impl FreshRecovery {
                 boundary: Some(Boundary::reserve_installed()?),
                 authenticated: None,
                 host: None,
-                engine: crate::manager_actor_service::NativeEngine::reserve(),
+                engine: crate::restore_engine::NativeEngine::reserve(),
                 facts: None,
             }))),
             destination: Arc::new(Mutex::new(None)),

@@ -16,17 +16,17 @@ use zeroize::Zeroizing;
 
 #[path = "restore_first_execution.rs"]
 mod first_execution;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use first_execution::FirstError as NativeFirstError;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use first_execution::FreshRecovery;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use first_execution::NativeSessionOrigin;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use first_execution::{HeldExecution, HeldExecutionSlot};
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use first_execution::{NativeAbortedDisposition, NativeCommittedDisposition};
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use first_execution::{
     NativeCompletedOff, NativeLeaseError, NativeMigrationBorrow, NativeMutationLease,
     NativeOrdinaryLease, NativeRecoveryOrigin, NativeSteadyCompletion,
@@ -278,11 +278,11 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         })
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn restore_readiness_with_native_stage(
         &mut self,
         lock: &MigrationLock,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
     ) -> Result<RestoreReadiness, RestoreAdmissionError> {
         self.restore_readiness_with_pending_check(lock, view.owns_pending_phase(), |paths, uid| {
             view.pending_allowed(paths, uid)

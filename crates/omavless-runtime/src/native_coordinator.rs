@@ -24,27 +24,27 @@ mod profile_admission;
 mod provider;
 mod restore_candidate;
 mod schedule;
-#[cfg(all(test, feature = "t4-manager-actor-service"))]
+#[cfg(all(test, feature = "private-pair"))]
 pub(crate) use restore_candidate::HeldExecutionSlot as NativeVmReservation;
 mod restore_retirement_candidate;
 mod startup;
 pub use batch::{NativeBatchTicket, NativeSubscriptionBatch};
 pub use probe::{NativeSubscriptionProbe, ProbeCancellation};
 pub use provider::{NativeProviderRefresh, ProviderRefreshAdmission, ProviderRefreshSnapshot};
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::FreshRecovery;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::NativeSessionOrigin;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::{NativeAbortedDisposition, NativeCommittedDisposition};
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::{NativeCompletedOff, NativeRecoveryOrigin};
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::{NativeFirstError, PreparedRestorePair};
 
 /// Closed cut composition: qualification cannot silently replace the original
 /// authenticated graph. Returns no capability or replacement observation.
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) fn qualify_then_recheck_cut(
     original: &crate::restore_recovery_preview::Preview,
     qualify: impl FnOnce() -> Result<(), NativeFirstError>,
@@ -57,7 +57,7 @@ pub(crate) fn qualify_then_recheck_cut(
     }
     Ok(())
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::{
     HeldExecution, NativeLeaseError, NativeMigrationBorrow, NativeMutationLease,
     NativeOrdinaryLease, NativeSteadyCompletion,
@@ -93,7 +93,7 @@ use crate::subscription_mutation_protocol::{
 use crate::subscription_read_protocol::parse_subscription_edit_input_request;
 use crate::subscription_refresh_protocol::parse_subscription_refresh_request;
 use crate::subscription_transport::{SubscriptionTransport, SubscriptionTransportError};
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 use omavless_control_protocol::PrivatePreviewRefusal;
 use omavless_control_protocol::StableErrorCode;
 use omavless_domain::private_store::{
@@ -106,7 +106,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::path::Path;
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn normal_backup_outcome(
     result: Result<(), backup_candidate::BackupCreateError>,
 ) -> crate::pair_operation::Outcome {
@@ -125,7 +125,7 @@ fn normal_backup_outcome(
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn normal_restore_outcome(result: Result<(), NativeFirstError>) -> crate::pair_operation::Outcome {
     use crate::pair_operation::Outcome;
     match result {
@@ -472,14 +472,14 @@ pub struct OfflineNativeCoordinator<H> {
     auxiliary_recovery_required: bool,
     #[cfg(any(test, feature = "developer-conditional-close"))]
     connection_close: connection_close::CloseState,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     held_restore_execution: restore_candidate::HeldExecutionSlot,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     native_completed_origin: Option<NativeSteadyCompletion>,
 }
 
 impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn activate_native_ordinary_lease(&mut self) -> Result<(), NativeOwnerError> {
         if self.retained_restore_busy() || !self.transaction.original_lease_vacant() {
             return Err(NativeOwnerError::ManualRecoveryRequired);
@@ -499,7 +499,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.native_completed_origin = None;
         Ok(())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn transfer_native_completion(
         &mut self,
         source: &NativeSteadyCompletion,
@@ -517,7 +517,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.native_completed_origin = Some(target);
         Ok(())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn install_native_completed(
         &mut self,
         origin: NativeSteadyCompletion,
@@ -528,7 +528,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.native_completed_origin = Some(origin);
         Ok(())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn native_completed_recheck(&self) -> Result<(), NativeOwnerError> {
         self.native_completed_origin
             .as_ref()
@@ -561,9 +561,9 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             auxiliary_recovery_required: false,
             #[cfg(any(test, feature = "developer-conditional-close"))]
             connection_close: connection_close::CloseState::default(),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             held_restore_execution: restore_candidate::HeldExecutionSlot::default(),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             native_completed_origin: None,
         }
     }
@@ -628,7 +628,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     pub(crate) fn desired(
         &self,
     ) -> Result<crate::desired::DesiredState, ConnectionTransactionError> {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if let Some(origin) = &self.native_completed_origin {
             return origin
                 .desired(self.transaction.desired_paths(), self.uid())
@@ -640,7 +640,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     pub(crate) fn desired_for_status(
         &self,
     ) -> Result<crate::desired::DesiredState, ConnectionTransactionError> {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if self.native_completed_origin.is_some() {
             // Keep the SAME installed completion origin's exact loan checks.
             return self.desired();
@@ -657,11 +657,11 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     }
 
     pub(crate) fn rust_ownership_available(&self) -> bool {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if self.coordinator.pair_abandoned() {
             return false;
         }
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if let Some(origin) = &self.native_completed_origin {
             return self.required_ownership.is_some_and(|fence| {
                 fence.phase == OwnershipPhase::Rust
@@ -745,7 +745,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     pub fn host_mut(&mut self) -> &mut H {
         // This developer-only occupied slot is irreversible. Do not yield a
         // mutable host reference after an uncertain/StillFenced execution.
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert!(
             !self.retained_restore_busy(),
             "restore_execution_unavailable"
@@ -754,20 +754,16 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     }
 
     pub(super) fn retained_restore_busy(&self) -> bool {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         {
             self.held_restore_execution.unavailable() || self.coordinator.pair_abandoned()
         }
-        #[cfg(not(feature = "t4-manager-actor-service"))]
+        #[cfg(not(feature = "private-pair"))]
         {
             false
         }
     }
-    #[cfg(all(
-        test,
-        feature = "product-image-witness",
-        feature = "t4-manager-actor-service"
-    ))]
+    #[cfg(all(test, feature = "product-image-witness", feature = "private-pair"))]
     pub(crate) fn record_unknown_pair_for_test(&mut self) {
         // Synthetic scheduler state only: no current-owner issuer, archive,
         // engine, host operation or reconstructed effect authority.
@@ -786,7 +782,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             .finish_pair(token, crate::pair_operation::Outcome::Unknown)
             .unwrap();
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn normal_pair_replay(
         &self,
         request: &crate::private_pair_api::Request,
@@ -795,7 +791,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.coordinator
             .replay_pair(request.operation_id(), request.digest(action))
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn execute_normal_pair(
         &mut self,
         request: &crate::private_pair_api::Request,
@@ -803,7 +799,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     ) -> Result<crate::mutation::CachedOutcome, NativeOwnerError> {
         self.execute_normal_pair_bound(request, action, request.digest(action), None)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn replay_previewed_pair(
         &self,
         request: &crate::private_pair_api::PreviewedRestoreRequest,
@@ -811,7 +807,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.coordinator
             .replay_pair(request.pair.operation_id(), request.digest())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn execute_previewed_pair(
         &mut self,
         request: &crate::private_pair_api::PreviewedRestoreRequest,
@@ -823,7 +819,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             Some(&request.expected),
         )
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn execute_normal_pair_bound(
         &mut self,
         request: &crate::private_pair_api::Request,
@@ -893,7 +889,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             .map_err(Into::into)
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn preview_current_pair(
         &mut self,
         source: &Path,
@@ -903,7 +899,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     ) -> Result<(usize, usize, [u8; 32]), PrivatePreviewRefusal> {
         self.preview_current_pair_checked(source, passphrase, revision, detailed, |_| {})
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn preview_current_pair_checked(
         &mut self,
         source: &Path,
@@ -934,7 +930,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         }
         Ok((opened.profile_count(), opened.subscription_count(), digest))
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn preview_current_readiness(
         &mut self,
         revision: u64,
@@ -1813,7 +1809,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         expected_revision: Option<u64>,
         digest: crate::mutation::MutationDigest,
     ) -> Result<Admission, NativeOwnerError> {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if let Some(origin) = &self.native_completed_origin {
             origin
                 .recheck()

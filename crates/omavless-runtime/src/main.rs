@@ -80,7 +80,7 @@ enum PrivatePairTui {
 
 #[cfg(feature = "tui")]
 fn private_pair_tui_entry(arguments: &[std::ffi::OsString]) -> Option<PrivatePairTui> {
-    if !cfg!(feature = "t4-manager-actor-service") {
+    if !cfg!(feature = "private-pair") {
         return None;
     }
     if omavless_runtime::product_scope::backup_only() {
@@ -97,7 +97,7 @@ fn private_pair_tui_entry(arguments: &[std::ffi::OsString]) -> Option<PrivatePai
     None
 }
 
-#[cfg(all(feature = "tui", any(feature = "t4-manager-actor-service", test)))]
+#[cfg(all(feature = "tui", any(feature = "private-pair", test)))]
 fn consumer_recovery_tui_entry(arguments: &[std::ffi::OsString]) -> bool {
     arguments == ["tui"] && private_pair_tui_entry(arguments) == Some(PrivatePairTui::Restore)
 }
@@ -224,7 +224,7 @@ fn run() -> Result<(), CliError> {
         println!("ready");
         return Ok(());
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     if arguments
         .first()
         .is_some_and(|argument| argument == "backup")
@@ -253,7 +253,7 @@ fn run() -> Result<(), CliError> {
         println!("{marker}");
         return Ok(());
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     if arguments
         .first()
         .is_some_and(|argument| argument == "developer")
@@ -276,7 +276,7 @@ fn run() -> Result<(), CliError> {
         .first()
         .is_some_and(|argument| argument == "restore")
     {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if omavless_runtime::restore_old_cli::arguments_admitted(&arguments) {
             if std::io::IsTerminal::is_terminal(&io::stdin()) {
                 return Err("Restore recovery requires bounded private JSON on stdin".into());
@@ -336,7 +336,7 @@ fn run() -> Result<(), CliError> {
         })
         .map_err(CliError::Terminal);
     }
-    #[cfg(all(feature = "tui", feature = "t4-manager-actor-service"))]
+    #[cfg(all(feature = "tui", feature = "private-pair"))]
     if let Some(selection) = private_pair_tui_entry(&arguments) {
         let uid = nix::unistd::Uid::current();
         if uid.is_root() || uid != nix::unistd::Uid::effective() {
@@ -1188,7 +1188,7 @@ mod tests {
         assert_eq!(
             consumer_recovery_tui_entry(&args(&["tui"])),
             cfg!(all(
-                feature = "t4-manager-actor-service",
+                feature = "private-pair",
                 not(feature = "product-private-backup")
             ))
         );
@@ -1201,10 +1201,7 @@ mod tests {
         ] {
             assert!(!consumer_recovery_tui_entry(&args(parts)));
         }
-        #[cfg(all(
-            feature = "t4-manager-actor-service",
-            not(feature = "product-private-backup")
-        ))]
+        #[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
         {
             assert_eq!(
                 private_pair_tui_entry(&args(&["tui"])),
@@ -1229,7 +1226,7 @@ mod tests {
                 assert_eq!(private_pair_tui_entry(&args(&["tui", selector])), None);
             }
         }
-        #[cfg(not(feature = "t4-manager-actor-service"))]
+        #[cfg(not(feature = "private-pair"))]
         for parts in [
             &["tui"][..],
             &["tui", "--developer-private-backup"],

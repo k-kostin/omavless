@@ -201,10 +201,10 @@ pub struct MutationCoordinator {
     result_cache: VecDeque<CachedOperation>,
     #[cfg(any(test, feature = "developer-conditional-close"))]
     external_closes: Vec<ExternalCloseEntry>,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pair_operations: crate::pair_operation::PairOperations,
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) struct RetainedRestoreRevision(u64);
 
 impl Default for MutationCoordinator {
@@ -215,15 +215,15 @@ impl Default for MutationCoordinator {
 }
 
 impl MutationCoordinator {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn preview_pair_idle(&self) -> bool {
         !self.pair_operations.unresolved() && self.prepare_retained_restore().is_ok()
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn pair_abandoned(&self) -> bool {
         self.pair_operations.abandoned()
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn replay_pair(
         &self,
         id: &str,
@@ -232,7 +232,7 @@ impl MutationCoordinator {
         OperationId::parse(id)?;
         self.pair_operations.replay(id, digest)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn reserve_pair(
         &mut self,
         id: &str,
@@ -254,7 +254,7 @@ impl MutationCoordinator {
             .reserve(&id.0, digest)
             .map(crate::pair_operation::Admission::Reserved)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn finish_pair(
         &mut self,
         token: crate::pair_operation::Reservation,
@@ -264,7 +264,7 @@ impl MutationCoordinator {
         // Backup publication never changes the live private-pair revision.
         self.pair_operations.finish(token, self.revision, outcome)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn prepare_retained_restore(
         &self,
     ) -> Result<RetainedRestoreRevision, CoordinatorError> {
@@ -279,7 +279,7 @@ impl MutationCoordinator {
         }
         Ok(RetainedRestoreRevision(self.revision))
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn finish_retained_restore(
         &mut self,
         revision: RetainedRestoreRevision,
@@ -293,7 +293,7 @@ impl MutationCoordinator {
         self.revision += 1;
         Ok(())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn finish_retained_abort(
         &mut self,
         revision: RetainedRestoreRevision,
@@ -326,7 +326,7 @@ impl MutationCoordinator {
             result_cache: VecDeque::new(),
             #[cfg(any(test, feature = "developer-conditional-close"))]
             external_closes: Vec::new(),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             pair_operations: crate::pair_operation::PairOperations::default(),
         })
     }
@@ -384,7 +384,7 @@ impl MutationCoordinator {
     /// registry so one client ID cannot name two operation families.
     pub fn operation_id_in_use(&self, operation_id: &str) -> Result<bool, CoordinatorError> {
         let operation_id = OperationId::parse(operation_id)?;
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if self.pair_operations.known(&operation_id.0) {
             return Ok(true);
         }
@@ -392,7 +392,7 @@ impl MutationCoordinator {
     }
 
     fn external_id(&self, operation_id: Option<&OperationId>) -> bool {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if operation_id.is_some_and(|id| self.pair_operations.known(&id.0)) {
             return true;
         }
@@ -412,7 +412,7 @@ impl MutationCoordinator {
         }
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn close_in_progress(&self) -> bool {
         #[cfg(any(test, feature = "developer-conditional-close"))]
         return self
@@ -455,7 +455,7 @@ impl MutationCoordinator {
         if self.revision == MAX_REVISION {
             return Err(CoordinatorError::RevisionExhausted);
         }
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if self.pair_operations.unresolved() {
             return Err(CoordinatorError::Busy);
         }
@@ -490,7 +490,7 @@ impl MutationCoordinator {
         {
             return Err(CoordinatorError::RevisionConflict);
         }
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if self.pair_operations.unresolved() {
             return Err(CoordinatorError::Busy);
         }
@@ -655,7 +655,7 @@ impl MutationCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn preview_pair_idle_observes_running_unknown_and_queue_without_reservation() {
         let mut c = MutationCoordinator::default();
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(c.revision(), 0);
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn normal_pair_uses_shared_ids_without_second_revision_advance() {
         let mut c = MutationCoordinator::default();
@@ -733,7 +733,7 @@ mod tests {
             Err(CoordinatorError::OperationConflict)
         ));
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn normal_pair_unknown_or_abandoned_blocks_other_operation_families() {
         for completed in [false, true] {
@@ -772,7 +772,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn retained_restore_revision_preflight_refuses_busy_pending_and_exhausted() {
         let mut coordinator = MutationCoordinator::default();
@@ -944,10 +944,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(
-        feature = "product-image-witness",
-        feature = "t4-manager-actor-service"
-    ))]
+    #[cfg(all(feature = "product-image-witness", feature = "private-pair"))]
     #[test]
     fn product_stale_close_preserves_pair_namespace_and_unresolved_fence() {
         for state in ["running", "unknown", "abandoned", "completed"] {

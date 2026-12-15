@@ -10,7 +10,7 @@ mod backup_source_candidate;
 #[cfg(feature = "acceptance-connection-close")]
 #[path = "experimental/close_acceptance.rs"]
 pub mod close_acceptance;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub mod developer_current_restore;
 mod managed_close_receipt;
 mod pending_private_transaction;
@@ -93,7 +93,7 @@ mod developer_connection_close;
 mod diagnostic_read;
 mod dns_protocol;
 pub mod doctor;
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 mod file_link_count;
 pub mod fresh_setup;
 pub mod frontend_bridge;
@@ -122,10 +122,10 @@ pub mod native_host;
 pub mod native_probe_resolver;
 mod onboarding_protocol;
 pub mod owner;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 mod pair_operation;
 pub mod plugin_action;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub mod private_pair_api;
 pub mod private_store_transaction;
 pub mod probe_executor;
@@ -142,11 +142,13 @@ pub mod profile_transaction;
 pub mod provider_refresh;
 pub mod remote_fetch;
 pub mod restore_abort_cli;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
+mod restore_engine;
+#[cfg(feature = "private-pair")]
 pub mod restore_old_cli;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 mod restore_old_stopped;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub mod restore_recovery_preview;
 mod route_check_protocol;
 mod route_policy_readback;
@@ -448,7 +450,7 @@ enum RuntimeDispatcher {
     Native(Box<dyn NativeRuntimeOwner>),
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn developer_current_error_code(error: production_owner::ProductionOwnerError) -> StableErrorCode {
     // Only the current-origin preflight returns this typed error before the
     // operation is entered. Authentication, engine and publication errors must
@@ -462,7 +464,7 @@ fn developer_current_error_code(error: production_owner::ProductionOwnerError) -
 }
 
 trait NativeRuntimeOwner: Send {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_private_preview(
         &mut self,
         request: &private_pair_api::PreviewRequest,
@@ -470,67 +472,67 @@ trait NativeRuntimeOwner: Send {
         (usize, usize, [u8; 32]),
         omavless_control_protocol::PrivatePreviewRefusal,
     >;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_previewed_restore(
         &mut self,
         request: &private_pair_api::PreviewedRestoreRequest,
     ) -> std::result::Result<(mutation::CachedOutcome, bool), StableErrorCode>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_private_pair_available(&self) -> bool;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_private_pair(
         &mut self,
         request: &private_pair_api::Request,
         action: private_pair_api::Action,
     ) -> std::result::Result<(mutation::CachedOutcome, bool), StableErrorCode>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn refuse_unpublished_intent_pause(&mut self, revision: u64) -> bool;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_pause(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_first_rename_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_terminal_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_committed_retirement_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_committed_ticket_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_committed_complete_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_abort(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_abort_retirement_cut(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_restore(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_backup(
         &mut self,
         request: &developer_current_restore::Request,
@@ -925,11 +927,11 @@ impl<H> NativeRuntimeOwner for RegisteredNativeOwner<H>
 where
     H: lifecycle::LifecycleHost + Send + 'static,
 {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_private_pair_available(&self) -> bool {
         self.owner.normal_private_pair_available()
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_private_preview(
         &mut self,
         request: &private_pair_api::PreviewRequest,
@@ -939,14 +941,14 @@ where
     > {
         self.owner.normal_private_preview(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_previewed_restore(
         &mut self,
         request: &private_pair_api::PreviewedRestoreRequest,
     ) -> std::result::Result<(mutation::CachedOutcome, bool), StableErrorCode> {
         self.owner.normal_previewed_restore(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn normal_private_pair(
         &mut self,
         request: &private_pair_api::Request,
@@ -954,32 +956,32 @@ where
     ) -> std::result::Result<(mutation::CachedOutcome, bool), StableErrorCode> {
         self.owner.normal_private_pair(request, action)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn refuse_unpublished_intent_pause(&mut self, revision: u64) -> bool {
         self.owner.refuse_unpublished_intent_pause(revision)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_pause(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_pause(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_first_rename_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_first_rename_cut(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_terminal_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_terminal_cut(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_committed_retirement_cut(
         &mut self,
         request: &developer_current_restore::Request,
@@ -987,42 +989,42 @@ where
         self.owner
             .developer_current_committed_retirement_cut(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_committed_ticket_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_committed_ticket_cut(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_committed_complete_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_committed_complete_cut(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_abort(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_abort(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_abort_retirement_cut(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_abort_retirement_cut(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_backup(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_backup(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn developer_current_restore(
         &mut self,
         request: &developer_current_restore::Request,
@@ -1925,10 +1927,10 @@ impl RuntimeServer {
             return Err(RuntimeError::PermissionDenied);
         }
         let response = match read_unary_frame(stream, FrameKind::Request).and_then(|frame| {
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             let frame = zeroize::Zeroizing::new(frame);
             let request = decode_request(&frame)?;
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             if request["method"].as_str().is_some_and(|method| {
                 developer_current_restore::private_method(method)
                     || private_pair_api::is_method(method)
@@ -1941,7 +1943,7 @@ impl RuntimeServer {
             Ok(request)
         }) {
             Ok(request) => {
-                #[cfg(feature = "t4-manager-actor-service")]
+                #[cfg(feature = "private-pair")]
                 if product_scope::developer_operations_enabled()
                     && (request["method"] == developer_current_restore::PAUSE_METHOD
                         || request["method"]
@@ -1954,7 +1956,7 @@ impl RuntimeServer {
                     return result;
                 }
                 let result = self.dispatch(&request);
-                #[cfg(feature = "t4-manager-actor-service")]
+                #[cfg(feature = "private-pair")]
                 {
                     let mut request = request;
                     developer_current_restore::wipe_request(&mut request);
@@ -2006,14 +2008,14 @@ impl RuntimeServer {
                 None,
             );
         }
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if request["method"]
             .as_str()
             .is_some_and(private_pair_api::is_method)
         {
             return self.dispatch_private_pair(request);
         }
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if request["method"]
             .as_str()
             .is_some_and(developer_current_restore::private_method)
@@ -2022,7 +2024,7 @@ impl RuntimeServer {
         }
         self.dispatch_admitted(request)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn dispatch_private_pair(
         &self,
         request: &Value,
@@ -2071,7 +2073,7 @@ impl RuntimeServer {
             Err(error) => error_response(id, owner.revision(), error, false, None),
         }
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn dispatch_private_preview(
         &self,
         request: &Value,
@@ -2140,7 +2142,7 @@ impl RuntimeServer {
             },
         }
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn publish_current_intent_pause(&self, request: &Value, stream: &mut UnixStream) -> Result<()> {
         if !product_scope::developer_operations_enabled() {
             let response = error_response(
@@ -2262,7 +2264,7 @@ impl RuntimeServer {
         publish(response, stream)
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn publish_current_abort_retirement_cut(
         &self,
         request: &Value,
@@ -2328,7 +2330,7 @@ impl RuntimeServer {
         developer_current_restore::publish_positive_cut_response(response, stream)
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn dispatch_developer_current_restore(
         &self,
         request: &Value,
@@ -2410,7 +2412,7 @@ impl RuntimeServer {
         }
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn dispatch_developer_current_abort(
         &self,
         request: &Value,
@@ -3337,13 +3339,13 @@ fn dispatch_native(
             };
             #[cfg(not(feature = "product-image-witness"))]
             let set_methods: &[&str] = &[];
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             let pair_methods = if runtime_ownership && owner.normal_private_pair_available() {
                 private_pair_api::advertised_methods()
             } else {
                 &[]
             };
-            #[cfg(not(feature = "t4-manager-actor-service"))]
+            #[cfg(not(feature = "private-pair"))]
             let pair_methods: &[&str] = &[];
             let methods: Vec<_> = READ_ONLY_METHODS
                 .iter()
@@ -3658,9 +3660,9 @@ fn call_stream_with_delivery(
     let id = format!("cli-{}", std::process::id());
     let request = make_request(&id, method, params).map_err(|_| RuntimeError::Protocol)?;
     let frame = encode_request(&request).map_err(|_| RuntimeError::Protocol)?;
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     let frame = zeroize::Zeroizing::new(frame);
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     {
         let mut request = request;
         developer_current_restore::wipe_request(&mut request);

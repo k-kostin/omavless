@@ -28,7 +28,7 @@ const DIRECTORIES: usize = 6;
 // terminal readback; the separately reserved recovery engine has its own guard.
 const READ_FD_CEILING: u64 = 28;
 const RECOVERY_FD_CEILING: u64 =
-    READ_FD_CEILING + crate::manager_actor_service::NATIVE_RETAINED_ROLE_CEILING as u64 + 4;
+    READ_FD_CEILING + crate::restore_engine::NATIVE_RETAINED_ROLE_CEILING as u64 + 4;
 fn sufficient_limit(limit: u64, recovery: bool) -> bool {
     limit
         >= if recovery {

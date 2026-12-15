@@ -25,7 +25,7 @@ type Result<T> = std::result::Result<T, ()>;
 // Diagnostic output does not authorize effects or alter operation results.
 macro_rules! recovery_checkpoint {
     ($progress:expr, $phase:ident) => {{
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         recovery_diagnostic(
             $progress,
             concat!("restore_owner_", stringify!($phase), "\n").as_bytes(),
@@ -33,7 +33,7 @@ macro_rules! recovery_checkpoint {
     }};
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn recovery_diagnostic(progress: RecoveryProgress, label: &'static [u8]) {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     bounded_recovery_diagnostic(progress.enabled(), &COUNT, label, |bytes| {
@@ -43,7 +43,7 @@ fn recovery_diagnostic(progress: RecoveryProgress, label: &'static [u8]) {
     });
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn bounded_recovery_diagnostic(
     enabled: bool,
     count: &std::sync::atomic::AtomicUsize,
@@ -67,7 +67,7 @@ fn bounded_recovery_diagnostic(
 #[path = "restore_recovery_manager_identity.rs"]
 mod recovery_manager_identity;
 use recovery_manager_identity::ManagerIdentity;
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 use recovery_manager_identity::RecoveryManagerRecord;
 #[path = "restore_recovery_cgroup.rs"]
 mod recovery_cgroup;
@@ -95,29 +95,29 @@ macro_rules! capture_step {
 #[derive(Clone, Copy)]
 enum SelfInvocation {
     Recovery,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     OldRecovery,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     ConsumerRecovery,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     ClosureCut,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     CompleteOnlyCut,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     HistorySyncedLoss,
     #[cfg(test)]
     Diagnostic,
 }
 
 /// Presentation only, never a query, custody or recovery admission selector.
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RecoveryProgress {
     DiagnosticCli,
     ConsumerSilent,
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl RecoveryProgress {
     pub(crate) fn enabled(self) -> bool {
         self == Self::DiagnosticCli
@@ -125,7 +125,7 @@ impl RecoveryProgress {
 }
 
 impl SelfInvocation {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn progress(self) -> RecoveryProgress {
         if matches!(
             self,
@@ -136,7 +136,7 @@ impl SelfInvocation {
             RecoveryProgress::ConsumerSilent
         }
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn lost_owner_recovery(self) -> bool {
         matches!(
             self,
@@ -151,15 +151,15 @@ impl SelfInvocation {
     fn validate(self, command: &[u8]) -> Result<()> {
         match self {
             Self::Recovery => recovery_self(command),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::OldRecovery => old_recovery_self(command),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::ConsumerRecovery => consumer_recovery_self(command),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::ClosureCut => closure_cut_self(command),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::CompleteOnlyCut => complete_only_cut_self(command),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::HistorySyncedLoss => history_synced_loss_self(command),
             #[cfg(test)]
             Self::Diagnostic => super::diagnostic::exact_self(&arguments(command)?),
@@ -498,7 +498,7 @@ fn recovery_self(command: &[u8]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn old_recovery_self(command: &[u8]) -> Result<()> {
     let args = arguments(command)?;
     if args.len() != 4 || args[1] != b"restore" {
@@ -518,7 +518,7 @@ fn old_recovery_self(command: &[u8]) -> Result<()> {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn consumer_recovery_self(command: &[u8]) -> Result<()> {
     let args = arguments(command)?;
     if args.len() != 2 || args[1] != b"tui" {
@@ -527,7 +527,7 @@ fn consumer_recovery_self(command: &[u8]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn closure_cut_self(command: &[u8]) -> Result<()> {
     let args = arguments(command)?;
     if args.len() != 4
@@ -549,7 +549,7 @@ fn closure_cut_self(command: &[u8]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn complete_only_cut_self(command: &[u8]) -> Result<()> {
     let args = arguments(command)?;
     if args.len() != 4
@@ -565,7 +565,7 @@ fn complete_only_cut_self(command: &[u8]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn history_synced_loss_self(command: &[u8]) -> Result<()> {
     let args = arguments(command)?;
     if args.len() != 4
@@ -1476,14 +1476,14 @@ impl OldRecoveryQueries {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 static RECOVERED_START_RESERVED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 const RECOVERED_START_TIMEOUT: Duration = Duration::from_secs(15);
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 fn reserve_recovered_start(slot: &std::sync::atomic::AtomicBool) -> Result<()> {
     slot.compare_exchange(
         false,
@@ -1495,7 +1495,7 @@ fn reserve_recovered_start(slot: &std::sync::atomic::AtomicBool) -> Result<()> {
     .map_err(|_| ())
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 #[derive(Default)]
 struct RecoveredStartLifetime {
     attempted: bool,
@@ -1503,7 +1503,7 @@ struct RecoveredStartLifetime {
     poisoned: bool,
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 impl RecoveredStartLifetime {
     fn begin(&mut self) -> Result<()> {
         if self.attempted || self.poisoned {
@@ -1527,14 +1527,14 @@ impl RecoveredStartLifetime {
 /// Separate availability action after the parent's positive consuming release.
 /// Neither Clone nor a general service helper. One reservation per process bounds
 /// leaked uncertain command custody, and no Drop signals, retries or waits.
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) struct RecoveredRuntimeStart {
     uid: u32,
     queries: Option<Box<OldRecoveryQueries>>,
     lifetime: RecoveredStartLifetime,
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl RecoveredRuntimeStart {
     pub(crate) fn reserve(uid: u32) -> Result<Self> {
         // Consume the global slot before path/tool acquisition. Never reset it,
@@ -1579,7 +1579,7 @@ impl RecoveredRuntimeStart {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl Drop for RecoveredRuntimeStart {
     fn drop(&mut self) {
         if self.lifetime.retain_on_drop()
@@ -1595,7 +1595,7 @@ impl Drop for RecoveredRuntimeStart {
 
 /// No singleton acquisition, socket read/retirement, journal or Start action.
 /// The coordinator keeps this in its original recovery custody on uncertainty.
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) struct OldRecoveryOwner {
     owner: Option<StoppedOwner>,
     queries: OldRecoveryQueries,
@@ -1606,7 +1606,7 @@ pub(crate) struct OldRecoveryOwner {
     invocation: SelfInvocation,
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl OldRecoveryOwner {
     pub(crate) fn prepare(uid: u32, socket: &Path) -> Result<Self> {
         Self::prepare_inner(uid, socket, SelfInvocation::OldRecovery)
@@ -1722,7 +1722,7 @@ impl OldRecoveryOwner {
     }
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 fn qualify_lost_owner(
     before: impl FnOnce() -> Result<()>,
     stop: impl FnOnce() -> Result<()>,
@@ -1795,7 +1795,7 @@ fn no_listener(bytes: &[u8], own: &[String; 2]) -> Result<()> {
 }
 
 pub(crate) struct StoppedOwner {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     progress: RecoveryProgress,
     root: File,
     root_identity: Metadata,
@@ -1833,13 +1833,13 @@ impl StoppedOwner {
         #[cfg(test)] retained_parent: Option<std::rc::Rc<retained_parent_prototype::LocalParent>>,
     ) -> Result<Self> {
         // The plain historical Abort build cannot enter development recovery.
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         let progress = invocation.progress();
-        #[cfg(not(any(test, feature = "t4-manager-actor-service")))]
+        #[cfg(not(any(test, feature = "private-pair")))]
         if old_queries.is_some() {
             return Err(());
         }
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if invocation.lost_owner_recovery() != old_queries.is_some() {
             return Err(());
         }
@@ -1888,9 +1888,9 @@ impl StoppedOwner {
         checkpoint!(ManagerRecord);
         recovery_checkpoint!(progress, CaptureManagerRecord);
         let manager = if old_queries.is_some() {
-            #[cfg(not(any(test, feature = "t4-manager-actor-service")))]
+            #[cfg(not(any(test, feature = "private-pair")))]
             return Err(());
-            #[cfg(any(test, feature = "t4-manager-actor-service"))]
+            #[cfg(any(test, feature = "private-pair"))]
             {
                 let record = RecoveryManagerRecord::parse(&reply, uid)?;
                 recovery_checkpoint!(progress, CaptureManagerIdentity);
@@ -1898,7 +1898,7 @@ impl StoppedOwner {
                     &root,
                     record,
                     &mut budget,
-                    #[cfg(feature = "t4-manager-actor-service")]
+                    #[cfg(feature = "private-pair")]
                     progress,
                 )?;
                 // The first observe_inner below brackets capture with the second
@@ -1939,7 +1939,7 @@ impl StoppedOwner {
         };
         budget.check()?;
         let observer = Self {
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             progress,
             root,
             root_identity,
@@ -1951,7 +1951,7 @@ impl StoppedOwner {
             listeners,
             refused: Cell::new(false),
         };
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if invocation.lost_owner_recovery() {
             // Original manager/namespace capture is inside already installed
             // recovery custody and after engine singleton exclusivity. This
@@ -2061,9 +2061,9 @@ impl StoppedOwner {
         checkpoint!(ManagerRecord);
         recovery_checkpoint!(self.progress, ObserveManagerRecord);
         let pid = if old.is_some() {
-            #[cfg(not(any(test, feature = "t4-manager-actor-service")))]
+            #[cfg(not(any(test, feature = "private-pair")))]
             return Err(());
-            #[cfg(any(test, feature = "t4-manager-actor-service"))]
+            #[cfg(any(test, feature = "private-pair"))]
             {
                 let record = RecoveryManagerRecord::parse(&reply, self.uid)?;
                 self.manager.recovery().ok_or(())?.matches_record(&record)?;
@@ -2167,7 +2167,7 @@ mod tests {
     use nix::sys::signal::Signal;
     use std::io::Write;
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn recovery_progress_is_gated_bounded_and_ignores_broken_output() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2187,7 +2187,7 @@ mod tests {
         assert_eq!(count.load(Ordering::Relaxed), 256);
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn consumer_recovery_progress_never_reaches_original_writer() {
         let count = std::sync::atomic::AtomicUsize::new(0);
@@ -2237,7 +2237,7 @@ mod tests {
         assert!(positive.retain_on_drop());
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn old_recovery_self_is_exact_and_abort_is_unchanged() {
         assert!(
@@ -2286,7 +2286,7 @@ mod tests {
         assert!(recovery_self(b"binary\0restore\0recover-old\0--confirm-rollback\0").is_err());
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn consumer_recovery_self_accepts_only_ordinary_tui_and_keeps_cli_guards() {
         let ordinary = b"/usr/bin/omavless\0tui\0";
@@ -2311,7 +2311,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn closure_cut_self_is_distinct_fixed_and_uses_full_lost_owner_custody() {
         let command = b"/usr/bin/omavless\0developer\0cut-new-complete-after-closure\0--confirm-private-closure-cut\0";
@@ -2344,7 +2344,7 @@ mod tests {
         ] { assert!(invocation.validate(wrong).is_err()); }
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn complete_only_cut_self_is_exact_distinct_and_keeps_lost_owner_custody() {
         let command = b"/usr/bin/omavless\0developer\0cut-new-complete-only-with-history\0--confirm-private-history-complete-only-cut\0";
@@ -2369,7 +2369,7 @@ mod tests {
         ] { assert!(invocation.validate(wrong).is_err()); }
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn history_synced_loss_self_is_exact_distinct_and_keeps_lost_owner_custody() {
         let command = b"/usr/bin/omavless\0developer\0lose-new-complete-at-history-synced\0--confirm-private-history-synced-process-loss\0";

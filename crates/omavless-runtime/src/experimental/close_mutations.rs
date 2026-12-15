@@ -138,7 +138,7 @@ impl MutationCoordinator {
         family: ExternalFamily,
     ) -> Result<ExternalAdmission, CoordinatorError> {
         let operation_id = OperationId::parse(operation_id)?;
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if self.pair_operations.known(&operation_id.0) {
             return Err(CoordinatorError::OperationConflict);
         }
@@ -175,7 +175,7 @@ impl MutationCoordinator {
         {
             return Err(CoordinatorError::Busy);
         }
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if self.pair_operations.unresolved() {
             return Err(CoordinatorError::Busy);
         }
@@ -227,7 +227,7 @@ impl MutationCoordinator {
                 {
                     return Err(CoordinatorError::Busy);
                 }
-                #[cfg(feature = "t4-manager-actor-service")]
+                #[cfg(feature = "private-pair")]
                 if self.pair_operations.unresolved() {
                     return Err(CoordinatorError::Busy);
                 }
@@ -348,7 +348,7 @@ impl MutationCoordinator {
                 if self.revision == MAX_REVISION {
                     return Err(CoordinatorError::RevisionExhausted);
                 }
-                #[cfg(feature = "t4-manager-actor-service")]
+                #[cfg(feature = "private-pair")]
                 if self.pair_operations.unresolved() {
                     return Err(CoordinatorError::Busy);
                 }

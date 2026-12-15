@@ -28,7 +28,7 @@ pub(crate) struct HeldExecution {
     boundary: Option<Boundary>,
     authenticated: Option<omavless_domain::private_backup::OpenedBackup>,
     prepared: Option<PreparedRestorePair>,
-    engine: crate::manager_actor_service::NativeEngine,
+    engine: crate::restore_engine::NativeEngine,
     fenced: bool,
     // Reserved BEFORE any lease/source acquisition. Owns the ONE moved lock,
     // never another Flock wrapper; the source holder/engine remains installed.
@@ -37,7 +37,7 @@ pub(crate) struct HeldExecution {
     available: Arc<AtomicBool>,
     scope: Arc<AtomicBool>,
     activated: bool,
-    intent_pause: Option<crate::manager_actor_service::NativeIntentPaused>,
+    intent_pause: Option<crate::restore_engine::NativeIntentPaused>,
     pause_revision: Option<crate::mutation::RetainedRestoreRevision>,
     pause_instance: Option<Option<String>>,
 }
@@ -48,7 +48,7 @@ impl HeldExecution {
             boundary: None,
             authenticated: None,
             prepared: None,
-            engine: crate::manager_actor_service::NativeEngine::reserve(),
+            engine: crate::restore_engine::NativeEngine::reserve(),
             fenced: false,
             ordinary_lock: Arc::new(OnceLock::new()),
             failed_lock: None,
@@ -202,7 +202,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         source: &Path,
         passphrase: &[u8],
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> Result<(), FirstError> {
         self.run_committed_publication_cut(
             source,
@@ -223,7 +223,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             source,
             passphrase,
             |step| {
-                if step == crate::manager_actor_service::NativeStep::DispositionComplete {
+                if step == crate::restore_engine::NativeStep::DispositionComplete {
                     reached = true;
                     Err(FirstError::StillFenced)
                 } else {
@@ -264,7 +264,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     ) -> Result<(), FirstError> {
         let mut reached = false;
         let (result, unwound) = self.run_committed_ticket_cut(source, passphrase, |step| {
-            if step == crate::manager_actor_service::NativeStep::DispositionTicket {
+            if step == crate::restore_engine::NativeStep::DispositionTicket {
                 reached = true;
                 Err(FirstError::StillFenced)
             } else {
@@ -300,7 +300,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         source: &Path,
         passphrase: &[u8],
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> (Result<FirstOutcome, FirstError>, bool) {
         self.run_committed_publication_cut(source, passphrase, cut, NativeMode::CutCommittedTicket)
     }
@@ -308,7 +308,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         source: &Path,
         passphrase: &[u8],
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
         mode: NativeMode,
     ) -> (Result<FirstOutcome, FirstError>, bool) {
         if !matches!(
@@ -348,7 +348,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         source: &Path,
         passphrase: &[u8],
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> Result<(), FirstError> {
         self.run_committed_ticket_cut(source, passphrase, cut)
             .0
@@ -388,7 +388,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             passphrase,
             || Ok(()),
             |step| {
-                if step == crate::manager_actor_service::NativeStep::RetirementComplete {
+                if step == crate::restore_engine::NativeStep::RetirementComplete {
                     reached = true;
                     Err(FirstError::StillFenced)
                 } else {
@@ -465,10 +465,10 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
                     (mode, step),
                     (
                         NativeMode::CutFirstRename,
-                        crate::manager_actor_service::NativeStep::Renamed(0)
+                        crate::restore_engine::NativeStep::Renamed(0)
                     ) | (
                         NativeMode::CutTerminal,
-                        crate::manager_actor_service::NativeStep::Terminal
+                        crate::restore_engine::NativeStep::Terminal
                     )
                 ) {
                     reached = true;
@@ -508,7 +508,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         source: &Path,
         passphrase: &[u8],
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> Result<(), FirstError> {
         self.execute_first_restore_mode(source, passphrase, || Ok(()), cut, NativeMode::PauseIntent)
             .map(|_| ())
@@ -562,7 +562,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         source: &Path,
         passphrase: &[u8],
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> Result<(), FirstError> {
         self.execute_first_restore_mode(
             source,
@@ -578,7 +578,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         source: &Path,
         passphrase: &[u8],
         acquired: impl FnMut() -> Result<(), FirstError>,
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> Result<FirstOutcome, FirstError> {
         self.execute_first_restore_mode(
             source,
@@ -593,7 +593,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         source: &Path,
         passphrase: &[u8],
         acquired: impl FnMut() -> Result<(), FirstError>,
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
         mode: NativeMode,
     ) -> Result<FirstOutcome, FirstError> {
         self.execute_first_restore_mode_bound(source, passphrase, acquired, cut, mode, None)
@@ -603,7 +603,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         source: &Path,
         passphrase: &[u8],
         mut acquired: impl FnMut() -> Result<(), FirstError>,
-        mut cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        mut cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
         mode: NativeMode,
         expected: Option<&[u8; 32]>,
     ) -> Result<FirstOutcome, FirstError> {
@@ -902,7 +902,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         }
         let mut reached = false;
         let result = self.abort_current_restore_intent_cut(&mut |step| {
-            if step == crate::manager_actor_service::NativeStep::RetirementComplete {
+            if step == crate::restore_engine::NativeStep::RetirementComplete {
                 reached = true;
                 Err(FirstError::StillFenced)
             } else {
@@ -957,7 +957,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     }
     pub(super) fn abort_current_restore_intent_cut(
         &mut self,
-        cut: &mut impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: &mut impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> Result<(), FirstError> {
         if !self.current_intent_paused() {
             return Err(FirstError::Admission);
@@ -1138,8 +1138,8 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             |step| {
                 if matches!(
                     (case, step),
-                    (1, crate::manager_actor_service::NativeStep::Intent)
-                        | (2, crate::manager_actor_service::NativeStep::Renamed(0))
+                    (1, crate::restore_engine::NativeStep::Intent)
+                        | (2, crate::restore_engine::NativeStep::Renamed(0))
                 ) {
                     reached.set(true);
                     return Err(FirstError::StillFenced);
@@ -1192,7 +1192,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         &mut self,
         source: &Path,
         passphrase: &[u8],
-        cut: impl FnMut(crate::manager_actor_service::NativeStep) -> Result<(), FirstError>,
+        cut: impl FnMut(crate::restore_engine::NativeStep) -> Result<(), FirstError>,
     ) -> Result<FirstOutcome, FirstError> {
         self.execute_first_restore_retained_gated(source, passphrase, || Ok(()), cut)
     }

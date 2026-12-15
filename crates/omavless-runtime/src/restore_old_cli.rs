@@ -297,6 +297,7 @@ fn recover(input: impl Read, choice: Choice) -> Result<(), Error> {
 
 /// Exactly one consumer Confirm. The retained preview is comparison DATA;
 /// the fresh engine reauthenticates ciphertext and graph under its OWN lease.
+#[cfg(feature = "tui")]
 pub(crate) fn recover_previewed(
     archive: &str,
     passphrase: &str,

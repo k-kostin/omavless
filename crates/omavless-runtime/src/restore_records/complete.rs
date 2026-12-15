@@ -45,7 +45,7 @@ impl CompleteRecord {
         self.ticket.encode() == ticket.encode()
     }
     /// Canonical nested comparison DATA only; never admission/publication proof.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn ticket_data(&self) -> &Ticket {
         &self.ticket
     }

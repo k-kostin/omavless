@@ -1253,7 +1253,7 @@ mod tests {
     #[test]
     fn exact_4096_row_capacity_has_no_skip_or_active_limit_change() {
         assert_eq!(MAX_ROWS * 2 + CANDIDATE_FIXED + SCRATCH, CANDIDATE_NOFILE);
-        assert_eq!(crate::manager_actor_service::ACTOR_NOFILE, 64);
+        assert_eq!(crate::restore_engine::ACTOR_NOFILE, 64);
         let pids: Vec<u32> = (1..=MAX_ROWS as u32).collect();
         let drops = Rc::new(Cell::new(0));
         let mut owner = Owner::reserve(&pids, CANDIDATE_FIXED, CANDIDATE_NOFILE).unwrap();

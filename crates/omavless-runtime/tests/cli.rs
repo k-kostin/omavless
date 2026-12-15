@@ -69,7 +69,10 @@ fn product_restore_cli_rejects_developer_even_after_option_like_prefixes() {
     fs::remove_dir(base).unwrap();
 }
 
-#[cfg(feature = "product-private-restore")]
+#[cfg(all(
+    feature = "product-private-restore",
+    feature = "t4-manager-actor-service"
+))]
 #[test]
 fn product_restore_cli_standalone_actor_refuses_before_scenario_dispatch() {
     // Keep the subprocess under the actor's independent non-root refusal

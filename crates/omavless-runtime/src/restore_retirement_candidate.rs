@@ -66,7 +66,7 @@ impl RetirementReceipt {
     /// Data encoding for an already bound retained terminal/pair. This does
     /// not mint durability, a creation token, cleanup or startup authority.
     /// The private held engine must separately prove all original bindings.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn from_retained_terminal(
         terminal: &DecisionRecord,
         members: [&[u8]; 4],
@@ -76,7 +76,7 @@ impl RetirementReceipt {
 
     /// Encoding only for the retained engine's distinct NEW/Committed path.
     /// This accepts no Intent/Aborted terminal and grants no cleanup authority.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn from_retained_committed(
         terminal: &DecisionRecord,
         members: [&[u8]; 4],
@@ -84,7 +84,7 @@ impl RetirementReceipt {
         Self::from_retained_choice(terminal, members, DecisionPhase::Committed, 2)
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn from_retained_choice(
         terminal: &DecisionRecord,
         members: [&[u8]; 4],
@@ -268,7 +268,7 @@ impl RetirementReceipt {
     }
 }
 
-#[cfg(all(test, feature = "t4-manager-actor-service"))]
+#[cfg(all(test, feature = "private-pair"))]
 #[test]
 fn retained_terminal_encodings_keep_committed_new_distinct_from_aborted_old() {
     use crate::restore_decision_candidate::TerminalChoice;

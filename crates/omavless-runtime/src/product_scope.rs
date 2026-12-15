@@ -11,13 +11,14 @@ pub const fn restore_enabled() -> bool {
 }
 
 pub const fn developer_operations_enabled() -> bool {
-    !cfg!(any(
-        feature = "product-private-backup",
-        feature = "product-private-restore"
-    ))
+    (!cfg!(feature = "private-pair") || cfg!(feature = "t4-manager-actor-service"))
+        && !cfg!(any(
+            feature = "product-private-backup",
+            feature = "product-private-restore"
+        ))
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 pub(crate) fn method_disabled(method: &str) -> bool {
     (!developer_operations_enabled() && method.starts_with("developer."))
         || backup_only()
@@ -223,6 +224,7 @@ mod tests {
             )
             .is_err()
         );
+        #[cfg(feature = "t4-manager-actor-service")]
         for entry in [
             crate::manager_actor_service::actor_entry,
             crate::manager_actor_service::actor_canonical_entry,

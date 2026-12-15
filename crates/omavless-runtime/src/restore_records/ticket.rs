@@ -80,7 +80,7 @@ impl Ticket {
     }
 
     /// Canonical nested comparison DATA, not a descriptor or former authority.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn closure_data(&self) -> &ClosureRecord {
         &self.closure
     }

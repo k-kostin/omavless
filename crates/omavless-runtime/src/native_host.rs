@@ -670,7 +670,7 @@ impl ObservationOnlyNativeHost {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl NativeLifecycleHost {
     pub(crate) fn new_retained_completion(
         paths: NativeHostPaths,

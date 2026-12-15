@@ -160,7 +160,7 @@ pub(crate) fn open_existing(
 
 /// Authenticated private DATA from the SAME guarded ciphertext read. The
 /// digest is neither a file reservation nor a lease/restore capability.
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) fn open_existing_with_digest(
     source: &Path,
     uid: u32,
@@ -558,7 +558,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn preview_digest_binds_ciphertext_not_only_authenticated_counts_or_pair() {
         use sha2::{Digest, Sha256};

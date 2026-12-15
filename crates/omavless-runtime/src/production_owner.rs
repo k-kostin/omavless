@@ -42,7 +42,7 @@ mod final_restore_review;
 #[path = "restore_first_abort_owner.rs"]
 mod first_abort;
 
-#[cfg(all(test, feature = "t4-manager-actor-service"))]
+#[cfg(all(test, feature = "private-pair"))]
 #[path = "native_retained_vm_tests.rs"]
 mod native_retained_vm_tests;
 
@@ -144,10 +144,10 @@ pub struct ProductionNativeOwner<H = NativeLifecycleHost> {
     startup: ConnectionTransactionOutcome,
     ownership: ProductionOwnership,
     login_ready: bool,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     current_origin: Option<CurrentRestoreOrigin>,
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 struct CurrentRestoreOrigin {
     generation: u64,
 }
@@ -180,14 +180,14 @@ enum ProductionOwnership {
     },
     Stale,
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) enum NativeCompletedRead {
     Status,
     Store,
 }
 
 impl<H: LifecycleHost> ProductionNativeOwner<H> {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn normal_private_preview(
         &mut self,
         request: &crate::private_pair_api::PreviewRequest,
@@ -223,7 +223,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
         }
         Ok(result)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn normal_previewed_restore(
         &mut self,
         request: &crate::private_pair_api::PreviewedRestoreRequest,
@@ -266,17 +266,17 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .map(|r| (r, false))
             .map_err(|e| e.stable_code())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn normal_private_pair_available(&self) -> bool {
         self.has_current_private_pair_owner() && !self.coordinator.retained_restore_busy()
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn has_current_private_pair_owner(&self) -> bool {
         self.current_origin.as_ref().is_some_and(|origin| matches!(self.ownership,
             ProductionOwnership::Committed { rust_generation, .. } if rust_generation == origin.generation))
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn normal_private_pair(
         &mut self,
         request: &crate::private_pair_api::Request,
@@ -324,11 +324,11 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .map(|result| (result, false))
             .map_err(|e| e.stable_code())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn refuse_unpublished_intent_pause(&mut self, revision: u64) -> bool {
         self.coordinator.refuse_unpublished_intent_pause(revision)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_pause(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -338,7 +338,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .pause_current_restore_intent(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_first_rename_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -348,7 +348,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_first_rename(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_terminal_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -358,7 +358,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_terminal(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_committed_retirement_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -368,7 +368,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_committed_retirement(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_committed_ticket_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -378,7 +378,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_committed_ticket(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_committed_complete_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -388,7 +388,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_committed_complete(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_abort(
         &mut self,
         request: &crate::developer_current_restore::AbortRequest,
@@ -412,7 +412,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .abort_current_restore_intent()
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_abort_retirement_cut(
         &mut self,
         request: &crate::developer_current_restore::AbortRequest,
@@ -434,7 +434,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .abort_current_after_retirement_cut()
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_restore(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -444,7 +444,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .execute_first_restore_completed(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn developer_current_backup(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -454,7 +454,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .create_backup_candidate(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn require_developer_current(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -474,7 +474,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
         }
         Ok(())
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn activate_native_ordinary_lease(&mut self) -> Result<(), ProductionOwnerError> {
         if !matches!(self.ownership, ProductionOwnership::Committed { .. }) {
             return Err(ProductionOwnerError::ManualRecoveryRequired);
@@ -483,7 +483,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .activate_native_ordinary_lease()
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn dispatch_native_completed_onboarding(
         &mut self,
         request: &serde_json::Value,
@@ -497,7 +497,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     }
     /// Explicit inactive developer dispatch: concrete SAME-holder rechecks,
     /// actual owner status/list accessors, no network/mutation/listener grant.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn dispatch_native_completed_read(
         &mut self,
         request: NativeCompletedRead,
@@ -520,7 +520,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)?;
         Ok(result)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn install_native_completion(
         &mut self,
         origin: crate::native_coordinator::NativeSteadyCompletion,
@@ -787,7 +787,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             coordinator,
             startup,
             login_ready: false,
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             current_origin: None,
             ownership: ProductionOwnership::Committed {
                 rust_generation: marker.generation(),
@@ -886,7 +886,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             coordinator,
             startup,
             login_ready: false,
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             current_origin: None,
             ownership: ProductionOwnership::Candidate(bootstrap),
         })
@@ -918,7 +918,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
         self.login_ready = ready;
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn desired(&self) -> Result<crate::desired::DesiredState, ProductionOwnerError> {
         self.coordinator
             .desired()
@@ -944,7 +944,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     }
     /// Feature-only SAME-held completion consumer. Installed before startup
     /// reconciliation; errors retain the stale owner rather than dropping it.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn initialize_native_completed_installed(
         installed: &mut Option<Self>,
@@ -984,7 +984,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             },
             ownership: ProductionOwnership::Stale,
             login_ready: false,
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             current_origin: None,
         });
         let owner = installed
@@ -1008,7 +1008,7 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
         Ok(())
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn transfer_native_completion(
         &mut self,
         source: &crate::native_coordinator::NativeSteadyCompletion,
@@ -1344,7 +1344,7 @@ impl ProductionNativeOwner<NativeLifecycleHost> {
                 origin_preparing_generation: None,
             },
             login_ready: false,
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             current_origin: None,
         }
     }
@@ -1459,7 +1459,7 @@ impl ProductionNativeOwner<NativeLifecycleHost> {
             Self::initialize_locked(host, desired_paths, &store_path, cutover_paths, uid, lock)
                 .map_err(|error| error.with_proven_managed_stop_fence(proven_fence))?;
         owner.login_ready = crate::login_activation::startup_configuration_available();
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         {
             owner.current_origin = Some(CurrentRestoreOrigin {
                 generation: marker.generation(),
@@ -2281,14 +2281,14 @@ mod tests {
         assert_eq!(owner.transition(), Some("cutoverPreparing"));
         assert!(!owner.rust_ownership_available());
         assert_eq!(owner.coordinator.host().calls, 1);
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert!(!owner.normal_private_pair_available());
 
         fixture.write_marker(OwnershipPhase::Rust, 2);
         assert!(owner.rust_ownership_available());
         assert_eq!(owner.preparing_generation(), None);
         assert_eq!(owner.transition(), None);
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert_eq!(
             owner.normal_private_pair_available(),
             crate::product_scope::backup_only()
@@ -2315,12 +2315,12 @@ mod tests {
 
         fixture.write_marker(OwnershipPhase::Legacy, 2);
         assert!(!owner.rust_ownership_available());
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert!(!owner.normal_private_pair_available());
         assert_eq!(owner.transition(), Some("staleCandidate"));
         fixture.write_marker(OwnershipPhase::Rust, 2);
         assert!(!owner.rust_ownership_available());
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert!(!owner.normal_private_pair_available());
     }
 
@@ -2340,11 +2340,11 @@ mod tests {
         let lock = MigrationLock::acquire(&fixture.cutover, fixture.uid).unwrap();
         assert!(!owner.rust_ownership_available());
         assert_eq!(owner.transition(), Some("cutoverPreparing"));
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert!(!owner.normal_private_pair_available());
         drop(lock);
         assert!(owner.rust_ownership_available());
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert_eq!(
             owner.normal_private_pair_available(),
             crate::product_scope::backup_only()
@@ -2362,11 +2362,11 @@ mod tests {
         .unwrap();
         stale_fixture.write_marker(OwnershipPhase::Rust, 3);
         assert!(!stale.rust_ownership_available());
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert!(!stale.normal_private_pair_available());
         stale_fixture.write_marker(OwnershipPhase::Rust, 2);
         assert!(!stale.rust_ownership_available());
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         assert!(!stale.normal_private_pair_available());
     }
 }

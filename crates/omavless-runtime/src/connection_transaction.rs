@@ -187,7 +187,7 @@ pub(crate) enum Completion {
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum MigrationLease {
     Owned(MigrationLock),
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     Original(crate::native_coordinator::NativeMigrationBorrow),
 }
 impl std::ops::Deref for MigrationLease {
@@ -195,7 +195,7 @@ impl std::ops::Deref for MigrationLease {
     fn deref(&self) -> &MigrationLock {
         match self {
             Self::Owned(lock) => lock,
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::Original(lock) => lock,
         }
     }
@@ -208,7 +208,7 @@ pub(crate) struct ConnectionTransactionState<H> {
     uid: u32,
     blocked: bool,
     connection_blocked: bool,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     native_original_lease: Option<crate::native_coordinator::NativeOrdinaryLease>,
 }
 
@@ -228,7 +228,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             uid,
             blocked: false,
             connection_blocked: false,
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             native_original_lease: None,
         }
     }
@@ -302,7 +302,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
     }
 
     pub(crate) fn acquire_lock(&self) -> Result<MigrationLease, ConnectionTransactionError> {
-        #[cfg(feature = "t4-manager-actor-service")]
+        #[cfg(feature = "private-pair")]
         if let Some(original) = &self.native_original_lease {
             return original
                 .borrow(&self.cutover_paths, self.uid)
@@ -320,7 +320,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
             .map(MigrationLease::Owned)
             .map_err(lock_error)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn install_original_lease(
         &mut self,
         original: crate::native_coordinator::NativeOrdinaryLease,
@@ -344,7 +344,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
         }
         result
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn matches_committed_restore(
         &self,
         original: &std::sync::Arc<std::sync::Mutex<crate::native_coordinator::HeldExecution>>,
@@ -355,7 +355,7 @@ impl<H: LifecycleHost> ConnectionTransactionState<H> {
         })
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn original_lease_vacant(&self) -> bool {
         self.native_original_lease.is_none()
     }

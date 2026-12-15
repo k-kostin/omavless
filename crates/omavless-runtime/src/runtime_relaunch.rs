@@ -44,18 +44,18 @@ fn execute(host: &mut impl Host) -> Result<()> {
 }
 /// Recovery may start an already admitted ordinary Off runtime, never create a
 /// login receipt, enable startup or take the PrepareLogin branch.
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) fn start_recovered_off() -> Result<()> {
     let mut installed = RecoveredInstalled {
         normal: Installed { apply: true },
     };
     execute_recovered_off(&mut installed)
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 struct RecoveredInstalled {
     normal: Installed,
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl Host for RecoveredInstalled {
     fn admit(&mut self) -> Result<Admission> {
         self.normal.admit()
@@ -74,7 +74,7 @@ impl Host for RecoveredInstalled {
         self.normal.verify_ready()
     }
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 fn execute_recovered_off(host: &mut impl Host) -> Result<()> {
     if host.admit()? != Admission::Current {
         return Err(Refused);
@@ -580,7 +580,7 @@ mod tests {
             Ok(())
         }
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     #[test]
     fn recovered_off_start_never_prepares_login_or_retries_uncertain_start() {
         for admission in [Ok(Admission::PrepareLogin), Err(Refused)] {

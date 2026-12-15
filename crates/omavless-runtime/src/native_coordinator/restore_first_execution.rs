@@ -14,40 +14,40 @@ use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[path = "restore_retained_execution.rs"]
 mod retained;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use retained::{HeldExecution, HeldExecutionSlot};
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[path = "restore_native_recovery.rs"]
 mod native_recovery;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use native_recovery::FreshRecovery;
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) use native_recovery::{
     NativeCompletedOff, NativeLeaseError, NativeMigrationBorrow, NativeMutationLease,
     NativeOrdinaryLease, NativeRecoveryOrigin, NativeSteadyCompletion,
 };
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) struct NativeSessionOrigin<'a, H> {
     session: Session<'a, H>,
 }
 /// Nonescaping, consumed by this SAME call's scheduler completion. The private
 /// engine view is the issuer; the address is equality-only Rust object identity,
 /// never dereferenced, serialized, process authority or a caller grant.
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) struct NativeCommittedDisposition {
     owner: *const crate::mutation::MutationCoordinator,
     revision: u64,
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 pub(crate) struct NativeAbortedDisposition {
     owner: *const crate::mutation::MutationCoordinator,
     revision: u64,
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl NativeAbortedDisposition {
     pub(crate) fn matches(
         &self,
@@ -57,7 +57,7 @@ impl NativeAbortedDisposition {
         std::ptr::eq(self.owner, owner) && self.revision == revision
     }
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl NativeCommittedDisposition {
     pub(crate) fn matches(
         &self,
@@ -67,11 +67,11 @@ impl NativeCommittedDisposition {
         std::ptr::eq(self.owner, owner) && self.revision == revision
     }
 }
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl<H: LifecycleHost> NativeSessionOrigin<'_, H> {
     pub(crate) fn aborted_disposition(
         &self,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
     ) -> Result<NativeAbortedDisposition, FirstError> {
         if !view.session_aborted_disposed() {
             return Err(FirstError::StillFenced);
@@ -83,7 +83,7 @@ impl<H: LifecycleHost> NativeSessionOrigin<'_, H> {
     }
     pub(crate) fn committed_disposition(
         &self,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
     ) -> Result<NativeCommittedDisposition, FirstError> {
         if !view.session_committed_disposed() {
             return Err(FirstError::StillFenced);
@@ -104,7 +104,7 @@ impl<H: LifecycleHost> NativeSessionOrigin<'_, H> {
     }
     pub(crate) fn committed_desired_bytes(
         &self,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
     ) -> Result<zeroize::Zeroizing<Vec<u8>>, FirstError> {
         if !view.session_committed() {
             return Err(FirstError::Admission);
@@ -175,7 +175,7 @@ impl<H: LifecycleHost> NativeSessionOrigin<'_, H> {
     }
     pub(crate) fn check(
         &mut self,
-        view: crate::manager_actor_service::NativeStageView<'_>,
+        view: crate::restore_engine::NativeStageView<'_>,
     ) -> Result<(), FirstError> {
         if self
             .session
@@ -208,16 +208,16 @@ impl<H: LifecycleHost> NativeSessionOrigin<'_, H> {
 #[derive(Debug, PartialEq, Eq)]
 enum FirstOutcome {
     CommittedStillFenced,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     CompletedOrdinary,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     IntentPaused,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FirstError {
     Prepare,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     CiphertextMismatch,
     Admission,
     /// Effects may have occurred; no automatic recovery or retry.
@@ -267,14 +267,14 @@ struct Boundary {
     directories: Vec<(PathBuf, File, Metadata)>,
     members: Vec<PinnedMember>,
     live: Vec<PinnedMember>,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     capture_prefix: Vec<File>,
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     probe: std::cell::RefCell<Option<File>>,
 }
 
 impl Boundary {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn reserve_installed() -> Result<Self, FirstError> {
         let mut boundary = Self {
             directories: Vec::new(),
@@ -341,9 +341,9 @@ impl Boundary {
             directories: Vec::new(),
             members: Vec::new(),
             live: Vec::new(),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             capture_prefix: Vec::new(),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             probe: std::cell::RefCell::new(None),
         };
         for path in [config, &paths.state_directory, &paths.runtime_base] {
@@ -372,7 +372,7 @@ impl Boundary {
         Ok(this)
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn capture_installed<H: LifecycleHost>(
         owner: &OfflineNativeCoordinator<H>,
         installed: &mut Option<Self>,
@@ -396,7 +396,7 @@ impl Boundary {
         )
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn capture_native_paths(
         paths: &crate::cutover::CutoverPaths,
         store: &Path,
@@ -491,7 +491,7 @@ impl Boundary {
         Ok(())
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn native_recheck(&self, uid: u32, live: bool) -> Result<(), FirstError> {
         use nix::fcntl::AtFlags;
         use nix::sys::stat::fstatat;

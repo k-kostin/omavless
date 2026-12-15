@@ -7,7 +7,7 @@ pub(super) const FRAME_BYTES: usize = 64;
 const MAGIC: &[u8; 8] = b"OVT4SV01";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Challenge,
     Ready,
     ObserveManager,

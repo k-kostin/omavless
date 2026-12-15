@@ -7,18 +7,10 @@
 
 #[path = "manager_actor_protocol.rs"]
 mod protocol;
-#[path = "manager_actor_io.rs"]
-mod retained_io;
-#[path = "manager_actor_stage.rs"]
-mod stage;
 #[path = "manager_actor_transfer.rs"]
 mod transfer;
-pub(crate) use stage::NativeStep;
-pub(crate) use stage::{NativeEngine, NativeIntentPaused, NativeStageView};
-pub(crate) const NATIVE_RETAINED_ROLE_CEILING: usize =
-    retained_io::IO_SLOTS + stage::NATIVE_HISTORY_SLOTS + 3 + 3 + 2 + 1 + 1 + 2;
-#[cfg(test)]
-pub(crate) const NATIVE_VM_LOWER_SLOTS: usize = retained_io::IO_SLOTS;
+pub use crate::restore_engine::Unavailable;
+use crate::restore_engine::{ACTOR_NOFILE, stage, tick};
 pub(crate) const CANONICAL_STAGE_ORIGIN_FENCES: usize = stage::ORIGIN_FENCES;
 pub(crate) const CANONICAL_COMMIT_ORIGIN_FENCES: usize = stage::COMMIT_ORIGIN_FENCES;
 pub(crate) const CANONICAL_INSPECT_ORIGIN_FENCES: usize = stage::INSPECT_ORIGIN_FENCES;
@@ -32,7 +24,8 @@ use nix::sys::resource::{Resource, getrlimit, setrlimit};
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use nix::sys::stat::Mode;
 use nix::unistd::{getgid, getppid, getuid};
-use protocol::{Context, FRAME_BYTES, Frame, Kind, Phase};
+pub(crate) use protocol::Kind;
+use protocol::{Context, FRAME_BYTES, Frame, Phase};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use sha2::Digest;
@@ -49,19 +42,8 @@ use std::time::{Duration, Instant};
 const EPOCH: &str = "/run/omavless-t4-actor-development";
 const SENTINEL: &str = "/run/omavless-t4-actor-development/reserved";
 const CHANNEL: &str = "/run/omavless-t4-actor-development/channel";
-pub(crate) const ACTOR_NOFILE: u64 = 64;
+
 const WHOLE_SECONDS: u64 = 15;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unavailable;
-
-fn tick(until: Instant) -> Result<(), Unavailable> {
-    if Instant::now() < until {
-        Ok(())
-    } else {
-        Err(Unavailable)
-    }
-}
 
 fn emit(label: &'static [u8], until: Instant) -> Result<(), Unavailable> {
     tick(until)?;
@@ -71,7 +53,7 @@ fn emit(label: &'static [u8], until: Instant) -> Result<(), Unavailable> {
     tick(until)
 }
 
-fn emit_actor(label: &'static [u8], until: Instant) -> Result<(), Unavailable> {
+pub(crate) fn emit_actor(label: &'static [u8], until: Instant) -> Result<(), Unavailable> {
     tick(until)?;
     let mut output = std::io::stderr().lock();
     output.write_all(label).map_err(|_| Unavailable)?;

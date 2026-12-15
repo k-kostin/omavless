@@ -992,7 +992,7 @@ fn traffic_statistics_blocked_writer_does_not_delay_real_socket_disconnect() {
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn normal_pair_promoted_candidate_has_selected_product_capabilities_without_restart() {
     let home = std::env::var_os("HOME").unwrap();
@@ -1366,7 +1366,7 @@ fn product_scope_real_wire_refuses_all_restore_and_special_pause_without_effects
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn normal_pair_real_handler_refuses_false_factory_foreign_busy_and_invalid_frames() {
     let base = temporary_base("normal-pair-rpc");
@@ -1485,7 +1485,7 @@ fn normal_pair_real_handler_refuses_false_factory_foreign_busy_and_invalid_frame
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn developer_current_typed_preflight_is_the_only_no_effect_error() {
     use production_owner::ProductionOwnerError;
@@ -1506,7 +1506,7 @@ fn developer_current_typed_preflight_is_the_only_no_effect_error() {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn developer_current_restore_rpc_false_factory_stale_busy_and_frame_controls_have_no_effect() {
     let base = temporary_base("current-restore-rpc");
@@ -1691,7 +1691,7 @@ fn developer_current_restore_rpc_false_factory_stale_busy_and_frame_controls_hav
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(not(feature = "t4-manager-actor-service"))]
+#[cfg(not(feature = "private-pair"))]
 #[test]
 fn developer_current_restore_is_absent_in_default_dispatch() {
     let base = temporary_base("no-current-restore");
@@ -1968,10 +1968,7 @@ fn default_build_has_no_developer_close_socket_method_or_capability() {
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(all(
-    feature = "product-image-witness",
-    feature = "t4-manager-actor-service"
-))]
+#[cfg(all(feature = "product-image-witness", feature = "private-pair"))]
 #[test]
 fn beta098_combined_features_do_not_create_restore_or_close_authority() {
     let base = temporary_base("beta098-authority");
@@ -2043,10 +2040,7 @@ fn beta098_combined_features_do_not_create_restore_or_close_authority() {
     fs::remove_dir_all(base).unwrap();
 }
 
-#[cfg(all(
-    feature = "product-image-witness",
-    feature = "t4-manager-actor-service"
-))]
+#[cfg(all(feature = "product-image-witness", feature = "private-pair"))]
 #[test]
 fn beta098_unknown_pair_blocks_close_and_quit_without_host_effects() {
     let base = temporary_base("beta098-pair-block");

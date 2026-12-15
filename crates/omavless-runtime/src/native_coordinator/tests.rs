@@ -699,7 +699,7 @@ fn inactive_restore_preview_separates_backup_authentication_from_owner_readiness
     fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn normal_preview_readonly_capacity_and_full_desired_drift_checks() {
     use crate::private_pair_api::{Action, Request};
@@ -793,7 +793,7 @@ fn normal_preview_readonly_capacity_and_full_desired_drift_checks() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn normal_preview_pending_running_and_unknown_refuse_before_source_open() {
     for selected in ["pending", "running", "unknown", "connected", "queued"] {
@@ -1713,7 +1713,7 @@ fn inactive_native_backup_composes_sealed_snapshot_and_exclusive_publication() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn normal_pair_actual_input_denials_allow_a_later_distinct_backup() {
     use crate::private_pair_api::{Action, Request};
@@ -1821,7 +1821,7 @@ fn normal_pair_actual_input_denials_allow_a_later_distinct_backup() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn normal_pair_unknown_error_taxonomy_stays_sticky() {
     use crate::backup_destination_candidate::PublishError;
