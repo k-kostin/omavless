@@ -64,6 +64,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub mod auxiliary_core;
 mod batch_scheduler;
+#[cfg(any(test, feature = "developer-conditional-close"))]
 #[allow(dead_code)]
 mod conditional_close_candidate;
 mod connect_cancellation;

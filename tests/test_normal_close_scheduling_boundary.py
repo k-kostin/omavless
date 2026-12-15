@@ -9,6 +9,27 @@ SRC = ROOT / "crates/omavless-runtime/src"
 
 
 class NormalSchedulingBoundary(unittest.TestCase):
+    def test_close_workspace_and_its_storage_require_explicit_build_support(self):
+        # Rust unit tests also enable the workspace. Check the non-test boundary
+        # here so a new unconditional field cannot silently restore its cost.
+        guard = '#[cfg(any(test, feature = "developer-conditional-close"))]'
+        declarations = {
+            'lib.rs': ['mod conditional_close_candidate;'],
+            'core.rs': ['conditional_lifetime: Option<'],
+            'mutation.rs': ['external_closes: Vec<', 'include!("experimental/close_mutations.rs");'],
+            'native_coordinator.rs': ['pub(crate) mod connection_close;',
+                                      'connection_close: connection_close::CloseState,'],
+            'native_host.rs': ['pub struct CloseObservation {', 'fn capture_original_close('],
+        }
+        for file, items in declarations.items():
+            source = (SRC / file).read_text()
+            for item in items:
+                with self.subTest(file=file, item=item):
+                    self.assertEqual(source.count(item), 1)
+                    self.assertRegex(source, re.escape(guard) +
+                                     r'\s*(?:#\[(?:allow\(dead_code\)|doc\(hidden\))\]\s*)?' +
+                                     re.escape(item))
+
     def assert_snapshot_dispatch_path(self, dispatch):
         marker = 'let snapshot_reply = |revision, mut result: Value| {'
         self.assertEqual(dispatch.count(marker), 1)
