@@ -624,7 +624,7 @@ mod tests {
         // This is the actual final wrapper called by dispatch, not merely the
         // internal retained-row DTO (which deliberately lacks instanceId).
         let expected: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/t3_snapshot_server_wire.json"
+            "../../../../tests/fixtures/t3_snapshot_server_wire.json"
         ))
         .unwrap();
         let mut retained = expected["result"].clone();

@@ -32,14 +32,14 @@ class NormalSchedulingBoundary(unittest.TestCase):
                         'row.target.target.token == selected.target.token','row.display == selected.display',
                         'Arc::ptr_eq(&row.target.session_identity, &self.identity)'):
             self.assertIn(literal,selection)
-        server=(SRC/'developer_connection_close.rs').read_text()
+        server=(SRC/'experimental/developer_connection_close.rs').read_text()
         self.assertIn('(*task).observe()',server)
         self.assertIn('(*discovery).observe_preview()',server)
         host=(SRC/'native_host.rs').read_text()
         self.assertRegex(host,r'#\[cfg\(all\(test, feature = "product-image-witness"\)\)\]\s*pub\(crate\) fn install_product_preview_fixture_for_test')
     def test_snapshot_wire_fixture_covers_actual_final_dispatch_wrapper(self):
         import json
-        source = (SRC / 'developer_connection_close.rs').read_text()
+        source = (SRC / 'experimental/developer_connection_close.rs').read_text()
         dispatch = source.split('pub(super) fn dispatch_developer_close(', 1)[1].split('#[cfg(test)]', 1)[0]
         self.assert_snapshot_dispatch_path(dispatch)
         wrapper = source.split('fn snapshot_success_response(', 1)[1].split('impl<H:', 1)[0]
@@ -55,7 +55,7 @@ class NormalSchedulingBoundary(unittest.TestCase):
         self.assertEqual(fixture['result']['instanceId'], 'same-original')
 
     def test_snapshot_dispatch_guard_detects_encoder_bypass_and_identity_substitution(self):
-        source = (SRC / 'developer_connection_close.rs').read_text()
+        source = (SRC / 'experimental/developer_connection_close.rs').read_text()
         dispatch = source.split('pub(super) fn dispatch_developer_close(', 1)[1].split('#[cfg(test)]', 1)[0]
         self.assert_snapshot_dispatch_path(dispatch)
         for before, after in (
@@ -138,7 +138,7 @@ class NormalSchedulingBoundary(unittest.TestCase):
         self.assertLess(complete.index("Instant::now() < deadline"), complete.index("retiring = None"))
         self.assertNotIn(".finish(", admit)
         self.assertNotIn(".retire(", admit)
-        server = (SRC / "developer_connection_close.rs").read_text()
+        server = (SRC / "experimental/developer_connection_close.rs").read_text()
         server = server.split("pub(super) fn dispatch_developer_close(", 1)[1]
         task = server.split("Admission::Retire(task) =>", 1)[1].split("Admission::Respond(_)", 1)[0]
         self.assertLess(task.index("(*task).retire()"), task.index("self.dispatcher.try_lock()"))
