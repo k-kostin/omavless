@@ -294,6 +294,7 @@ impl MutationCoordinator {
         Ok(())
     }
     #[cfg(feature = "private-pair")]
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     pub(crate) fn finish_retained_abort(
         &mut self,
         revision: RetainedRestoreRevision,

@@ -33,10 +33,15 @@ pub use probe::{NativeSubscriptionProbe, ProbeCancellation};
 pub use provider::{NativeProviderRefresh, ProviderRefreshAdmission, ProviderRefreshSnapshot};
 #[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::FreshRecovery;
+#[cfg(all(
+    feature = "private-pair",
+    any(test, feature = "t4-manager-actor-service")
+))]
+pub(crate) use restore_candidate::NativeAbortedDisposition;
+#[cfg(feature = "private-pair")]
+pub(crate) use restore_candidate::NativeCommittedDisposition;
 #[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::NativeSessionOrigin;
-#[cfg(feature = "private-pair")]
-pub(crate) use restore_candidate::{NativeAbortedDisposition, NativeCommittedDisposition};
 #[cfg(feature = "private-pair")]
 pub(crate) use restore_candidate::{NativeCompletedOff, NativeRecoveryOrigin};
 #[cfg(feature = "private-pair")]

@@ -20,12 +20,17 @@ mod first_execution;
 pub(crate) use first_execution::FirstError as NativeFirstError;
 #[cfg(feature = "private-pair")]
 pub(crate) use first_execution::FreshRecovery;
+#[cfg(all(
+    feature = "private-pair",
+    any(test, feature = "t4-manager-actor-service")
+))]
+pub(crate) use first_execution::NativeAbortedDisposition;
+#[cfg(feature = "private-pair")]
+pub(crate) use first_execution::NativeCommittedDisposition;
 #[cfg(feature = "private-pair")]
 pub(crate) use first_execution::NativeSessionOrigin;
 #[cfg(feature = "private-pair")]
 pub(crate) use first_execution::{HeldExecution, HeldExecutionSlot};
-#[cfg(feature = "private-pair")]
-pub(crate) use first_execution::{NativeAbortedDisposition, NativeCommittedDisposition};
 #[cfg(feature = "private-pair")]
 pub(crate) use first_execution::{
     NativeCompletedOff, NativeLeaseError, NativeMigrationBorrow, NativeMutationLease,

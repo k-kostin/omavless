@@ -181,6 +181,7 @@ run_check test-t4-restore cargo test "${crypto_test_profile[@]}" --locked -p oma
 run_check test-product-scope cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-backup --lib product_scope
 # Exercise the exact 0.9.9 package features, not only the image-witness union.
 run_check test-product-restore-scope cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib product_scope
+run_check test-product-restore-recovery cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib restore_engine::stage::native::recovery_tests::
 run_check test-product-restore-socket cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib product_restore_socket_refuses
 run_check test-product-restore-pair cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib normal_pair_promoted_candidate
 run_check test-product-restore-preview-reentry cargo test "${crypto_test_profile[@]}" --locked -p omavless-runtime --features product-private-restore,setup-upgrade082 --lib \

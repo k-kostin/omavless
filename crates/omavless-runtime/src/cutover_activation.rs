@@ -15,26 +15,62 @@ pub(crate) mod environment;
 const BINARY: &str = "/usr/bin/omavless";
 const UNIT: &str = "/usr/lib/systemd/user/omavless-runtime.service";
 const UNIT_BYTES: &[u8] = include_bytes!("../../../packaging/systemd/omavless-runtime.service");
+#[cfg(any(test, feature = "product-image-witness"))]
 const PRODUCT_UNIT_BYTES: &[u8] =
     include_bytes!("../../../packaging/systemd/omavless-runtime-product.service");
 
+#[cfg(any(
+    test,
+    all(
+        feature = "acceptance-connection-close",
+        not(feature = "product-private-backup")
+    )
+))]
 const ACCEPTANCE_BEFORE_UNIT_BYTES: &[u8] =
     include_bytes!("../../../packaging/systemd/omavless-runtime-acceptance-before-attempt.service");
+#[cfg(any(
+    test,
+    all(
+        feature = "acceptance-connection-close",
+        not(feature = "product-private-backup")
+    )
+))]
 const ACCEPTANCE_FINAL_UNIT_BYTES: &[u8] =
     include_bytes!("../../../packaging/systemd/omavless-runtime-acceptance-final-proof.service");
 
+#[cfg(any(
+    test,
+    all(
+        feature = "acceptance-connection-close",
+        not(feature = "product-private-backup")
+    )
+))]
 const ACCEPTANCE_BETWEEN_UNIT_BYTES: &[u8] = include_bytes!(
     "../../../packaging/systemd/omavless-runtime-acceptance-between-members.service"
 );
 
+const PACKAGED_UNITS: &[&[u8]] = &[
+    UNIT_BYTES,
+    #[cfg(feature = "product-image-witness")]
+    PRODUCT_UNIT_BYTES,
+    #[cfg(all(
+        feature = "acceptance-connection-close",
+        not(feature = "product-private-backup")
+    ))]
+    ACCEPTANCE_BEFORE_UNIT_BYTES,
+    #[cfg(all(
+        feature = "acceptance-connection-close",
+        not(feature = "product-private-backup")
+    ))]
+    ACCEPTANCE_FINAL_UNIT_BYTES,
+    #[cfg(all(
+        feature = "acceptance-connection-close",
+        not(feature = "product-private-backup")
+    ))]
+    ACCEPTANCE_BETWEEN_UNIT_BYTES,
+];
 fn packaged_unit_matches(bytes: &[u8]) -> bool {
-    bytes == UNIT_BYTES
-        || (cfg!(feature = "product-image-witness") && bytes == PRODUCT_UNIT_BYTES)
-        || (cfg!(feature = "acceptance-connection-close")
-            && !crate::product_scope::backup_only()
-            && (bytes == ACCEPTANCE_BEFORE_UNIT_BYTES
-                || bytes == ACCEPTANCE_FINAL_UNIT_BYTES
-                || bytes == ACCEPTANCE_BETWEEN_UNIT_BYTES))
+    PACKAGED_UNITS.contains(&bytes)
 }
 
 pub fn is_activation(arguments: &[OsString]) -> bool {
@@ -115,12 +151,11 @@ pub(crate) fn packaged_identity() -> Result<(), ()> {
         || unit.uid() != 0
         || unit.mode() & 0o022 != 0
         || unit.len()
-            > UNIT_BYTES
-                .len()
-                .max(PRODUCT_UNIT_BYTES.len())
-                .max(ACCEPTANCE_BEFORE_UNIT_BYTES.len())
-                .max(ACCEPTANCE_FINAL_UNIT_BYTES.len())
-                .max(ACCEPTANCE_BETWEEN_UNIT_BYTES.len()) as u64
+            > PACKAGED_UNITS
+                .iter()
+                .map(|unit| unit.len())
+                .max()
+                .unwrap_or(0) as u64
         || !packaged_unit_matches(&fs::read(UNIT).map_err(|_| ())?)
     {
         return Err(());

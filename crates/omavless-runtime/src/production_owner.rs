@@ -324,11 +324,17 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .map(|result| (result, false))
             .map_err(|e| e.stable_code())
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn refuse_unpublished_intent_pause(&mut self, revision: u64) -> bool {
         self.coordinator.refuse_unpublished_intent_pause(revision)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_pause(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -338,7 +344,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .pause_current_restore_intent(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_first_rename_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -348,7 +357,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_first_rename(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_terminal_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -358,7 +370,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_terminal(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_committed_retirement_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -368,7 +383,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_committed_retirement(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_committed_ticket_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -378,7 +396,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_committed_ticket(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_committed_complete_cut(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -388,7 +409,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .cut_current_committed_complete(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_abort(
         &mut self,
         request: &crate::developer_current_restore::AbortRequest,
@@ -412,7 +436,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .abort_current_restore_intent()
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_abort_retirement_cut(
         &mut self,
         request: &crate::developer_current_restore::AbortRequest,
@@ -434,7 +461,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .abort_current_after_retirement_cut()
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_restore(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -444,7 +474,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .execute_first_restore_completed(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     pub(crate) fn developer_current_backup(
         &mut self,
         request: &crate::developer_current_restore::Request,
@@ -454,7 +487,10 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
             .create_backup_candidate(request.archive(), request.passphrase())
             .map_err(|_| ProductionOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn require_developer_current(
         &mut self,
         request: &crate::developer_current_restore::Request,

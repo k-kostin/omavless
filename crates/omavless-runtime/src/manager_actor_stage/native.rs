@@ -373,13 +373,16 @@ struct CheckedCommittedRetirement<'a> {
 
 // One private positive checkpoint, never a decoded record or failed-IO grant.
 pub(crate) struct NativeIntentPaused {
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     engine: std::sync::Arc<()>,
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     intent: [u8; RECORD_BYTES],
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CurrentIntentPhase {
     None,
     Paused,
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     Resuming,
     Aborted,
 }
@@ -481,6 +484,7 @@ pub(crate) struct NativeEngine {
     retirement_permission: NativeRetirementPermission,
     // Set only after SAME Session execute_native's final original gate.
     committed: bool,
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     intent_identity: std::sync::Arc<()>,
     current_intent: CurrentIntentPhase,
     singleton_locked: bool,
@@ -508,6 +512,7 @@ impl NativeStageView<'_> {
     pub(crate) fn session_committed_disposed(self) -> bool {
         self.session_committed() && self.engine.disposition_ready()
     }
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     pub(crate) fn session_aborted_disposed(self) -> bool {
         self.engine.current_intent == CurrentIntentPhase::Aborted
             && !self.engine.recovery
@@ -734,6 +739,7 @@ impl NativeEngine {
             ticket_write_fault: None,
             retirement_permission: NativeRetirementPermission::Complete,
             committed: false,
+            #[cfg(any(test, feature = "t4-manager-actor-service"))]
             intent_identity: std::sync::Arc::new(()),
             current_intent: CurrentIntentPhase::None,
             singleton_locked: false,
@@ -2342,6 +2348,7 @@ impl NativeEngine {
     /// Only the SAME positively paused Session engine can consume this path.
     /// Retained plaintext, original Intent and still-OLD live files are checked
     /// before Aborted publication; no decoder or recapture grants entry.
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     pub(crate) fn abort_paused_native_intent<H: LifecycleHost>(
         &mut self,
         origin: &mut NativeSessionOrigin<'_, H>,
@@ -4148,7 +4155,9 @@ impl NativeEngine {
                 self.gate(origin, until)?;
                 self.current_intent = CurrentIntentPhase::Paused;
                 return Ok(NativeForwardOutcome::IntentPaused(NativeIntentPaused {
+                    #[cfg(any(test, feature = "t4-manager-actor-service"))]
                     engine: std::sync::Arc::clone(&self.intent_identity),
+                    #[cfg(any(test, feature = "t4-manager-actor-service"))]
                     intent,
                 }));
             }

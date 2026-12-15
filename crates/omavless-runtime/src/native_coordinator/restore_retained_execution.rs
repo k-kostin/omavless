@@ -15,7 +15,9 @@ enum NativeMode {
     FenceCommitted,
     CompleteCommitted,
     PauseIntent,
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     CutFirstRename,
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     CutTerminal,
     CutCommittedRetirement,
     CutCommittedTicket,
@@ -196,6 +198,7 @@ impl Drop for HeldExecutionSlot {
     }
 }
 
+#[cfg(any(test, feature = "t4-manager-actor-service"))]
 impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     #[cfg(all(test, not(feature = "product-private-backup")))]
     pub(super) fn test_complete_cut_callback(
@@ -513,6 +516,8 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
         self.execute_first_restore_mode(source, passphrase, || Ok(()), cut, NativeMode::PauseIntent)
             .map(|_| ())
     }
+}
+impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     /// Private developer path; authentication still precedes the lease. The
     /// installed slot remains occupied across errors, unwind and StillFenced.
     #[allow(dead_code)]
@@ -609,14 +614,17 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     ) -> Result<FirstOutcome, FirstError> {
         let complete = mode == NativeMode::CompleteCommitted;
         let pause = mode == NativeMode::PauseIntent;
-        let loss_cut = matches!(
-            mode,
-            NativeMode::CutFirstRename
-                | NativeMode::CutTerminal
-                | NativeMode::CutCommittedRetirement
-                | NativeMode::CutCommittedTicket
-                | NativeMode::CutCommittedComplete
-        );
+        #[cfg(any(test, feature = "t4-manager-actor-service"))]
+        let loss_cut = matches!(mode, NativeMode::CutFirstRename | NativeMode::CutTerminal);
+        #[cfg(not(any(test, feature = "t4-manager-actor-service")))]
+        let loss_cut = false;
+        let loss_cut = loss_cut
+            || matches!(
+                mode,
+                NativeMode::CutCommittedRetirement
+                    | NativeMode::CutCommittedTicket
+                    | NativeMode::CutCommittedComplete
+            );
         let owned_admission = complete || pause || loss_cut;
         if self.retained_restore_busy() {
             return Err(FirstError::StillFenced);
@@ -877,6 +885,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             && matches_keeper(self)
     }
 
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     pub(crate) fn current_intent_paused(&self) -> bool {
         self.held_restore_execution
             .original
@@ -891,6 +900,9 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
                 })
             })
     }
+}
+#[cfg(any(test, feature = "t4-manager-actor-service"))]
+impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
     pub(crate) fn abort_current_restore_intent(&mut self) -> Result<(), FirstError> {
         self.abort_current_restore_intent_cut(&mut |_| Ok(()))
     }

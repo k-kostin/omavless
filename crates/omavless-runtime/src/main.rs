@@ -253,7 +253,7 @@ fn run() -> Result<(), CliError> {
         println!("{marker}");
         return Ok(());
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(feature = "t4-manager-actor-service")]
     if arguments
         .first()
         .is_some_and(|argument| argument == "developer")

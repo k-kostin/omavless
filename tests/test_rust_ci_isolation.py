@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import runpy
 import shlex
 import subprocess
 import tempfile
@@ -29,6 +30,25 @@ ARGON2_TEST_PROFILE = [
 
 
 class RustCiIsolationTests(unittest.TestCase):
+    def test_release_input_boundaries(self):
+        guard = runpy.run_path(str(ROOT / "packaging/release/check-runtime-inputs.py"))
+        required = guard["REQUIRED"]
+        with tempfile.TemporaryDirectory() as tmp:
+            dep = Path(tmp) / "omavless.d"
+
+            def check(names):
+                inputs = " ".join(str(ROOT / "crates/omavless-runtime/src" / n) for n in names)
+                dep.write_text(f"release/omavless: {inputs}\n")
+                guard["check"](dep)
+
+            check(required)
+            for name in required:
+                with self.subTest(missing=name), self.assertRaises(ValueError):
+                    check(required - {name})
+            for name in guard["EXCLUDED"] | {"omavless-runtime-acceptance-final-proof.service"}:
+                with self.subTest(forbidden=name), self.assertRaises(ValueError):
+                    check(required | {name})
+
     def without_auxiliary_module_scheduling(self, commands, complete=True):
         """Restore only the independently checked module/negative partition."""
         restored, isolated, skipped = [], [], []
@@ -463,7 +483,7 @@ class RustCiIsolationTests(unittest.TestCase):
         selected = [row for row in commands if row[:2] == ["cargo", "test"]
                     and "--features" in row and row[row.index("--features") + 1] == features]
         self.assertEqual([row[-1] for row in selected if RESTORE_REENTRY_TEST not in row], [
-            "product_scope", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
+            "product_scope", "restore_engine::stage::native::recovery_tests::", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
             "setup_upgrade082", "product_restore_cli_"])
         reentry = [
             "cargo", "test",
@@ -497,12 +517,12 @@ class RustCiIsolationTests(unittest.TestCase):
         self.assertIn("--locked", mixed[0])
         commands.remove(mixed[0])
         restore.remove(mixed[0])
-        self.assertEqual(len(restore), 7)
+        self.assertEqual(len(restore), 8)
         self.assertTrue(all(row[row.index("--features") + 1] ==
                             "product-private-restore,setup-upgrade082" for row in restore))
-        self.assertEqual([row[1] for row in restore], ["clippy"] + ["test"] * 6)
+        self.assertEqual([row[1] for row in restore], ["clippy"] + ["test"] * 7)
         self.assertEqual([row[-1] for row in restore[1:] if RESTORE_REENTRY_TEST not in row],
-                         ["product_scope", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
+                         ["product_scope", "restore_engine::stage::native::recovery_tests::", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
                           "setup_upgrade082", "product_restore_cli_"])
         commands = [row for row in commands if row not in restore]
         static = [c for c in commands if c[:2] in

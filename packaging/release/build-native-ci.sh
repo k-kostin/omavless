@@ -35,6 +35,10 @@ rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt
   pacman -Q glibc gcc binutils rustup
 } > "$artifacts/build-provenance.txt"
 cargo build --release --locked -p omavless-runtime --bin omavless "${client_build_flags[@]}" 2>&1 | tee "$artifacts/build.log"
+# Inspect the actual release binary's Cargo dependencies, not cfg(test).
+if [[ $product_version == 0.9.9 ]]; then
+  python3 -I -B packaging/release/check-runtime-inputs.py "$CARGO_TARGET_DIR/release/omavless.d"
+fi
 "$CARGO_TARGET_DIR/release/omavless" --help > "$artifacts/cli-help.txt"
 [[ $("$CARGO_TARGET_DIR/release/omavless" tui --available) == omavless.tui.v1 ]]
 readelf -h "$CARGO_TARGET_DIR/release/omavless" > "$artifacts/elf-header.txt"

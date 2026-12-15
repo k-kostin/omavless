@@ -43,11 +43,13 @@ pub(crate) struct NativeCommittedDisposition {
     revision: u64,
 }
 #[cfg(feature = "private-pair")]
+#[cfg(any(test, feature = "t4-manager-actor-service"))]
 pub(crate) struct NativeAbortedDisposition {
     owner: *const crate::mutation::MutationCoordinator,
     revision: u64,
 }
 #[cfg(feature = "private-pair")]
+#[cfg(any(test, feature = "t4-manager-actor-service"))]
 impl NativeAbortedDisposition {
     pub(crate) fn matches(
         &self,
@@ -69,6 +71,7 @@ impl NativeCommittedDisposition {
 }
 #[cfg(feature = "private-pair")]
 impl<H: LifecycleHost> NativeSessionOrigin<'_, H> {
+    #[cfg(any(test, feature = "t4-manager-actor-service"))]
     pub(crate) fn aborted_disposition(
         &self,
         view: crate::restore_engine::NativeStageView<'_>,

@@ -10,9 +10,13 @@ mod backup_source_candidate;
 #[cfg(feature = "acceptance-connection-close")]
 #[path = "experimental/close_acceptance.rs"]
 pub mod close_acceptance;
-#[cfg(feature = "private-pair")]
+#[cfg(all(
+    feature = "private-pair",
+    any(test, feature = "t4-manager-actor-service")
+))]
 pub mod developer_current_restore;
 mod managed_close_receipt;
+mod managed_receipt;
 mod pending_private_transaction;
 pub mod product_scope;
 #[cfg(test)]
@@ -127,6 +131,8 @@ mod pair_operation;
 pub mod plugin_action;
 #[cfg(feature = "private-pair")]
 pub mod private_pair_api;
+#[cfg(feature = "private-pair")]
+mod private_pair_input;
 pub mod private_store_transaction;
 pub mod probe_executor;
 pub mod production_cutover;
@@ -450,7 +456,10 @@ enum RuntimeDispatcher {
     Native(Box<dyn NativeRuntimeOwner>),
 }
 
-#[cfg(feature = "private-pair")]
+#[cfg(all(
+    feature = "private-pair",
+    any(test, feature = "t4-manager-actor-service")
+))]
 fn developer_current_error_code(error: production_owner::ProductionOwnerError) -> StableErrorCode {
     // Only the current-origin preflight returns this typed error before the
     // operation is entered. Authentication, engine and publication errors must
@@ -485,54 +494,87 @@ trait NativeRuntimeOwner: Send {
         request: &private_pair_api::Request,
         action: private_pair_api::Action,
     ) -> std::result::Result<(mutation::CachedOutcome, bool), StableErrorCode>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn refuse_unpublished_intent_pause(&mut self, revision: u64) -> bool;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_pause(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_first_rename_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_terminal_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_committed_retirement_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_committed_ticket_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_committed_complete_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_abort(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_abort_retirement_cut(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_restore(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError>;
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_backup(
         &mut self,
         request: &developer_current_restore::Request,
@@ -956,32 +998,47 @@ where
     ) -> std::result::Result<(mutation::CachedOutcome, bool), StableErrorCode> {
         self.owner.normal_private_pair(request, action)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn refuse_unpublished_intent_pause(&mut self, revision: u64) -> bool {
         self.owner.refuse_unpublished_intent_pause(revision)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_pause(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_pause(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_first_rename_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_first_rename_cut(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_terminal_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_terminal_cut(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_committed_retirement_cut(
         &mut self,
         request: &developer_current_restore::Request,
@@ -989,42 +1046,60 @@ where
         self.owner
             .developer_current_committed_retirement_cut(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_committed_ticket_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_committed_ticket_cut(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_committed_complete_cut(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_committed_complete_cut(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_abort(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_abort(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_abort_retirement_cut(
         &mut self,
         request: &developer_current_restore::AbortRequest,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_abort_retirement_cut(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_backup(
         &mut self,
         request: &developer_current_restore::Request,
     ) -> std::result::Result<(), production_owner::ProductionOwnerError> {
         self.owner.developer_current_backup(request)
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn developer_current_restore(
         &mut self,
         request: &developer_current_restore::Request,
@@ -1932,9 +2007,8 @@ impl RuntimeServer {
             let request = decode_request(&frame)?;
             #[cfg(feature = "private-pair")]
             if request["method"].as_str().is_some_and(|method| {
-                developer_current_restore::private_method(method)
-                    || private_pair_api::is_method(method)
-            }) && frame.len() > developer_current_restore::MAX_INPUT
+                private_pair_input::private_method(method) || private_pair_api::is_method(method)
+            }) && frame.len() > private_pair_input::MAX_INPUT
             {
                 return Err(omavless_control_protocol::ProtocolError::new(
                     StableErrorCode::InvalidArgument,
@@ -1943,7 +2017,10 @@ impl RuntimeServer {
             Ok(request)
         }) {
             Ok(request) => {
-                #[cfg(feature = "private-pair")]
+                #[cfg(all(
+                    feature = "private-pair",
+                    any(test, feature = "t4-manager-actor-service")
+                ))]
                 if product_scope::developer_operations_enabled()
                     && (request["method"] == developer_current_restore::PAUSE_METHOD
                         || request["method"]
@@ -1952,14 +2029,14 @@ impl RuntimeServer {
                 {
                     let result = self.publish_current_intent_pause(&request, stream);
                     let mut request = request;
-                    developer_current_restore::wipe_request(&mut request);
+                    private_pair_input::wipe_request(&mut request);
                     return result;
                 }
                 let result = self.dispatch(&request);
                 #[cfg(feature = "private-pair")]
                 {
                     let mut request = request;
-                    developer_current_restore::wipe_request(&mut request);
+                    private_pair_input::wipe_request(&mut request);
                 }
                 result
             }
@@ -2016,9 +2093,24 @@ impl RuntimeServer {
             return self.dispatch_private_pair(request);
         }
         #[cfg(feature = "private-pair")]
+        if request["method"].as_str().is_some_and(|m| {
+            private_pair_input::private_method(m) && product_scope::method_disabled(m)
+        }) {
+            return error_response(
+                request["id"].as_str().unwrap_or("invalid"),
+                0,
+                StableErrorCode::CapabilityUnavailable,
+                false,
+                None,
+            );
+        }
+        #[cfg(all(
+            feature = "private-pair",
+            any(test, feature = "t4-manager-actor-service")
+        ))]
         if request["method"]
             .as_str()
-            .is_some_and(developer_current_restore::private_method)
+            .is_some_and(private_pair_input::private_method)
         {
             return self.dispatch_developer_current_restore(request);
         }
@@ -2142,7 +2234,10 @@ impl RuntimeServer {
             },
         }
     }
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn publish_current_intent_pause(&self, request: &Value, stream: &mut UnixStream) -> Result<()> {
         if !product_scope::developer_operations_enabled() {
             let response = error_response(
@@ -2264,7 +2359,10 @@ impl RuntimeServer {
         publish(response, stream)
     }
 
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn publish_current_abort_retirement_cut(
         &self,
         request: &Value,
@@ -2330,7 +2428,10 @@ impl RuntimeServer {
         developer_current_restore::publish_positive_cut_response(response, stream)
     }
 
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn dispatch_developer_current_restore(
         &self,
         request: &Value,
@@ -2412,7 +2513,10 @@ impl RuntimeServer {
         }
     }
 
-    #[cfg(feature = "private-pair")]
+    #[cfg(all(
+        feature = "private-pair",
+        any(test, feature = "t4-manager-actor-service")
+    ))]
     fn dispatch_developer_current_abort(
         &self,
         request: &Value,
@@ -3665,7 +3769,7 @@ fn call_stream_with_delivery(
     #[cfg(feature = "private-pair")]
     {
         let mut request = request;
-        developer_current_restore::wipe_request(&mut request);
+        private_pair_input::wipe_request(&mut request);
     }
     if write_client_request(&mut stream, &frame, &delivery, response_end, |stream| {
         stream.shutdown(std::net::Shutdown::Write)
