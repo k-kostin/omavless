@@ -528,6 +528,31 @@ impl<'a> Context<'a> {
         }
         Ok(after_gate)
     }
+
+    /// Reopen the inventory on every call. Publication must find the completion
+    /// name absent both before reading the receipt and immediately before create.
+    fn require_retired(
+        &mut self,
+        config: &File,
+        gate: &mut impl FnMut() -> bool,
+    ) -> Result<(), FinalizeError> {
+        if self.check(gate)?.step != Step::Done || !fixed_artifacts_absent(&self.state, config)? {
+            return Err(FinalizeError::ManualRecovery);
+        }
+        Ok(())
+    }
+
+    fn require_unpublished(
+        &mut self,
+        config: &File,
+        gate: &mut impl FnMut() -> bool,
+    ) -> Result<(), FinalizeError> {
+        self.require_retired(config, gate)?;
+        if !absent(&self.state, CLOSURE_MEMBER)? {
+            return Err(FinalizeError::ManualRecovery);
+        }
+        Ok(())
+    }
 }
 
 /// Remove only the eight fixed artifacts in order, never the receipt. Any
@@ -701,13 +726,7 @@ fn publish_completion_with_hook<G: FnMut() -> bool, H: FnMut(ClosurePublishCheck
         Context::new(config, paths, uid, generation, lock).map_err(FinalizeError::from)?;
     let config_dir =
         open_private_directory(config, uid).map_err(|_| FinalizeError::ManualRecovery)?;
-    let observed = context.check(&mut gate).map_err(FinalizeError::from)?;
-    if observed.step != Step::Done
-        || !fixed_artifacts_absent(&context.state, &config_dir)?
-        || !absent(&context.state, CLOSURE_MEMBER)?
-    {
-        return Err(FinalizeError::ManualRecovery);
-    }
+    context.require_unpublished(&config_dir, &mut gate)?;
     let (pending, pending_identity) =
         durable_retirement_receipt(config, paths, uid, generation, lock)
             .map_err(|_| FinalizeError::ManualRecovery)?;
@@ -720,13 +739,7 @@ fn publish_completion_with_hook<G: FnMut() -> bool, H: FnMut(ClosurePublishCheck
     }
     let record = ClosureRecord::from_verified_receipt(&pending)
         .map_err(|_| FinalizeError::ManualRecovery)?;
-    let again = context.check(&mut gate).map_err(FinalizeError::from)?;
-    if again.step != Step::Done
-        || !fixed_artifacts_absent(&context.state, &config_dir)?
-        || !absent(&context.state, CLOSURE_MEMBER)?
-    {
-        return Err(FinalizeError::ManualRecovery);
-    }
+    context.require_unpublished(&config_dir, &mut gate)?;
     let mut file = File::from(
         openat(
             &context.state,
@@ -856,10 +869,7 @@ fn finalize_with_hook<G: FnMut() -> bool, H: FnMut(FinalizeCheckpoint) -> bool>(
     let config_identity = config_dir
         .metadata()
         .map_err(|_| FinalizeError::ManualRecovery)?;
-    let observed = context.check(&mut gate).map_err(FinalizeError::from)?;
-    if observed.step != Step::Done || !fixed_artifacts_absent(&context.state, &config_dir)? {
-        return Err(FinalizeError::ManualRecovery);
-    }
+    context.require_retired(&config_dir, &mut gate)?;
     let (receipt, identity) = durable_retirement_receipt(config, paths, uid, generation, lock)
         .map_err(|_| FinalizeError::ManualRecovery)?;
     let (completion, completion_identity) =

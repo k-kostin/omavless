@@ -414,7 +414,15 @@ fn run(
         return Err(REFUSE);
     }
     if recovery {
-        return recover_with_hook(config, paths, uid, generation, lock, (guarded, true), hook);
+        return recover_with_hook(
+            config,
+            paths,
+            uid,
+            generation,
+            lock,
+            (guarded, RecoveryMode::RollBackUndecided),
+            hook,
+        );
     }
     let stage = read_staged_pair(&paths.state_directory, uid).map_err(|_| REFUSE)?;
     let desired = read_desired_for_decision(paths, uid, lock).map_err(|_| REFUSE)?;
@@ -442,7 +450,7 @@ fn run(
     }
     // The pinned eight-member durability pass above already synced intent;
     // terminal-oriented journal resync is only applicable after a decision.
-    finish_execution(&mut bound, &stage, &mut { hook })
+    finish_execution(&mut bound, &stage, TerminalChoice::Commit, &mut { hook })
 }
 
 #[cfg(test)]

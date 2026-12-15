@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-//! Inactive two-file restore transaction experiment. Only synthetic tests call
-//! this module. It does not register a runtime, startup, CLI or IPC operation.
-//! Its caller must supply a fresh disconnected/idle host gate under the same
-//! migration lease; a future product adapter needs separate review.
+//! Restore a store and template under one migration lease. An intent without
+//! a terminal permits only rollback on recovery. A terminal permits verification
+//! only. The caller supplies the disconnected/idle gate throughout execution.
 
 use crate::backup_source_candidate::open_private_directory;
 use crate::cutover::{CutoverPaths, MigrationLock, OwnershipPhase, read_marker_existing};
@@ -403,58 +402,49 @@ fn abort_retained_with_hook<G: FnMut() -> bool, H: FnMut(EffectStep) -> bool>(
         .map_err(|_| ExecutionError::ManualRecovery)?
         .metadata()
         .map_err(|_| ExecutionError::ManualRecovery)?;
-    {
-        let mut bound = Bound {
-            config,
-            paths,
-            uid,
-            generation,
-            lock,
-            desired: desired.clone(),
-            stage: *stage.identity(),
-            intent: chain.intent(),
-            config_before: config_before.clone(),
-            gate: &mut gate,
-        };
-        bound.check(DecisionPhase::Intent)?;
-        let live = classify_live_pair_bound(config, paths, uid, generation, lock)
-            .map_err(|_| ExecutionError::ManualRecovery)?;
-        if chain.review(generation, desired.as_ref().map(|v| v.as_slice()), &live)
-            != RecoveryReview::OldRollbackCandidate
-        {
-            return Err(ExecutionError::ManualRecovery);
-        }
-        for (index, slot) in OLD_SLOT.iter().enumerate() {
-            replace_member_checked(
-                &mut bound,
-                index,
-                stage_bytes(&stage, true, index),
-                stage_bytes(&stage, false, index),
-                slot,
-                &mut hook,
-                true,
-                Some(retained),
-            )?;
-        }
-        sync_and_verify_pair_checked(&mut bound, &stage, true, DecisionPhase::Intent, true)?;
-        bound.check(DecisionPhase::Intent)?;
-    }
-    let terminal = chain
-        .intent()
-        .terminal(TerminalChoice::Abort)
-        .map_err(|_| ExecutionError::ManualRecovery)?;
-    let mut publication = Bound {
+    let mut bound = Bound {
         config,
         paths,
         uid,
         generation,
         lock,
-        desired: desired.clone(),
+        desired,
         stage: *stage.identity(),
         intent: chain.intent(),
-        config_before: config_before.clone(),
+        config_before,
         gate: &mut gate,
     };
+    bound.check(DecisionPhase::Intent)?;
+    let live = classify_live_pair_bound(config, paths, uid, generation, lock)
+        .map_err(|_| ExecutionError::ManualRecovery)?;
+    if chain.review(
+        generation,
+        bound.desired.as_ref().map(|v| v.as_slice()),
+        &live,
+    ) != RecoveryReview::OldRollbackCandidate
+    {
+        return Err(ExecutionError::ManualRecovery);
+    }
+    for (index, slot) in OLD_SLOT.iter().enumerate() {
+        replace_member_checked(
+            &mut bound,
+            index,
+            stage_bytes(&stage, true, index),
+            stage_bytes(&stage, false, index),
+            slot,
+            &mut hook,
+            true,
+            Some(retained),
+        )?;
+    }
+    sync_and_verify_pair_checked(&mut bound, &stage, true, DecisionPhase::Intent, true)?;
+    bound.check(DecisionPhase::Intent)?;
+    let terminal = chain
+        .intent()
+        .terminal(TerminalChoice::Abort)
+        .map_err(|_| ExecutionError::ManualRecovery)?;
+    // Keep the original stage, desired bytes and directory identity through publication.
+    let mut publication = bound;
     // A newly exclusive-created empty terminal is an expected prefix, not a
     // parseable journal. Keep common owner/stage gates and exact Intent bytes;
     // the writer itself pins empty/full terminal identity around every gate.
@@ -474,7 +464,11 @@ fn abort_retained_with_hook<G: FnMut() -> bool, H: FnMut(EffectStep) -> bool>(
                     })
         },
     )?);
-    drop(publication);
+    let Bound {
+        desired,
+        config_before,
+        ..
+    } = publication;
     if !hook(EffectStep::Terminal) {
         return Err(ExecutionError::Ambiguous);
     }
@@ -1248,49 +1242,70 @@ pub(crate) fn execute_with_hook<G: FnMut() -> bool, H: FnMut(EffectStep) -> bool
     if !hook(EffectStep::Intent) {
         return Err(ExecutionError::Ambiguous);
     }
-    finish_execution(&mut bound, &stage, &mut hook)
+    finish_execution(&mut bound, &stage, TerminalChoice::Commit, &mut hook)
 }
 
+/// The target determines both slot names and byte direction. Never select
+/// the outcome from the live bytes: old and new can be identical.
 fn finish_execution<G: FnMut() -> bool, H: FnMut(EffectStep) -> bool>(
     bound: &mut Bound<'_, G>,
     stage: &VerifiedStage,
+    choice: TerminalChoice,
     hook: &mut H,
 ) -> Result<PendingOutcome, ExecutionError> {
-    for (index, slot) in NEW_SLOT.iter().enumerate() {
+    let (slots, expected, outcome) = match choice {
+        TerminalChoice::Commit => (NEW_SLOT, LivePairClass::New, PendingOutcome::Committed),
+        TerminalChoice::Abort => (OLD_SLOT, LivePairClass::Old, PendingOutcome::Aborted),
+    };
+    let restore_old = choice == TerminalChoice::Abort;
+    for (index, slot) in slots.iter().enumerate() {
         replace_member(
             bound,
             index,
-            stage_bytes(stage, false, index),
-            stage_bytes(stage, true, index),
+            stage_bytes(stage, restore_old, index),
+            stage_bytes(stage, !restore_old, index),
             slot,
             hook,
         )?;
     }
-    sync_and_verify_pair(bound, stage, false, DecisionPhase::Intent)?;
+    sync_and_verify_pair(bound, stage, restore_old, DecisionPhase::Intent)?;
     bound.check(DecisionPhase::Intent)?;
-    if !matches!(
-        bound.classify()?,
-        LivePairClass::New | LivePairClass::Identical
-    ) {
+    let live = bound.classify()?;
+    if live != expected && live != LivePairClass::Identical {
         return Err(ExecutionError::ManualRecovery);
     }
-    write_record(
-        bound.paths,
-        bound.uid,
-        TERMINAL,
-        &bound
-            .intent
-            .terminal(TerminalChoice::Commit)
-            .map_err(|_| ExecutionError::ManualRecovery)?
-            .encode(),
-    )?;
-    bound.check(DecisionPhase::Committed)?;
+    let terminal = bound
+        .intent
+        .terminal(choice)
+        .map_err(|_| ExecutionError::ManualRecovery)?;
+    write_record(bound.paths, bound.uid, TERMINAL, &terminal.encode())?;
+    bound.check(terminal.phase())?;
     if !hook(EffectStep::Terminal) {
         return Err(ExecutionError::Ambiguous);
     }
-    sync_and_verify_pair(bound, stage, false, DecisionPhase::Committed)?;
-    sync_decision_journal(bound, DecisionPhase::Committed)?;
-    Ok(PendingOutcome::Committed)
+    verify_outcome(bound, stage, outcome)
+}
+
+/// Shared by a freshly written decision and a reopened terminal. No writes
+/// or rollback hooks are available here. Sync the pair before its journal.
+fn verify_outcome<G: FnMut() -> bool>(
+    bound: &mut Bound<'_, G>,
+    stage: &VerifiedStage,
+    outcome: PendingOutcome,
+) -> Result<PendingOutcome, ExecutionError> {
+    let (old, phase) = match outcome {
+        PendingOutcome::Committed => (false, DecisionPhase::Committed),
+        PendingOutcome::Aborted => (true, DecisionPhase::Aborted),
+    };
+    sync_and_verify_pair(bound, stage, old, phase)?;
+    sync_decision_journal(bound, phase)?;
+    Ok(outcome)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecoveryMode {
+    VerifyOnly,
+    RollBackUndecided,
 }
 
 /// Independent reopen/recovery entry. Intent without a durable terminal is
@@ -1305,7 +1320,15 @@ pub(crate) fn recover_staged_pair(
     lock: &MigrationLock,
     gate: impl FnMut() -> bool,
 ) -> Result<PendingOutcome, ExecutionError> {
-    recover_with_hook(config, paths, uid, generation, lock, (gate, true), |_| true)
+    recover_with_hook(
+        config,
+        paths,
+        uid,
+        generation,
+        lock,
+        (gate, RecoveryMode::RollBackUndecided),
+        |_| true,
+    )
 }
 
 /// Verify and re-synchronize an existing terminal pair only. This variant
@@ -1319,9 +1342,15 @@ pub(crate) fn verify_terminal_staged_pair(
     lock: &MigrationLock,
     gate: impl FnMut() -> bool,
 ) -> Result<PendingOutcome, ExecutionError> {
-    recover_with_hook(config, paths, uid, generation, lock, (gate, false), |_| {
-        true
-    })
+    recover_with_hook(
+        config,
+        paths,
+        uid,
+        generation,
+        lock,
+        (gate, RecoveryMode::VerifyOnly),
+        |_| true,
+    )
 }
 
 fn recover_with_hook<G: FnMut() -> bool, H: FnMut(EffectStep) -> bool>(
@@ -1330,7 +1359,7 @@ fn recover_with_hook<G: FnMut() -> bool, H: FnMut(EffectStep) -> bool>(
     uid: u32,
     generation: u64,
     lock: &MigrationLock,
-    (gate, allow_rollback): (G, bool),
+    (gate, mode): (G, RecoveryMode),
     mut hook: H,
 ) -> Result<PendingOutcome, ExecutionError> {
     let stage = read_staged_pair(&paths.state_directory, uid)
@@ -1364,56 +1393,17 @@ fn recover_with_hook<G: FnMut() -> bool, H: FnMut(EffectStep) -> bool>(
         &observed,
     ) {
         RecoveryReview::VerifyCommittedCandidate => {
-            sync_and_verify_pair(&mut bound, &stage, false, DecisionPhase::Committed)?;
-            sync_decision_journal(&mut bound, DecisionPhase::Committed)?;
-            Ok(PendingOutcome::Committed)
+            verify_outcome(&mut bound, &stage, PendingOutcome::Committed)
         }
         RecoveryReview::VerifyAbortedCandidate => {
-            sync_and_verify_pair(&mut bound, &stage, true, DecisionPhase::Aborted)?;
-            sync_decision_journal(&mut bound, DecisionPhase::Aborted)?;
-            Ok(PendingOutcome::Aborted)
+            verify_outcome(&mut bound, &stage, PendingOutcome::Aborted)
         }
-        RecoveryReview::OldRollbackCandidate => {
-            if !allow_rollback {
-                return Err(ExecutionError::ManualRecovery);
-            }
-            for (index, slot) in OLD_SLOT.iter().enumerate() {
-                replace_member(
-                    &mut bound,
-                    index,
-                    stage_bytes(&stage, true, index),
-                    stage_bytes(&stage, false, index),
-                    slot,
-                    &mut hook,
-                )?;
-            }
-            sync_and_verify_pair(&mut bound, &stage, true, DecisionPhase::Intent)?;
-            bound.check(DecisionPhase::Intent)?;
-            if !matches!(
-                bound.classify()?,
-                LivePairClass::Old | LivePairClass::Identical
-            ) {
-                return Err(ExecutionError::ManualRecovery);
-            }
-            write_record(
-                paths,
-                uid,
-                TERMINAL,
-                &chain
-                    .active()
-                    .terminal(TerminalChoice::Abort)
-                    .map_err(|_| ExecutionError::ManualRecovery)?
-                    .encode(),
-            )?;
-            bound.check(DecisionPhase::Aborted)?;
-            if !hook(EffectStep::Terminal) {
-                return Err(ExecutionError::Ambiguous);
-            }
-            sync_and_verify_pair(&mut bound, &stage, true, DecisionPhase::Aborted)?;
-            sync_decision_journal(&mut bound, DecisionPhase::Aborted)?;
-            Ok(PendingOutcome::Aborted)
+        RecoveryReview::OldRollbackCandidate if mode == RecoveryMode::RollBackUndecided => {
+            finish_execution(&mut bound, &stage, TerminalChoice::Abort, &mut hook)
         }
-        RecoveryReview::ManualRecovery => Err(ExecutionError::ManualRecovery),
+        RecoveryReview::OldRollbackCandidate | RecoveryReview::ManualRecovery => {
+            Err(ExecutionError::ManualRecovery)
+        }
     }
 }
 
@@ -1927,6 +1917,37 @@ mod tests {
             );
             drop(lock);
             let restarted_lock = fixture.lock();
+            // A verification pass must leave even a mixed or fully replaced
+            // pair untouched. Only explicit recovery may undo an open intent.
+            let snapshot = || {
+                LIVE.map(|name| {
+                    let path = fixture.config.join(name);
+                    (fs::metadata(&path).unwrap().ino(), fs::read(path).unwrap())
+                })
+            };
+            let before = snapshot();
+            let verified = verify_terminal_staged_pair(
+                &fixture.config,
+                &fixture.paths,
+                fixture.uid,
+                2,
+                &restarted_lock,
+                || true,
+            );
+            if stop == EffectStep::Terminal {
+                assert_eq!(verified, Ok(PendingOutcome::Committed));
+            } else {
+                assert_eq!(verified, Err(ExecutionError::ManualRecovery), "{stop:?}");
+                assert!(
+                    !fixture
+                        .paths
+                        .state_directory
+                        .join(TERMINAL)
+                        .try_exists()
+                        .unwrap()
+                );
+            }
+            assert_eq!(snapshot(), before, "{stop:?}");
             let outcome = recover_staged_pair(
                 &fixture.config,
                 &fixture.paths,
@@ -1982,7 +2003,7 @@ mod tests {
                     fixture.uid,
                     2,
                     &lock,
-                    (|| true, true),
+                    (|| true, RecoveryMode::RollBackUndecided),
                     |step| step != stop,
                 ),
                 Err(ExecutionError::Ambiguous),
@@ -2423,7 +2444,7 @@ mod tests {
                 fixture.uid,
                 2,
                 &lock,
-                (|| true, true),
+                (|| true, RecoveryMode::RollBackUndecided),
                 &mut crash_at_step,
             );
         } else {
