@@ -542,11 +542,11 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
     ) -> Result<RestoreStartupReview, ProductionOwnerError> {
         use crate::desired::read_desired_snapshot;
         use crate::restore_cleanup_candidate::inspect_completion_record;
-        use crate::restore_closure_model::CLOSURE_MEMBER;
         use crate::restore_decision_candidate::RecoveryReview;
         use crate::restore_journal_candidate::{
             inspect_decision_journal, read_desired_for_decision,
         };
+        use crate::restore_records::closure::CLOSURE_MEMBER;
         use crate::restore_retirement_candidate::inspect_retirement_receipt;
         use crate::restore_staging_candidate::classify_live_pair_bound;
 
@@ -554,8 +554,8 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
         // a valid predecessor must not mask this separate existence fence.
         let successor_pending = || {
             [
-                crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
-                crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
+                crate::restore_records::handoff::SUCCESSOR_MEMBER,
+                crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
             ]
             .into_iter()
             .any(|name| {
@@ -1891,7 +1891,7 @@ mod tests {
                                 let completion = fixture
                                     .cutover
                                     .state_directory
-                                    .join(crate::restore_closure_model::CLOSURE_MEMBER);
+                                    .join(crate::restore_records::closure::CLOSURE_MEMBER);
                                 fs::write(&completion, b"torn synthetic completion").unwrap();
                             }
                         }
@@ -1954,8 +1954,8 @@ mod tests {
             assert_eq!(fs::read(&fixture.store).unwrap(), before);
             if phase == "completion" {
                 for name in [
-                    crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
-                    crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
+                    crate::restore_records::handoff::SUCCESSOR_MEMBER,
+                    crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
                 ] {
                     let successor = fixture.cutover.state_directory.join(name);
                     for late in [false, true] {

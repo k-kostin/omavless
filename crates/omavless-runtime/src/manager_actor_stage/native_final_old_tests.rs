@@ -51,11 +51,9 @@ impl NativeGate for LocalGate {
         self.calls += 1;
         if self.fail == Some(self.calls)
             || !view.recovery_exclusive()
-            || !(view.own_completion_member(crate::restore_closure_model::CLOSURE_MEMBER)
+            || !(view.own_completion_member(crate::restore_records::closure::CLOSURE_MEMBER)
                 || view.engine.unlinked[Slot::Scratch3 as usize]
-                || view.own_completion_member(
-                    crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-                )
+                || view.own_completion_member(crate::restore_records::complete::COMPLETE_MEMBER)
                 || (view.engine.new_complete_qualified() && view.engine.history))
         {
             return Err(FirstError::Admission);
@@ -95,8 +93,9 @@ impl Fixture {
     fn with_ticket(mut self) -> Self {
         self.new_ticket = true;
         self.engine.recovery_completion = RecoveryCompletionSelection::NewTicket;
-        let closure = crate::restore_closure_model::ClosureRecord::decode(&self.closure).unwrap();
-        let ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+        let closure =
+            crate::restore_records::closure::ClosureRecord::decode(&self.closure).unwrap();
+        let ticket = crate::restore_records::ticket::Ticket::from_bound_closure(
             &closure,
             nix::unistd::getuid().as_raw(),
             2,
@@ -106,7 +105,7 @@ impl Fixture {
         drop(write(
             &self
                 .state
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                .join(crate::restore_records::ticket::TICKET_MEMBER),
             &ticket.encode(),
         ));
         self
@@ -115,31 +114,26 @@ impl Fixture {
         let mut f = self.with_ticket();
         f.new_complete = Some(presence);
         f.engine.recovery_completion = RecoveryCompletionSelection::NewComplete;
-        let ticket = crate::restore_disposition_ticket_model::Ticket::decode(
-            &fs::read(
-                f.state
-                    .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
-            )
-            .unwrap(),
+        let ticket = crate::restore_records::ticket::Ticket::decode(
+            &fs::read(f.state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap(),
         )
         .unwrap();
         let complete =
-            crate::restore_disposition_complete_model::CompleteRecord::from_ticket(&ticket)
-                .unwrap();
+            crate::restore_records::complete::CompleteRecord::from_ticket(&ticket).unwrap();
         drop(write(
             &f.state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER),
+                .join(crate::restore_records::complete::COMPLETE_MEMBER),
             &complete.encode(),
         ));
         if !presence.closure() {
-            fs::remove_file(f.state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap();
-        }
-        if !presence.ticket() {
             fs::remove_file(
                 f.state
-                    .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
             )
             .unwrap();
+        }
+        if !presence.ticket() {
+            fs::remove_file(f.state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap();
         }
         f
     }
@@ -194,12 +188,13 @@ impl Fixture {
             )
             .unwrap()
         };
-        let closure = crate::restore_closure_model::ClosureRecord::from_verified_receipt(&receipt)
-            .unwrap()
-            .encode()
-            .to_vec();
+        let closure =
+            crate::restore_records::closure::ClosureRecord::from_verified_receipt(&receipt)
+                .unwrap()
+                .encode()
+                .to_vec();
         drop(write(
-            &state.join(crate::restore_closure_model::CLOSURE_MEMBER),
+            &state.join(crate::restore_records::closure::CLOSURE_MEMBER),
             if case == "torn" {
                 &closure[..closure.len() - 1]
             } else {
@@ -209,16 +204,16 @@ impl Fixture {
         for name in match case {
             "history" => vec![native_history::NAMES[0]],
             "later-history" => vec![native_history::NAMES[7]],
-            "ticket" => vec![crate::restore_disposition_ticket_model::TICKET_MEMBER],
-            "complete" => vec![crate::restore_disposition_complete_model::COMPLETE_MEMBER],
+            "ticket" => vec![crate::restore_records::ticket::TICKET_MEMBER],
+            "complete" => vec![crate::restore_records::complete::COMPLETE_MEMBER],
             "receipt" => vec![crate::restore_retirement_candidate::RECEIPT_MEMBER],
             "intent" => vec![INTENT],
             "terminal" => vec![TERMINAL],
             "stage" => vec![PENDING_DIRECTORY],
             "unknown-prefix" => vec!["restore-foreign.pending"],
             "dot-state-prefix" => vec![".restore-foreign.pending"],
-            "next" => vec![crate::restore_closure_model::NEXT_CLOSURE_MEMBER],
-            "successor" => vec![crate::restore_successor_handoff_model::SUCCESSOR_MEMBER],
+            "next" => vec![crate::restore_records::closure::NEXT_CLOSURE_MEMBER],
+            "successor" => vec![crate::restore_records::handoff::SUCCESSOR_MEMBER],
             "preset" => vec!["routing-preset.pending.json"],
             _ => vec![],
         } {
@@ -492,7 +487,7 @@ fn native_final_old_capture_rejects_all_unsupported_data_before_qualification() 
         assert!(f.engine.sealed && !f.engine.completed && f.engine.fresh_final_old.is_none());
         assert!(
             !f.state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                .join(crate::restore_records::complete::COMPLETE_MEMBER)
                 .exists()
                 || case == "complete"
         );
@@ -529,10 +524,9 @@ fn native_final_old_capture_is_not_authority_and_positive_disposition_preserves_
         .unwrap();
     assert_eq!(name, native_history::NAMES[0]);
     assert_eq!(fs::read(f.state.join(name)).unwrap(), bytes);
-    let complete =
-        crate::restore_disposition_complete_model::CompleteRecord::decode(&bytes).unwrap();
-    let closure = crate::restore_closure_model::ClosureRecord::decode(&f.closure).unwrap();
-    let ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+    let complete = crate::restore_records::complete::CompleteRecord::decode(&bytes).unwrap();
+    let closure = crate::restore_records::closure::ClosureRecord::decode(&f.closure).unwrap();
+    let ticket = crate::restore_records::ticket::Ticket::from_bound_closure(
         &closure,
         nix::unistd::getuid().as_raw(),
         2,
@@ -587,7 +581,10 @@ fn native_final_old_rechecks_boundary_closure_pair_and_catalogue_substitution() 
         let mut f = Fixture::new("positive");
         f.capture("positive").unwrap();
         let path = match case {
-            "closure" => Some(f.state.join(crate::restore_closure_model::CLOSURE_MEMBER)),
+            "closure" => Some(
+                f.state
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
+            ),
             "live" => Some(f.config.join(LIVE[0].1)),
             "owner" => Some(f.gate.members[0].0.clone()),
             "desired" => Some(f.gate.members[1].0.clone()),
@@ -688,20 +685,16 @@ fn native_final_new_actual_authenticated_output_is_required_and_no_old_grant_exi
             Instant::now() + std::time::Duration::from_secs(10),
         )
         .unwrap();
-    let closure = crate::restore_closure_model::ClosureRecord::decode(&f.closure).unwrap();
+    let closure = crate::restore_records::closure::ClosureRecord::decode(&f.closure).unwrap();
     assert_eq!(
         closure.receipt().terminal().phase(),
         DecisionPhase::Committed
     );
-    let ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
-        &closure,
-        uid,
-        2,
-        Some(DESIRED),
-    )
-    .unwrap();
+    let ticket =
+        crate::restore_records::ticket::Ticket::from_bound_closure(&closure, uid, 2, Some(DESIRED))
+            .unwrap();
     assert!(
-        crate::restore_disposition_complete_model::CompleteRecord::decode(&bytes)
+        crate::restore_records::complete::CompleteRecord::decode(&bytes)
             .unwrap()
             .matches_ticket(&ticket)
     );
@@ -813,7 +806,10 @@ fn native_final_new_rechecks_current_inodes_boundaries_closure_catalogue_and_abs
         let mut f = Fixture::new_committed("positive");
         f.capture("positive").unwrap();
         let path = match case {
-            "closure" => Some(f.state.join(crate::restore_closure_model::CLOSURE_MEMBER)),
+            "closure" => Some(
+                f.state
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
+            ),
             "live" => Some(f.config.join(LIVE[0].1)),
             "owner" => Some(f.gate.members[0].0.clone()),
             "desired" => Some(f.gate.members[1].0.clone()),
@@ -883,15 +879,15 @@ fn past_audit(index: usize) -> Vec<u8> {
     }
     .unwrap();
     let closure =
-        crate::restore_closure_model::ClosureRecord::from_verified_receipt(&receipt).unwrap();
-    let ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+        crate::restore_records::closure::ClosureRecord::from_verified_receipt(&receipt).unwrap();
+    let ticket = crate::restore_records::ticket::Ticket::from_bound_closure(
         &closure,
         nix::unistd::getuid().as_raw(),
         1,
         None,
     )
     .unwrap();
-    crate::restore_disposition_complete_model::CompleteRecord::from_ticket(&ticket)
+    crate::restore_records::complete::CompleteRecord::from_ticket(&ticket)
         .unwrap()
         .encode()
         .to_vec()
@@ -970,8 +966,9 @@ fn native_final_history_old_and_new_append_after_all_seven_prior_prefixes() {
                 .unwrap();
             assert_eq!(name, native_history::NAMES[count]);
             assert_eq!(fs::read(f.state.join(name)).unwrap(), bytes);
-            let closure = crate::restore_closure_model::ClosureRecord::decode(&f.closure).unwrap();
-            let ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+            let closure =
+                crate::restore_records::closure::ClosureRecord::decode(&f.closure).unwrap();
+            let ticket = crate::restore_records::ticket::Ticket::from_bound_closure(
                 &closure,
                 nix::unistd::getuid().as_raw(),
                 2,
@@ -979,7 +976,7 @@ fn native_final_history_old_and_new_append_after_all_seven_prior_prefixes() {
             )
             .unwrap();
             assert!(
-                crate::restore_disposition_complete_model::CompleteRecord::decode(&bytes)
+                crate::restore_records::complete::CompleteRecord::decode(&bytes)
                     .unwrap()
                     .matches_ticket(&ticket)
             );
@@ -1112,7 +1109,7 @@ fn native_final_history_exhausted_sparse_torn_unsafe_and_unknown_refuse_before_q
             assert!(f.engine.lower.io.test_retains_original(Slot::Scratch3));
             assert!(
                 f.state
-                    .join(crate::restore_closure_model::CLOSURE_MEMBER)
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER)
                     .exists()
             );
             for (p, (metadata, bytes)) in past.iter().zip(before) {
@@ -1263,9 +1260,7 @@ fn native_new_ticket_existing_observation_is_not_a_grant_and_all_prior_prefixes_
     for count in 0..native_history::CAPACITY {
         let mut f = Fixture::new_committed("positive").with_ticket();
         let past = prior_audits(&f.state, count);
-        let ticket_path = f
-            .state
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+        let ticket_path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
         let ticket = File::open(&ticket_path).unwrap();
         let old_ticket = ticket.metadata().unwrap();
         let bytes = fs::read(&ticket_path).unwrap();
@@ -1312,10 +1307,9 @@ fn native_new_ticket_existing_observation_is_not_a_grant_and_all_prior_prefixes_
             )
             .unwrap();
         assert_eq!(name, native_history::NAMES[count]);
-        let original_ticket =
-            crate::restore_disposition_ticket_model::Ticket::decode(&bytes).unwrap();
+        let original_ticket = crate::restore_records::ticket::Ticket::decode(&bytes).unwrap();
         assert!(
-            crate::restore_disposition_complete_model::CompleteRecord::decode(&result)
+            crate::restore_records::complete::CompleteRecord::decode(&result)
                 .unwrap()
                 .matches_ticket(&original_ticket)
         );
@@ -1387,9 +1381,7 @@ fn native_new_ticket_canonical_crossed_ticket_and_unsafe_members_never_supply_au
         "sparse-history",
     ] {
         let mut f = Fixture::new_committed("positive").with_ticket();
-        let path = f
-            .state
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+        let path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
         match case {
             "missing" => fs::remove_file(&path).unwrap(),
             "torn" => OpenOptions::new()
@@ -1407,7 +1399,7 @@ fn native_new_ticket_canonical_crossed_ticket_and_unsafe_members_never_supply_au
             "uid" | "generation-desired" | "crossed-closure" => {
                 let raw = if case == "generation-desired" {
                     let raw = past_audit(1);
-                    raw[8..8 + crate::restore_disposition_ticket_model::TICKET_BYTES].to_vec()
+                    raw[8..8 + crate::restore_records::ticket::TICKET_BYTES].to_vec()
                 } else {
                     let closure = if case == "crossed-closure" {
                         let other = Fixture::from_members(
@@ -1416,14 +1408,14 @@ fn native_new_ticket_canonical_crossed_ticket_and_unsafe_members_never_supply_au
                             [b"other OLD", b"other template", MEMBERS[2], MEMBERS[3]],
                         );
                         let closure =
-                            crate::restore_closure_model::ClosureRecord::decode(&other.closure)
+                            crate::restore_records::closure::ClosureRecord::decode(&other.closure)
                                 .unwrap();
                         other.cleanup();
                         closure
                     } else {
-                        crate::restore_closure_model::ClosureRecord::decode(&f.closure).unwrap()
+                        crate::restore_records::closure::ClosureRecord::decode(&f.closure).unwrap()
                     };
-                    crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+                    crate::restore_records::ticket::Ticket::from_bound_closure(
                         &closure,
                         nix::unistd::getuid().as_raw() + u32::from(case == "uid"),
                         2,
@@ -1433,7 +1425,7 @@ fn native_new_ticket_canonical_crossed_ticket_and_unsafe_members_never_supply_au
                     .encode()
                     .to_vec()
                 };
-                assert!(crate::restore_disposition_ticket_model::Ticket::decode(&raw).is_some());
+                assert!(crate::restore_records::ticket::Ticket::decode(&raw).is_some());
                 fs::remove_file(&path).unwrap();
                 drop(write(&path, &raw));
             }
@@ -1490,11 +1482,8 @@ fn native_new_ticket_every_sync_and_actual_disposition_cut_retains_original_tick
         let mut f = Fixture::new_committed("positive").with_ticket();
         let past = prior_audits(&f.state, 7);
         f.capture("positive").unwrap();
-        let held_ticket = File::open(
-            f.state
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
-        )
-        .unwrap();
+        let held_ticket =
+            File::open(f.state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap();
         let before = f
             .engine
             .lower
@@ -1546,7 +1535,7 @@ fn native_new_ticket_original_gate_failures_and_same_byte_ticket_swap_seal_once(
         assert!(
             f.finish_with(&mut |event| {
                 if event == step {
-                    let path = state.join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+                    let path = state.join(crate::restore_records::ticket::TICKET_MEMBER);
                     let bytes = fs::read(&path).unwrap();
                     fs::rename(&path, state.join("displaced-ticket")).unwrap();
                     drop(write(&path, &bytes));
@@ -1604,7 +1593,7 @@ fn native_new_ticket_actual_authenticated_archive_output_and_missing_observed_ro
         assert!(f.engine.sealed && f.engine.fresh_new_ticket.is_none());
         assert!(
             !f.state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                .join(crate::restore_records::complete::COMPLETE_MEMBER)
                 .exists()
         );
         f.cleanup();
@@ -1649,13 +1638,15 @@ fn native_new_complete_retained_watch_crosses_complete_capture_and_full_gate() {
 fn native_new_complete_fixed_closure_cut_preserves_ticket_complete_and_new_without_release() {
     let mut f = Fixture::new_committed("positive")
         .with_complete(NewCompletePresence::ClosureTicketComplete);
-    let closure = File::open(f.state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap();
-    let ticket_path = f
-        .state
-        .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+    let closure = File::open(
+        f.state
+            .join(crate::restore_records::closure::CLOSURE_MEMBER),
+    )
+    .unwrap();
+    let ticket_path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
     let complete_path = f
         .state
-        .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+        .join(crate::restore_records::complete::COMPLETE_MEMBER);
     let ticket = File::open(&ticket_path).unwrap();
     let complete = File::open(&complete_path).unwrap();
     let ticket_bytes = fs::read(&ticket_path).unwrap();
@@ -1684,7 +1675,7 @@ fn native_new_complete_fixed_closure_cut_preserves_ticket_complete_and_new_witho
     assert_eq!(closure.metadata().unwrap().nlink(), 0);
     assert!(
         !f.state
-            .join(crate::restore_closure_model::CLOSURE_MEMBER)
+            .join(crate::restore_records::closure::CLOSURE_MEMBER)
             .exists()
     );
     assert_eq!(
@@ -1725,16 +1716,16 @@ fn native_new_complete_only_history_cut_keeps_same_complete_and_all_prior_origin
         let mut f = Fixture::new_committed("positive")
             .with_complete(NewCompletePresence::ClosureTicketComplete);
         let past = prior_audits(&f.state, prior);
-        let closure =
-            File::open(f.state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap();
-        let ticket = File::open(
+        let closure = File::open(
             f.state
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                .join(crate::restore_records::closure::CLOSURE_MEMBER),
         )
         .unwrap();
+        let ticket =
+            File::open(f.state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap();
         let complete_path = f
             .state
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let complete = File::open(&complete_path).unwrap();
         let complete_raw = fs::read(&complete_path).unwrap();
         f.capture("positive").unwrap();
@@ -1755,11 +1746,8 @@ fn native_new_complete_only_history_cut_keeps_same_complete_and_all_prior_origin
                 "Complete-only cut with {prior} audits: {result:?}"
             );
             for (file, name) in [
-                (&closure, crate::restore_closure_model::CLOSURE_MEMBER),
-                (
-                    &ticket,
-                    crate::restore_disposition_ticket_model::TICKET_MEMBER,
-                ),
+                (&closure, crate::restore_records::closure::CLOSURE_MEMBER),
+                (&ticket, crate::restore_records::ticket::TICKET_MEMBER),
             ] {
                 assert_eq!(file.metadata().unwrap().nlink(), 0);
                 assert!(matches!(fs::symlink_metadata(f.state.join(name)),
@@ -1803,13 +1791,13 @@ fn complete_only_parent_sync_error_retains_originals(selected: TestUnlinkParentS
         .with_complete(NewCompletePresence::ClosureTicketComplete);
     let assertions = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let past = prior_audits(&f.state, 1);
-        let closure_path = f.state.join(crate::restore_closure_model::CLOSURE_MEMBER);
-        let ticket_path = f
+        let closure_path = f
             .state
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+            .join(crate::restore_records::closure::CLOSURE_MEMBER);
+        let ticket_path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
         let complete_path = f
             .state
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let originals = [&closure_path, &ticket_path, &complete_path].map(|path| {
             let file = File::open(path).unwrap();
             let metadata = file.metadata().unwrap();
@@ -1982,7 +1970,7 @@ fn native_new_complete_only_history_cut_failure_never_publishes_or_releases() {
         let past = prior_audits(&f.state, 1);
         let complete_path = f
             .state
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let complete = File::open(&complete_path).unwrap();
         let raw = fs::read(&complete_path).unwrap();
         f.capture("positive").unwrap();
@@ -2037,9 +2025,9 @@ fn native_new_complete_only_history_cut_failure_never_publishes_or_releases() {
 #[test]
 fn native_new_complete_only_history_cut_refuses_replaced_originals_before_unlink() {
     for name in [
-        crate::restore_closure_model::CLOSURE_MEMBER,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+        crate::restore_records::closure::CLOSURE_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
         native_history::NAMES[0],
     ] {
         let mut f = Fixture::new_committed("positive")
@@ -2111,13 +2099,13 @@ fn native_new_complete_only_post_sync_panic_keeps_originals_without_downstream()
         let mut f = Fixture::new_committed("positive")
             .with_complete(NewCompletePresence::ClosureTicketComplete);
         let past = prior_audits(&f.state, 1);
-        let closure_path = f.state.join(crate::restore_closure_model::CLOSURE_MEMBER);
-        let ticket_path = f
+        let closure_path = f
             .state
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+            .join(crate::restore_records::closure::CLOSURE_MEMBER);
+        let ticket_path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
         let complete_path = f
             .state
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let closure = File::open(&closure_path).unwrap();
         let ticket = File::open(&ticket_path).unwrap();
         let complete = File::open(&complete_path).unwrap();
@@ -2209,14 +2197,15 @@ fn native_new_complete_history_preserving_closure_cut_keeps_every_prior_original
         let mut f = Fixture::new_committed("positive")
             .with_complete(NewCompletePresence::ClosureTicketComplete);
         let past = prior_audits(&f.state, prior);
-        let closure =
-            File::open(f.state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap();
-        let ticket_path = f
-            .state
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+        let closure = File::open(
+            f.state
+                .join(crate::restore_records::closure::CLOSURE_MEMBER),
+        )
+        .unwrap();
+        let ticket_path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
         let complete_path = f
             .state
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let ticket = File::open(&ticket_path).unwrap();
         let complete = File::open(&complete_path).unwrap();
         let ticket_raw = fs::read(&ticket_path).unwrap();
@@ -2240,7 +2229,7 @@ fn native_new_complete_history_preserving_closure_cut_keeps_every_prior_original
         assert_eq!(closure.metadata().unwrap().nlink(), 0);
         assert!(
             !f.state
-                .join(crate::restore_closure_model::CLOSURE_MEMBER)
+                .join(crate::restore_records::closure::CLOSURE_MEMBER)
                 .exists()
         );
         assert_eq!(
@@ -2340,12 +2329,10 @@ fn native_new_complete_history_preserving_cut_keeps_originals_across_gate_failur
         let mut f = Fixture::new_committed("positive")
             .with_complete(NewCompletePresence::ClosureTicketComplete);
         let past = prior_audits(&f.state, 1);
-        let ticket_path = f
-            .state
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+        let ticket_path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
         let complete_path = f
             .state
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let ticket = fs::read(&ticket_path).unwrap();
         let complete = fs::read(&complete_path).unwrap();
         f.capture("positive").unwrap();
@@ -2456,14 +2443,14 @@ fn native_new_complete_postqualification_caller_refuses_recaptured_prior_history
         let original =
             inspect_authenticated(&config, &paths, uid, &lease, backup, [42; 32]).unwrap();
         assert!(original.is_history_preserving_closure_cut_source());
-        let closure_path = f.state.join(crate::restore_closure_model::CLOSURE_MEMBER);
-        let closure = File::open(&closure_path).unwrap();
-        let ticket_path = f
+        let closure_path = f
             .state
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+            .join(crate::restore_records::closure::CLOSURE_MEMBER);
+        let closure = File::open(&closure_path).unwrap();
+        let ticket_path = f.state.join(crate::restore_records::ticket::TICKET_MEMBER);
         let complete_path = f
             .state
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let ticket = fs::read(&ticket_path).unwrap();
         let complete = fs::read(&complete_path).unwrap();
         let qualified = std::cell::Cell::new(false);
@@ -2532,9 +2519,9 @@ fn native_new_complete_postqualification_caller_refuses_recaptured_prior_history
 #[test]
 fn native_new_complete_fixed_closure_cut_never_adopts_replaced_records() {
     for name in [
-        crate::restore_closure_model::CLOSURE_MEMBER,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+        crate::restore_records::closure::CLOSURE_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
     ] {
         let mut f = Fixture::new_committed("positive")
             .with_complete(NewCompletePresence::ClosureTicketComplete);
@@ -2575,14 +2562,10 @@ fn native_new_complete_fixed_closure_cut_gate_failures_never_release_or_unlink_t
     for offset in 1..32 {
         let mut f = Fixture::new_committed("positive")
             .with_complete(NewCompletePresence::ClosureTicketComplete);
-        let ticket = fs::read(
-            f.state
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
-        )
-        .unwrap();
+        let ticket = fs::read(f.state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap();
         let complete = fs::read(
             f.state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER),
+                .join(crate::restore_records::complete::COMPLETE_MEMBER),
         )
         .unwrap();
         f.capture("positive").unwrap();
@@ -2607,17 +2590,13 @@ fn native_new_complete_fixed_closure_cut_gate_failures_never_release_or_unlink_t
         assert!(f.engine.sealed && !f.engine.disposition_ready() && !f.engine.ordinary_handoff);
         assert!(!f.engine.unlinked[Slot::Scratch0 as usize] && !f.engine.disposition_done);
         assert_eq!(
-            fs::read(
-                f.state
-                    .join(crate::restore_disposition_ticket_model::TICKET_MEMBER)
-            )
-            .unwrap(),
+            fs::read(f.state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap(),
             ticket
         );
         assert_eq!(
             fs::read(
                 f.state
-                    .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                    .join(crate::restore_records::complete::COMPLETE_MEMBER)
             )
             .unwrap(),
             complete
@@ -2644,7 +2623,7 @@ fn native_new_complete_all_three_prefixes_append_same_observed_complete_and_pres
             let past = prior_audits(&f.state, prior);
             let path = f
                 .state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+                .join(crate::restore_records::complete::COMPLETE_MEMBER);
             let complete = File::open(&path).unwrap();
             let original = complete.metadata().unwrap();
             let raw = fs::read(&path).unwrap();
@@ -2764,7 +2743,7 @@ fn native_new_complete_unordered_torn_crossed_current_and_competing_shapes_refus
             let mut f = Fixture::new_committed(base_case).with_complete(presence);
             let path = f
                 .state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+                .join(crate::restore_records::complete::COMPLETE_MEMBER);
             match case {
                 "missing-complete" => fs::remove_file(&path).unwrap(),
                 "torn-complete" => OpenOptions::new()
@@ -2797,19 +2776,18 @@ fn native_new_complete_unordered_torn_crossed_current_and_competing_shapes_refus
                 "unordered" => {
                     if presence.closure() {
                         fs::remove_file(
-                            f.state
-                                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                            f.state.join(crate::restore_records::ticket::TICKET_MEMBER),
                         )
                         .unwrap();
                     } else {
                         drop(write(
-                            &f.state.join(crate::restore_closure_model::CLOSURE_MEMBER),
+                            &f.state
+                                .join(crate::restore_records::closure::CLOSURE_MEMBER),
                             &f.closure,
                         ));
                         if presence.ticket() {
                             fs::remove_file(
-                                f.state
-                                    .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                                f.state.join(crate::restore_records::ticket::TICKET_MEMBER),
                             )
                             .unwrap();
                         }
@@ -2868,7 +2846,7 @@ fn native_new_complete_sync_unlink_rename_faults_retain_same_fd_and_never_forge_
             let past = prior_audits(&f.state, 7);
             let held = File::open(
                 f.state
-                    .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER),
+                    .join(crate::restore_records::complete::COMPLETE_MEMBER),
             )
             .unwrap();
             let original = held.metadata().unwrap().ino();
@@ -2904,7 +2882,7 @@ fn native_new_complete_observed_files_absences_and_catalogue_target_swaps_never_
             f.capture("positive").unwrap();
             let path = f
                 .state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+                .join(crate::restore_records::complete::COMPLETE_MEMBER);
             match case {
                 "complete-inode" => {
                     let raw = fs::read(&path).unwrap();

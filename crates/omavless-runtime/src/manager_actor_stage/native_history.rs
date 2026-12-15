@@ -62,8 +62,8 @@ fn absent(state: &File, name: &str) -> Result<(), Unavailable> {
 fn bytes(
     file: &File,
     until: Instant,
-) -> Result<[u8; crate::restore_disposition_complete_model::COMPLETE_BYTES], Unavailable> {
-    let mut raw = [0; crate::restore_disposition_complete_model::COMPLETE_BYTES];
+) -> Result<[u8; crate::restore_records::complete::COMPLETE_BYTES], Unavailable> {
+    let mut raw = [0; crate::restore_records::complete::COMPLETE_BYTES];
     tick(until)?;
     file.read_exact_at(&mut raw, 0).map_err(|_| Unavailable)?;
     tick(until)?;
@@ -157,8 +157,7 @@ impl History {
                         || m.nlink() != 1
                         || m.uid() != uid
                         || m.gid() != gid
-                        || m.len()
-                            != crate::restore_disposition_complete_model::COMPLETE_BYTES as u64
+                        || m.len() != crate::restore_records::complete::COMPLETE_BYTES as u64
                         || flistxattr(file, &mut attributes).map_err(|_| Unavailable)? != 0
                     {
                         return Err(Unavailable);
@@ -166,8 +165,7 @@ impl History {
                     let raw = bytes(file, until)?;
                     // Integrity data only. No generation/login/lease/owner is
                     // produced from an older record, and its bytes are unchanged.
-                    if crate::restore_disposition_complete_model::CompleteRecord::decode(&raw)
-                        .is_none()
+                    if crate::restore_records::complete::CompleteRecord::decode(&raw).is_none()
                         || stamp(m) != stamp(&file.metadata().map_err(|_| Unavailable)?)
                         || stamp(m) != named_stamp(state, name)?
                     {
@@ -236,7 +234,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
-    fn audit() -> [u8; crate::restore_disposition_complete_model::COMPLETE_BYTES] {
+    fn audit() -> [u8; crate::restore_records::complete::COMPLETE_BYTES] {
         let plan = planned_stage_identity([b"old", b"template", b"new", b"template"]).unwrap();
         let terminal = DecisionRecord::intent(7, None, &plan, [3; 16])
             .unwrap()
@@ -248,15 +246,16 @@ mod tests {
             b"template",
         );
         let closure =
-            crate::restore_closure_model::ClosureRecord::from_verified_receipt(&receipt).unwrap();
-        let ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+            crate::restore_records::closure::ClosureRecord::from_verified_receipt(&receipt)
+                .unwrap();
+        let ticket = crate::restore_records::ticket::Ticket::from_bound_closure(
             &closure,
             nix::unistd::getuid().as_raw(),
             7,
             None,
         )
         .unwrap();
-        crate::restore_disposition_complete_model::CompleteRecord::from_ticket(&ticket)
+        crate::restore_records::complete::CompleteRecord::from_ticket(&ticket)
             .unwrap()
             .encode()
     }

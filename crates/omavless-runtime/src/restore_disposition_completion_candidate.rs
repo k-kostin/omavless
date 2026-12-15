@@ -3,7 +3,7 @@
 //! record is still an existence fence until a separate historical reader and
 //! normal-owner admission are reviewed. No entrypoint calls this candidate.
 use super::*;
-use crate::restore_disposition_complete_model::{COMPLETE_BYTES, COMPLETE_MEMBER, CompleteRecord};
+use crate::restore_records::complete::{COMPLETE_BYTES, COMPLETE_MEMBER, CompleteRecord};
 use std::io::Write;
 
 #[path = "restore_disposition_historical_candidate.rs"]

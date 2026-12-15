@@ -6,10 +6,12 @@
 
 use crate::backup_source_candidate::open_private_directory;
 use crate::cutover::{CutoverPaths, MigrationLock, OwnershipPhase, read_marker_existing};
-use crate::restore_closure_model::{CLOSURE_MEMBER, ClosureRecord, RECORD_BYTES as CLOSURE_BYTES};
 use crate::restore_decision_candidate::{DecisionRecord, RECORD_BYTES};
 use crate::restore_executor_candidate::{NEW_SLOT, OLD_SLOT};
 use crate::restore_journal_candidate::read_desired_for_decision;
+use crate::restore_records::closure::{
+    CLOSURE_MEMBER, ClosureRecord, RECORD_BYTES as CLOSURE_BYTES,
+};
 use crate::restore_retirement_candidate::{
     RECEIPT_MEMBER, RetirementReceipt, durable_retirement_receipt,
 };
@@ -383,9 +385,7 @@ fn inspect_inventory_with_stage_check(
     receipt: &RetirementReceipt,
     before_stage_read: impl FnOnce(&File) -> Result<(), CleanupError>,
 ) -> Result<Observed, CleanupError> {
-    if crate::restore_disposition_ticket_model::pending_at(&paths.state_directory)
-        || crate::restore_disposition_complete_model::pending_at(&paths.state_directory)
-    {
+    if crate::pending_private_transaction::disposition_pending(&paths.state_directory) {
         return Err(CleanupError::ManualRecovery);
     }
     let parent = state.metadata().map_err(|_| CleanupError::ManualRecovery)?;
@@ -470,8 +470,7 @@ impl<'a> Context<'a> {
 
     fn check_bindings(&mut self) -> Result<Observed, CleanupError> {
         if !self.lock.authorizes(self.paths, self.uid)
-            || crate::restore_disposition_ticket_model::pending_at(&self.paths.state_directory)
-            || crate::restore_disposition_complete_model::pending_at(&self.paths.state_directory)
+            || crate::pending_private_transaction::disposition_pending(&self.paths.state_directory)
         {
             return Err(CleanupError::Admission);
         }
@@ -810,8 +809,8 @@ fn fixed_artifacts_absent(state: &File, config: &File) -> Result<bool, FinalizeE
         PENDING_DIRECTORY,
         TERMINAL,
         INTENT,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
     ] {
         if !absent(state, name)? {
             return Ok(false);

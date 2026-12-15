@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Inactive fixed ticket. Syntax is not authentication, durability or admission.
-use crate::restore_closure_model::{ClosureRecord, RECORD_BYTES as CLOSURE_BYTES};
-use sha2::{Digest, Sha256};
+//! A pending disposition binds a closure to a UID and owner generation.
+
+use crate::restore_records::closure::{ClosureRecord, RECORD_BYTES as CLOSURE_BYTES};
 
 pub(crate) const TICKET_MEMBER: &str = "restore-disposition.pending";
-/// Existence-only fence, including unsafe/inaccessible entries. Never decode
-/// a ticket here or infer permission from its contents.
-pub(crate) fn pending_at(directory: &std::path::Path) -> bool {
-    !matches!(std::fs::symlink_metadata(directory.join(TICKET_MEMBER)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-}
 const MAGIC: &[u8; 8] = b"OVRDSP01";
 const DOMAIN: &[u8] = b"omavless-restore-disposition-candidate-v1\0";
 const BODY: usize = 24 + CLOSURE_BYTES;
@@ -49,10 +43,7 @@ impl Ticket {
         raw[8..12].copy_from_slice(&self.uid.to_le_bytes());
         raw[16..24].copy_from_slice(&self.generation.to_le_bytes());
         raw[24..BODY].copy_from_slice(&self.closure.encode());
-        let mut hash = Sha256::new();
-        hash.update(DOMAIN);
-        hash.update(&raw[..BODY]);
-        raw[BODY..].copy_from_slice(&hash.finalize());
+        super::seal(DOMAIN, &mut raw);
         raw
     }
     pub(crate) fn decode(raw: &[u8]) -> Option<Self> {
@@ -89,6 +80,7 @@ impl Ticket {
     }
 
     /// Canonical nested comparison DATA, not a descriptor or former authority.
+    #[cfg(feature = "t4-manager-actor-service")]
     pub(crate) fn closure_data(&self) -> &ClosureRecord {
         &self.closure
     }
@@ -116,6 +108,7 @@ mod tests {
     use crate::restore_decision_candidate::{DecisionRecord, TerminalChoice};
     use crate::restore_retirement_candidate::RetirementReceipt;
     use crate::restore_staging_candidate::planned_stage_identity;
+    use sha2::{Digest, Sha256};
     #[test]
     fn disposition_ticket_rechecksummed_invalid_metadata_is_not_canonical() {
         let stage = planned_stage_identity([b"same", b"template", b"same", b"template"]).unwrap();

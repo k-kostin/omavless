@@ -42,13 +42,17 @@ class FirstRestoreOwnerExecution(unittest.TestCase):
         expected_calls = {
             "crate::routing_preset::pending_at",
             "crate::restore_staging_candidate::staging_pending_at",
-            "crate::restore_closure_model::CLOSURE_MEMBER",
-            "crate::restore_closure_model::NEXT_CLOSURE_MEMBER",
-            "crate::restore_disposition_ticket_model::pending_at",
-            "crate::restore_disposition_complete_model::pending_at",
-            "crate::restore_successor_handoff_model::SUCCESSOR_MEMBER",
+            "crate::restore_records::closure::CLOSURE_MEMBER",
+            "crate::restore_records::closure::NEXT_CLOSURE_MEMBER",
+            "crate::restore_records::handoff::SUCCESSOR_MEMBER",
         }
-        self.assertEqual(set(re.findall(r"crate::[A-Za-z_]+::[A-Za-z_]+", generic)), expected_calls)
+        self.assertIn("|| disposition_pending(directory)", generic)
+        disposition = (SRC / "pending_private_transaction.rs").read_text().split(
+            "pub(crate) fn disposition_pending(directory: &Path) -> bool {", 1)[1].split("\n}", 1)[0]
+        self.assertEqual("".join(disposition.split()),
+                         "journal_member_pending(directory,crate::restore_records::ticket::TICKET_MEMBER)"
+                         "||journal_member_pending(directory,crate::restore_records::complete::COMPLETE_MEMBER)")
+        self.assertEqual(set(re.findall(r"crate::[A-Za-z_]+(?:::[A-Za-z_]+)+", generic)), expected_calls)
         self.assertEqual(set(re.findall(r'"([^"]+)"', generic)), {
             "restore-decision.intent", "restore-decision.terminal", "restore-finalization.pending"})
         typed = (SRC / "native_coordinator/restore_first_execution.rs").read_text()

@@ -2,7 +2,7 @@
 //! Inactive create-only ticket. Every prefix remains a manual startup fence.
 //! No existing-ticket retry, historical permission, cleanup or normal owner.
 use super::*;
-use crate::restore_disposition_ticket_model::{TICKET_BYTES, TICKET_MEMBER, Ticket};
+use crate::restore_records::ticket::{TICKET_BYTES, TICKET_MEMBER, Ticket};
 use std::io::Write;
 
 #[path = "restore_disposition_resync_candidate.rs"]
@@ -281,7 +281,7 @@ fn publish(
             .map_err(|_| ExecutionError::Ambiguous)?;
         absent(
             &context.directories[0],
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
         )
         .map_err(|_| ExecutionError::Ambiguous)?;
         context
@@ -609,7 +609,7 @@ mod tests {
         let complete = f
             .paths
             .state_directory
-            .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+            .join(crate::restore_records::complete::COMPLETE_MEMBER);
         let result = run(&f, &lock, |point| {
             if point == Checkpoint::Created {
                 member(&complete, b"orphan");
@@ -862,18 +862,22 @@ mod tests {
     #[test]
     fn disposition_ticket_static_direct_effect_gate_matrix() {
         // Retention guard, NOT substitute for phase/effect integration tests.
+        for (source, count) in [
+            (include_str!("restore_staging_candidate.rs"), 5),
+            (include_str!("restore_executor_candidate.rs"), 1),
+            (include_str!("restore_retirement_candidate.rs"), 4),
+            (include_str!("restore_slot_retirement_candidate.rs"), 1),
+            (include_str!("restore_cleanup_candidate.rs"), 2),
+        ] {
+            assert_eq!(
+                source
+                    .matches("pending_private_transaction::disposition_pending(")
+                    .count(),
+                count
+            );
+        }
+        // Successor writers check both names relative to an open directory.
         for (name, source) in [
-            ("stage", include_str!("restore_staging_candidate.rs")),
-            ("executor", include_str!("restore_executor_candidate.rs")),
-            (
-                "retirement",
-                include_str!("restore_retirement_candidate.rs"),
-            ),
-            (
-                "slots",
-                include_str!("restore_slot_retirement_candidate.rs"),
-            ),
-            ("cleanup", include_str!("restore_cleanup_candidate.rs")),
             (
                 "successor",
                 include_str!("restore_successor_executor_candidate.rs"),
@@ -892,14 +896,8 @@ mod tests {
             ),
             ("next", include_str!("restore_successor_next_candidate.rs")),
         ] {
-            assert!(
-                source.contains("restore_disposition_ticket_model::"),
-                "{name}"
-            );
-            assert!(
-                source.contains("restore_disposition_complete_model::"),
-                "{name}"
-            );
+            assert!(source.contains("restore_records::ticket::"), "{name}");
+            assert!(source.contains("restore_records::complete::"), "{name}");
         }
     }
 }

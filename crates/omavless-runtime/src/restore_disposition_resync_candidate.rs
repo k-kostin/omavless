@@ -88,7 +88,7 @@ where
     let runtime = open_private_directory(&paths.runtime_base, uid).map_err(|_| REFUSE)?;
     absent(
         &directories[0],
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
     )?;
     let (raw, identity) = read_optional(&directories[0], TICKET_MEMBER, uid, TICKET_BYTES)
         .map_err(|_| REFUSE)?
@@ -173,7 +173,7 @@ where
             context.destination(&file, &identity, &raw)?;
             absent(
                 &context.directories[0],
-                crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+                crate::restore_records::complete::COMPLETE_MEMBER,
             )
         };
         check()?;

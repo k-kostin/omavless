@@ -661,8 +661,7 @@ impl<G: FnMut() -> bool> Bound<'_, G> {
     fn check_common(&mut self) -> Result<(), ExecutionError> {
         if !(self.gate)()
             || !self.lock.authorizes(self.paths, self.uid)
-            || crate::restore_disposition_ticket_model::pending_at(&self.paths.state_directory)
-            || crate::restore_disposition_complete_model::pending_at(&self.paths.state_directory)
+            || crate::pending_private_transaction::disposition_pending(&self.paths.state_directory)
         {
             return Err(ExecutionError::Admission);
         }

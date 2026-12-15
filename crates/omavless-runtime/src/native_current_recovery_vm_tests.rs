@@ -177,9 +177,9 @@ impl Held {
 const ABSENT: [&str; 10] = [
     "restore-decision.terminal",
     "restore-finalization.pending",
-    crate::restore_closure_model::CLOSURE_MEMBER,
+    crate::restore_records::closure::CLOSURE_MEMBER,
     "restore-closure.next",
-    crate::restore_disposition_ticket_model::TICKET_MEMBER,
+    crate::restore_records::ticket::TICKET_MEMBER,
     "restore-disposition.complete",
     "restore-successor.pending",
     "routing-preset.pending.json",
@@ -842,10 +842,10 @@ fn installed_current43_aborted_history8_completion() {
         // not this decoded member. Slot0 history remains its original inode.
         successor = Some(Held::open(
             &Path::new(STATE).join("restore-disposition.history.1"),
-            crate::restore_disposition_complete_model::COMPLETE_BYTES,
+            crate::restore_records::complete::COMPLETE_BYTES,
             false,
         )?);
-        if crate::restore_disposition_complete_model::CompleteRecord::decode(
+        if crate::restore_records::complete::CompleteRecord::decode(
             &successor.as_ref().ok_or(())?.bytes,
         )
         .is_none()

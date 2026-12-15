@@ -889,19 +889,18 @@ fn native_recovery_old_completion_retains_same_graph_and_endpoint_fault_prefixes
                 members[1],
             );
             let closure =
-                crate::restore_closure_model::ClosureRecord::from_verified_receipt(&receipt)
+                crate::restore_records::closure::ClosureRecord::from_verified_receipt(&receipt)
                     .unwrap();
-            let ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+            let ticket = crate::restore_records::ticket::Ticket::from_bound_closure(
                 &closure,
                 nix::unistd::getuid().as_raw(),
                 2,
                 Some(desired),
             )
             .unwrap();
-            let complete =
-                crate::restore_disposition_complete_model::CompleteRecord::from_ticket(&ticket)
-                    .unwrap()
-                    .encode();
+            let complete = crate::restore_records::complete::CompleteRecord::from_ticket(&ticket)
+                .unwrap()
+                .encode();
             for name in native_history::NAMES {
                 drop(write(&state.join(name), &complete));
             }
@@ -1618,9 +1617,9 @@ fn native_retirement_local_admission_case(
         &terminal, members[0], members[1],
     );
     let previous_closure =
-        crate::restore_closure_model::ClosureRecord::from_verified_receipt(&previous_receipt)
+        crate::restore_records::closure::ClosureRecord::from_verified_receipt(&previous_receipt)
             .unwrap();
-    let previous_ticket = crate::restore_disposition_ticket_model::Ticket::from_bound_closure(
+    let previous_ticket = crate::restore_records::ticket::Ticket::from_bound_closure(
         &previous_closure,
         nix::unistd::getuid().as_raw(),
         2,
@@ -1628,7 +1627,7 @@ fn native_retirement_local_admission_case(
     )
     .unwrap();
     let mut previous_bytes =
-        crate::restore_disposition_complete_model::CompleteRecord::from_ticket(&previous_ticket)
+        crate::restore_records::complete::CompleteRecord::from_ticket(&previous_ticket)
             .unwrap()
             .encode();
     if admission == Some("malformed") {
@@ -1728,8 +1727,8 @@ fn native_retirement_local_admission_case(
     // member of this engine. This remains true for every unrelated fence.
     for name in [
         crate::restore_retirement_candidate::RECEIPT_MEMBER,
-        crate::restore_closure_model::CLOSURE_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+        crate::restore_records::closure::CLOSURE_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
     ] {
         let path = state.join(name);
         write(&path, b"unowned");
@@ -1764,12 +1763,12 @@ fn native_retirement_local_admission_case(
         );
         assert!(
             !state
-                .join(crate::restore_closure_model::CLOSURE_MEMBER)
+                .join(crate::restore_records::closure::CLOSURE_MEMBER)
                 .exists()
         );
         assert!(
             !state
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                .join(crate::restore_records::complete::COMPLETE_MEMBER)
                 .exists()
         );
         assert!(!engine.unlinked.iter().any(|unlinked| *unlinked));
@@ -1936,8 +1935,8 @@ fn native_retirement_local_admission_case(
             .nlink(),
         1
     );
-    let ticket = crate::restore_disposition_ticket_model::Ticket::decode(&{
-        let mut bytes = [0; crate::restore_disposition_ticket_model::TICKET_BYTES];
+    let ticket = crate::restore_records::ticket::Ticket::decode(&{
+        let mut bytes = [0; crate::restore_records::ticket::TICKET_BYTES];
         engine
             .lower
             .io
@@ -1949,7 +1948,7 @@ fn native_retirement_local_admission_case(
     })
     .unwrap();
     assert!(
-        crate::restore_disposition_complete_model::CompleteRecord::decode(
+        crate::restore_records::complete::CompleteRecord::decode(
             &fs::read(state.join(native_history::NAMES[prior])).unwrap()
         )
         .unwrap()
@@ -2388,16 +2387,16 @@ impl NativeStageView<'_> {
     pub(crate) fn own_completion_member(self, name: &str) -> bool {
         let slot = if name == crate::restore_retirement_candidate::RECEIPT_MEMBER {
             Slot::Scratch2
-        } else if name == crate::restore_closure_model::CLOSURE_MEMBER {
+        } else if name == crate::restore_records::closure::CLOSURE_MEMBER {
             Slot::Scratch3
         } else if (self.engine.disposition
             || self.engine.ticket_observation_owned()
             || self.engine.complete_member_observed(Slot::Scratch0))
-            && name == crate::restore_disposition_ticket_model::TICKET_MEMBER
+            && name == crate::restore_records::ticket::TICKET_MEMBER
         {
             Slot::Scratch0
         } else if (self.engine.disposition || self.engine.complete_member_observed(Slot::Scratch1))
-            && name == crate::restore_disposition_complete_model::COMPLETE_MEMBER
+            && name == crate::restore_records::complete::COMPLETE_MEMBER
             && !self.engine.history
         {
             Slot::Scratch1
@@ -2431,11 +2430,11 @@ impl NativeStageView<'_> {
                         INTENT,
                         TERMINAL,
                         crate::restore_retirement_candidate::RECEIPT_MEMBER,
-                        crate::restore_closure_model::CLOSURE_MEMBER,
-                        crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-                        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-                        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-                        crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+                        crate::restore_records::closure::CLOSURE_MEMBER,
+                        crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+                        crate::restore_records::ticket::TICKET_MEMBER,
+                        crate::restore_records::complete::COMPLETE_MEMBER,
+                        crate::restore_records::handoff::SUCCESSOR_MEMBER,
                     ]
                     .iter()
                     .all(|name| {
@@ -2543,11 +2542,11 @@ impl NativeStageView<'_> {
             }
         }
         !crate::routing_preset::pending(paths) && [
-            "restore-finalization.pending", crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            "restore-finalization.pending", crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
+            crate::restore_records::handoff::SUCCESSOR_MEMBER,
         ].iter().all(|name| self.own_completion_member(name) || matches!(std::fs::symlink_metadata(paths.directory.join(name)), Err(error) if error.kind() == std::io::ErrorKind::NotFound))
     }
 }
@@ -3147,17 +3146,20 @@ impl NativeEngine {
                 Slot::Scratch2,
                 crate::restore_retirement_candidate::RECEIPT_MEMBER,
             ),
-            (Slot::Scratch3, crate::restore_closure_model::CLOSURE_MEMBER),
+            (
+                Slot::Scratch3,
+                crate::restore_records::closure::CLOSURE_MEMBER,
+            ),
             (
                 Slot::Scratch0,
-                crate::restore_disposition_ticket_model::TICKET_MEMBER,
+                crate::restore_records::ticket::TICKET_MEMBER,
             ),
             (
                 Slot::Scratch1,
                 if self.history {
                     self.audit.target()?
                 } else {
-                    crate::restore_disposition_complete_model::COMPLETE_MEMBER
+                    crate::restore_records::complete::COMPLETE_MEMBER
                 },
             ),
         ] {
@@ -3359,7 +3361,7 @@ impl NativeEngine {
             .map_err(|_| FirstError::StillFenced)?;
         #[cfg(all(test, not(feature = "product-private-backup")))]
         if matches!(slot, Slot::Scratch0)
-            && name == crate::restore_disposition_ticket_model::TICKET_MEMBER
+            && name == crate::restore_records::ticket::TICKET_MEMBER
             && self.retirement_permission == NativeRetirementPermission::NewTicketCutOnly
             && let Some(panic) = self.ticket_write_fault
         {
@@ -3381,7 +3383,7 @@ impl NativeEngine {
         let mut done = 0;
         #[cfg(all(test, not(feature = "product-private-backup")))]
         if matches!(slot, Slot::Scratch1)
-            && name == crate::restore_disposition_complete_model::COMPLETE_MEMBER
+            && name == crate::restore_records::complete::COMPLETE_MEMBER
             && self.retirement_permission == NativeRetirementPermission::CompletedCutOnly
             && let Some(panic) = self.complete_write_fault
         {
@@ -3897,12 +3899,11 @@ impl NativeEngine {
                         let selected = match self.unlink_parent_sync_fault {
                             Some(TestUnlinkParentSync::Closure) => {
                                 matches!(slot, Slot::Scratch3)
-                                    && name == crate::restore_closure_model::CLOSURE_MEMBER
+                                    && name == crate::restore_records::closure::CLOSURE_MEMBER
                             }
                             Some(TestUnlinkParentSync::Ticket) => {
                                 matches!(slot, Slot::Scratch0)
-                                    && name
-                                        == crate::restore_disposition_ticket_model::TICKET_MEMBER
+                                    && name == crate::restore_records::ticket::TICKET_MEMBER
                             }
                             None => false,
                         };
@@ -4002,7 +4003,7 @@ impl NativeEngine {
         }
         .map_err(|_| FirstError::Admission)?;
         let pending = crate::restore_retirement_candidate::RECEIPT_MEMBER;
-        let closure_name = crate::restore_closure_model::CLOSURE_MEMBER;
+        let closure_name = crate::restore_records::closure::CLOSURE_MEMBER;
         for name in [pending, closure_name] {
             if !matches!(
                 fstatat(
@@ -4052,8 +4053,9 @@ impl NativeEngine {
         self.own_unlink(Slot::State, Slot::Intent, INTENT, false, origin, until)?;
         // Receipt remains the durable existence fence through every destructive
         // operation. Closure is made durable/read back BEFORE its removal.
-        let closure = crate::restore_closure_model::ClosureRecord::from_verified_receipt(&receipt)
-            .map_err(|_| FirstError::StillFenced)?;
+        let closure =
+            crate::restore_records::closure::ClosureRecord::from_verified_receipt(&receipt)
+                .map_err(|_| FirstError::StillFenced)?;
         self.write(
             Slot::State,
             Slot::Scratch3,
@@ -4753,7 +4755,7 @@ impl NativeEngine {
     ) -> Result<
         (
             &'static str,
-            [u8; crate::restore_disposition_complete_model::COMPLETE_BYTES],
+            [u8; crate::restore_records::complete::COMPLETE_BYTES],
         ),
         FirstError,
     > {
@@ -4778,7 +4780,7 @@ impl NativeEngine {
     ) -> Result<
         (
             &'static str,
-            [u8; crate::restore_disposition_complete_model::COMPLETE_BYTES],
+            [u8; crate::restore_records::complete::COMPLETE_BYTES],
         ),
         FirstError,
     > {
@@ -4792,7 +4794,7 @@ impl NativeEngine {
         }
         self.check_native_completed_inner(origin, until)?;
         let member = self.audit.target().map_err(|_| FirstError::StillFenced)?;
-        let mut bytes = [0; crate::restore_disposition_complete_model::COMPLETE_BYTES];
+        let mut bytes = [0; crate::restore_records::complete::COMPLETE_BYTES];
         let original = self
             .lower
             .io
@@ -4856,8 +4858,8 @@ impl NativeEngine {
         if self.recovery_completion == RecoveryCompletionSelection::NewComplete {
             return self.dispose_new_complete_inner(origin, uid, generation, desired, cut, until);
         }
-        use crate::restore_disposition_complete_model::{COMPLETE_MEMBER, CompleteRecord};
-        use crate::restore_disposition_ticket_model::{TICKET_MEMBER, Ticket};
+        use crate::restore_records::complete::{COMPLETE_MEMBER, CompleteRecord};
+        use crate::restore_records::ticket::{TICKET_MEMBER, Ticket};
         if self.retirement_permission != NativeRetirementPermission::Complete
             || !self.completed
             || self.sealed
@@ -4894,8 +4896,8 @@ impl NativeEngine {
                 return Err(FirstError::StillFenced);
             }
         }
-        let size = crate::restore_closure_model::RECORD_BYTES;
-        let mut raw = [0; crate::restore_closure_model::RECORD_BYTES];
+        let size = crate::restore_records::closure::RECORD_BYTES;
+        let mut raw = [0; crate::restore_records::closure::RECORD_BYTES];
         let closure_file = self
             .lower
             .io
@@ -4906,7 +4908,7 @@ impl NativeEngine {
             .read_exact_at(&mut raw, 0)
             .map_err(|_| FirstError::StillFenced)?;
         tick(until).map_err(|_| FirstError::StillFenced)?;
-        let closure = crate::restore_closure_model::ClosureRecord::decode(&raw)
+        let closure = crate::restore_records::closure::ClosureRecord::decode(&raw)
             .map_err(|_| FirstError::StillFenced)?;
         if self.expected[Slot::Scratch3 as usize] != Some((size, Sha256::digest(raw).into())) {
             return Err(FirstError::StillFenced);
@@ -4942,7 +4944,7 @@ impl NativeEngine {
         self.own_unlink(
             Slot::State,
             Slot::Scratch3,
-            crate::restore_closure_model::CLOSURE_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
             false,
             origin,
             until,
@@ -4962,12 +4964,12 @@ impl NativeEngine {
     fn finish_native_history<O: NativeGate>(
         &mut self,
         origin: &mut O,
-        complete: &crate::restore_disposition_complete_model::CompleteRecord,
+        complete: &crate::restore_records::complete::CompleteRecord,
         cut: &mut impl FnMut(NativeStep) -> Result<(), FirstError>,
         until: Instant,
     ) -> Result<(), FirstError> {
-        use crate::restore_disposition_complete_model::COMPLETE_MEMBER;
-        use crate::restore_disposition_ticket_model::TICKET_MEMBER;
+        use crate::restore_records::complete::COMPLETE_MEMBER;
+        use crate::restore_records::ticket::TICKET_MEMBER;
         self.gate(origin, until)?;
         self.lower
             .binding(Slot::State, Slot::Scratch1, COMPLETE_MEMBER, false, until)
@@ -5058,11 +5060,11 @@ impl NativeEngine {
             INTENT,
             TERMINAL,
             crate::restore_retirement_candidate::RECEIPT_MEMBER,
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
             TICKET_MEMBER,
             COMPLETE_MEMBER,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            crate::restore_records::handoff::SUCCESSOR_MEMBER,
         ] {
             tick(until).map_err(|_| FirstError::StillFenced)?;
             if !matches!(

@@ -130,9 +130,9 @@ mod tests {
     use super::*;
     use crate::desired::OwnedObservation;
     use crate::lifecycle::{HostStepError, NativeLocalObservation};
-    use crate::restore_disposition_ticket_model::TICKET_MEMBER;
     use crate::restore_executor_candidate::successor::rotation::final_review::disposition::publish_disposition;
     use crate::restore_executor_candidate::successor::tests::second;
+    use crate::restore_records::ticket::TICKET_MEMBER;
     use crate::restore_successor_publication_candidate::tests::{Fixture, backup};
     use std::{
         fs,

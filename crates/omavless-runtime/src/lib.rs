@@ -14,35 +14,24 @@ pub mod close_acceptance;
 pub mod developer_current_restore;
 mod managed_close_receipt;
 mod pending_private_transaction;
-#[allow(dead_code)]
-mod private_recovery_request_candidate;
 pub mod product_scope;
 #[cfg(test)]
 mod restore_abort_process_support_tests;
 #[allow(dead_code)]
 mod restore_cleanup_candidate;
 #[allow(dead_code)]
-mod restore_closure_model;
-#[allow(dead_code)]
 mod restore_decision_candidate;
-#[allow(dead_code)]
-mod restore_disposition_complete_model;
-#[allow(dead_code)]
-mod restore_disposition_model;
-#[allow(dead_code)]
-mod restore_disposition_ticket_model;
 #[allow(dead_code)]
 mod restore_executor_candidate;
 #[allow(dead_code)]
 mod restore_journal_candidate;
+mod restore_records;
 #[allow(dead_code)]
 mod restore_retirement_candidate;
 #[allow(dead_code)]
 mod restore_slot_retirement_candidate;
 mod restore_staging_candidate;
 mod restore_successor_coexistence_candidate;
-#[allow(dead_code)]
-mod restore_successor_handoff_model;
 mod restore_successor_publication_candidate;
 #[cfg(feature = "product-image-witness")]
 pub mod selected_set_reply_loss;

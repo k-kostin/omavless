@@ -60,7 +60,7 @@ impl NativeEngine {
             && self.stage_name.is_none()
             && self.lower.original[Slot::Scratch3 as usize].is_some()
             && self.expected[Slot::Scratch3 as usize]
-                .is_some_and(|(size, _)| size == crate::restore_closure_model::RECORD_BYTES)
+                .is_some_and(|(size, _)| size == crate::restore_records::closure::RECORD_BYTES)
             && self.lower.original[Slot::Scratch2 as usize].is_none()
             && self.lower.io.original(Slot::Scratch2).is_err()
             && self.expected[Slot::Scratch2 as usize].is_none()
@@ -72,7 +72,7 @@ impl NativeEngine {
             && self.fresh_final_old.as_ref().is_some_and(|qualified| {
                 self.expected[Slot::Scratch3 as usize]
                     == Some((
-                        crate::restore_closure_model::RECORD_BYTES,
+                        crate::restore_records::closure::RECORD_BYTES,
                         qualified.closure_digest,
                     ))
             })
@@ -82,7 +82,7 @@ impl NativeEngine {
             && self.fresh_final_new.as_ref().is_some_and(|qualified| {
                 self.expected[Slot::Scratch3 as usize]
                     == Some((
-                        crate::restore_closure_model::RECORD_BYTES,
+                        crate::restore_records::closure::RECORD_BYTES,
                         qualified.closure_digest,
                     ))
             })
@@ -111,8 +111,8 @@ impl NativeEngine {
             INTENT,
             TERMINAL,
             crate::restore_retirement_candidate::RECEIPT_MEMBER,
-            crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+            crate::restore_records::handoff::SUCCESSOR_MEMBER,
             "routing-preset.pending.json",
         ] {
             tick(until)?;
@@ -200,11 +200,11 @@ impl NativeEngine {
         let raw = self.recover_member(
             Slot::State,
             Slot::Scratch3,
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_closure_model::RECORD_BYTES,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::closure::RECORD_BYTES,
             until,
         )?;
-        let closure = crate::restore_closure_model::ClosureRecord::decode(&raw)
+        let closure = crate::restore_records::closure::ClosureRecord::decode(&raw)
             .map_err(|_| FirstError::Admission)?;
         // These LIVE roles name original CURRENT descriptors. For FinalNew
         // they are NEW; no missing former OLD inode/lineage is reconstructed.
@@ -226,7 +226,7 @@ impl NativeEngine {
             return Err(FirstError::Admission);
         }
         if choice == FinalOutputChoice::NewTicketCommitted {
-            use crate::restore_disposition_ticket_model::{TICKET_BYTES, TICKET_MEMBER, Ticket};
+            use crate::restore_records::ticket::{TICKET_BYTES, TICKET_MEMBER, Ticket};
             let bytes = self.recover_member(
                 Slot::State,
                 Slot::Scratch0,
@@ -257,12 +257,12 @@ impl NativeEngine {
         if !(0..state.count).all(|index| {
             let name = &state.names[index][..state.lengths[index]];
             !(name.starts_with(b"restore-") || name.starts_with(b".restore-"))
-                || name == crate::restore_closure_model::CLOSURE_MEMBER.as_bytes()
+                || name == crate::restore_records::closure::CLOSURE_MEMBER.as_bytes()
                 || native_history::NAMES
                     .iter()
                     .any(|allowed| allowed.as_bytes() == name)
                 || (choice == FinalOutputChoice::NewTicketCommitted
-                    && name == crate::restore_disposition_ticket_model::TICKET_MEMBER.as_bytes())
+                    && name == crate::restore_records::ticket::TICKET_MEMBER.as_bytes())
         }) || !(0..self.catalogues[0].count).all(|index| {
             let config = &self.catalogues[0];
             let name = &config.names[index][..config.lengths[index]];
@@ -369,7 +369,7 @@ impl NativeEngine {
         self.gate(origin, until)?;
         let (size, closure_digest) =
             self.expected[Slot::Scratch3 as usize].ok_or(FirstError::StillFenced)?;
-        if size != crate::restore_closure_model::RECORD_BYTES {
+        if size != crate::restore_records::closure::RECORD_BYTES {
             return Err(FirstError::StillFenced);
         }
         // No fallible work between final original checks and this concrete new

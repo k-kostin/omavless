@@ -142,13 +142,13 @@ impl<H: LifecycleHost> ProductionNativeOwner<H> {
                 .map_err(|_| REFUSE)?;
         let closure = read_optional(
             &state,
-            crate::restore_closure_model::CLOSURE_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
             uid,
-            crate::restore_closure_model::RECORD_BYTES,
+            crate::restore_records::closure::RECORD_BYTES,
         )
         .map_err(|_| REFUSE)?
         .ok_or(REFUSE)?;
-        crate::restore_closure_model::ClosureRecord::decode(&closure.0).map_err(|_| REFUSE)?;
+        crate::restore_records::closure::ClosureRecord::decode(&closure.0).map_err(|_| REFUSE)?;
         let lock = MigrationLock::acquire_absent(&paths, uid).map_err(lock_error)?;
         let lock_identity = std::fs::symlink_metadata(&paths.operation_lock).map_err(|_| REFUSE)?;
         // No drop/reacquire window: this exact new flock spans both observations.
@@ -519,7 +519,7 @@ pub(super) mod tests {
             if n == 2 {
                 let c = paths
                     .state_directory
-                    .join(crate::restore_closure_model::CLOSURE_MEMBER);
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER);
                 let bytes = fs::read(&c).unwrap();
                 let replacement = c.with_extension("replacement");
                 private(&replacement, &bytes);

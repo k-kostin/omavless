@@ -260,10 +260,10 @@ fn closure_cut_wrong_prefix_refuses_before_native_capture_or_stop() {
     } else {
         FreshRecoveryMode::CutNewCompleteAfterClosure
     };
-    use crate::restore_closure_model::CLOSURE_MEMBER;
-    use crate::restore_disposition_complete_model::COMPLETE_MEMBER;
-    use crate::restore_disposition_ticket_model::TICKET_MEMBER;
     use crate::restore_executor_candidate::successor::tests::second;
+    use crate::restore_records::closure::CLOSURE_MEMBER;
+    use crate::restore_records::complete::COMPLETE_MEMBER;
+    use crate::restore_records::ticket::TICKET_MEMBER;
     use std::os::unix::fs::PermissionsExt;
     let (f, lock, ticket, complete) = crate::restore_recovery_preview::tests::final_shape(true);
     for (name, bytes) in [
@@ -1057,7 +1057,7 @@ fn native_ordinary_current_marker_pending_and_lease_drift_are_permanent_refusal(
             "pending" => fs::write(
                 paths
                     .state_directory
-                    .join(crate::restore_closure_model::CLOSURE_MEMBER),
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
                 b"foreign",
             )
             .unwrap(),
@@ -1071,7 +1071,7 @@ fn native_ordinary_current_marker_pending_and_lease_drift_are_permanent_refusal(
             "pending" => fs::remove_file(
                 paths
                     .state_directory
-                    .join(crate::restore_closure_model::CLOSURE_MEMBER),
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
             )
             .unwrap(),
             "lease" => fs::rename(base.join("original-lock"), &paths.operation_lock).unwrap(),
@@ -1488,11 +1488,11 @@ impl NativeRecoveryOrigin<'_> {
         for name in [
             "routing-preset.pending.json",
             "restore-finalization.pending",
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
+            crate::restore_records::handoff::SUCCESSOR_MEMBER,
         ] {
             if !view.own_completion_member(name) && !absent(&self.paths.state_directory.join(name))
             {

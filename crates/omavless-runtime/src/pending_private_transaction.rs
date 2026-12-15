@@ -20,14 +20,20 @@ pub(crate) fn pending_at(directory: &Path) -> bool {
         || journal_member_pending(directory, "restore-decision.intent")
         || journal_member_pending(directory, "restore-decision.terminal")
         || journal_member_pending(directory, "restore-finalization.pending")
-        || journal_member_pending(directory, crate::restore_closure_model::CLOSURE_MEMBER)
-        || journal_member_pending(directory, crate::restore_closure_model::NEXT_CLOSURE_MEMBER)
-        || crate::restore_disposition_ticket_model::pending_at(directory)
-        || crate::restore_disposition_complete_model::pending_at(directory)
+        || journal_member_pending(directory, crate::restore_records::closure::CLOSURE_MEMBER)
         || journal_member_pending(
             directory,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
         )
+        || disposition_pending(directory)
+        || journal_member_pending(directory, crate::restore_records::handoff::SUCCESSOR_MEMBER)
+}
+
+/// Both records block ordinary writes, including a completion with no ticket.
+/// Keep the checks at each effect boundary, never cache the result.
+pub(crate) fn disposition_pending(directory: &Path) -> bool {
+    journal_member_pending(directory, crate::restore_records::ticket::TICKET_MEMBER)
+        || journal_member_pending(directory, crate::restore_records::complete::COMPLETE_MEMBER)
 }
 
 fn journal_member_pending(directory: &Path, name: &str) -> bool {
@@ -51,17 +57,49 @@ mod tests {
             "restore-decision.intent",
             "restore-decision.terminal",
             "restore-finalization.pending",
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
+            crate::restore_records::handoff::SUCCESSOR_MEMBER,
         ] {
+            let disposition = matches!(
+                name,
+                crate::restore_records::ticket::TICKET_MEMBER
+                    | crate::restore_records::complete::COMPLETE_MEMBER
+            );
             fs::write(root.join(name), b"incomplete").unwrap();
+            assert_eq!(disposition_pending(&root), disposition);
             assert!(pending_at(&root));
             fs::remove_file(root.join(name)).unwrap();
+            std::os::unix::fs::symlink("missing-target", root.join(name)).unwrap();
+            assert!(pending_at(&root));
+            assert_eq!(disposition_pending(&root), disposition);
+            fs::remove_file(root.join(name)).unwrap();
+            assert!(!pending_at(&root));
         }
         assert!(!pending_at(&root));
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn completion_never_cancels_the_ordinary_pending_fence() {
+        let home = std::env::var_os("HOME").unwrap();
+        let root = crate::test_temp::directory_under(Path::new(&home), "restore-fences").unwrap();
+        let pending = root.join("restore-finalization.pending");
+        let complete = root.join(crate::restore_records::closure::CLOSURE_MEMBER);
+        fs::write(&pending, b"synthetic").unwrap();
+        assert!(pending_at(&root));
+        fs::write(&complete, b"synthetic").unwrap();
+        assert!(pending_at(&root));
+        fs::remove_file(pending).unwrap();
+        assert!(pending_at(&root));
+        fs::remove_file(complete).unwrap();
+        assert!(!pending_at(&root));
+        fs::remove_dir(root).unwrap();
+    }
 }
+
+#[cfg(test)]
+#[path = "restore_startup_guard_tests.rs"]
+mod startup_guards;

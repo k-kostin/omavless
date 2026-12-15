@@ -118,10 +118,7 @@ fn catalogue(root: &Path) -> Vec<(String, Stamp, Vec<String>)> {
         .collect()
 }
 fn complete_relative() -> String {
-    format!(
-        "s/{}",
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER
-    )
+    format!("s/{}", crate::restore_records::complete::COMPLETE_MEMBER)
 }
 
 #[test]

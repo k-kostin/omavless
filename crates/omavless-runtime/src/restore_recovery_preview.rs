@@ -6,17 +6,17 @@
 use crate::backup_source_candidate::open_private_directory;
 use crate::cutover::{CutoverPaths, MigrationLock, OwnershipPhase, read_marker_existing};
 use crate::restore_cleanup_candidate::{PrivateMember, read_optional};
-use crate::restore_closure_model::{CLOSURE_MEMBER, ClosureRecord, NEXT_CLOSURE_MEMBER};
 use crate::restore_decision_candidate::{DecisionPhase, RecoveryReview};
-use crate::restore_disposition_complete_model::{COMPLETE_BYTES, COMPLETE_MEMBER, CompleteRecord};
-use crate::restore_disposition_ticket_model::{TICKET_BYTES, TICKET_MEMBER, Ticket};
 use crate::restore_executor_candidate::{NEW_SLOT, OLD_SLOT};
 use crate::restore_journal_candidate::{inspect_decision_journal, read_desired_for_decision};
+use crate::restore_records::closure::{CLOSURE_MEMBER, ClosureRecord, NEXT_CLOSURE_MEMBER};
+use crate::restore_records::complete::{COMPLETE_BYTES, COMPLETE_MEMBER, CompleteRecord};
+use crate::restore_records::handoff::SUCCESSOR_MEMBER;
+use crate::restore_records::ticket::{TICKET_BYTES, TICKET_MEMBER, Ticket};
 use crate::restore_retirement_candidate::{RECEIPT_BYTES, RECEIPT_MEMBER};
 use crate::restore_staging_candidate::{
     PENDING_DIRECTORY, classify_live_pair_bound, read_staged_pair,
 };
-use crate::restore_successor_handoff_model::SUCCESSOR_MEMBER;
 use nix::fcntl::{OFlag, openat};
 use nix::sys::stat::Mode;
 use omavless_domain::private_backup::OpenedBackup;
@@ -181,15 +181,18 @@ const RECORDS: [(&str, usize); 8] = [
         "restore-decision.terminal",
         crate::restore_decision_candidate::RECORD_BYTES,
     ),
-    (CLOSURE_MEMBER, crate::restore_closure_model::RECORD_BYTES),
+    (
+        CLOSURE_MEMBER,
+        crate::restore_records::closure::RECORD_BYTES,
+    ),
     (
         NEXT_CLOSURE_MEMBER,
-        crate::restore_closure_model::RECORD_BYTES,
+        crate::restore_records::closure::RECORD_BYTES,
     ),
     (RECEIPT_MEMBER, RECEIPT_BYTES),
     (
         SUCCESSOR_MEMBER,
-        crate::restore_successor_handoff_model::RECORD_BYTES,
+        crate::restore_records::handoff::RECORD_BYTES,
     ),
     (TICKET_MEMBER, TICKET_BYTES),
     (COMPLETE_MEMBER, COMPLETE_BYTES),

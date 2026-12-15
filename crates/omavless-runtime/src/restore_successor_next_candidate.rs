@@ -84,11 +84,11 @@ impl Context<'_> {
         absent(&self.directories[0], "routing-preset.pending.json")?;
         absent(
             &self.directories[0],
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
         )?;
         absent(
             &self.directories[0],
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
         )?;
         if self.snapshot.desired
             != read_desired_for_decision(self.paths, self.uid, self.lock).map_err(|_| REFUSE)?

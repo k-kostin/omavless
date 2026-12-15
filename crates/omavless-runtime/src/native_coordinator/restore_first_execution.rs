@@ -246,11 +246,11 @@ pub(super) fn pending_allowed(
         && !crate::routing_preset::pending(paths)
         && [
             "restore-finalization.pending",
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
+            crate::restore_records::handoff::SUCCESSOR_MEMBER,
         ]
         .iter()
         .all(|name| absent(&paths.directory.join(name)))

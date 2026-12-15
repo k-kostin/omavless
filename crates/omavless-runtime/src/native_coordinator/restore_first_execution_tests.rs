@@ -68,14 +68,18 @@ fn native_new_ticket_real_cut_and_always_ok_publisher_never_complete_or_handoff(
         assert_eq!(f.owner.revision(), 0);
         assert_eq!(original.metadata().unwrap().nlink(), 0);
         assert_eq!(fs::read(&f.store).unwrap(), expected.as_slice());
-        let closure = crate::restore_closure_model::ClosureRecord::decode(
-            &fs::read(f.state().join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
-        )
-        .unwrap();
-        let ticket = crate::restore_disposition_ticket_model::Ticket::decode(
+        let closure = crate::restore_records::closure::ClosureRecord::decode(
             &fs::read(
                 f.state()
-                    .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let ticket = crate::restore_records::ticket::Ticket::decode(
+            &fs::read(
+                f.state()
+                    .join(crate::restore_records::ticket::TICKET_MEMBER),
             )
             .unwrap(),
         )
@@ -174,7 +178,7 @@ fn native_new_ticket_panic_and_error_before_or_after_ticket_always_block_the_adm
         assert_eq!(f.owner.revision(), 0);
         assert!(
             !f.state()
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                .join(crate::restore_records::complete::COMPLETE_MEMBER)
                 .exists()
         );
         assert!(!f.state().join("restore-disposition.history").exists());
@@ -212,19 +216,19 @@ fn native_new_ticket_actual_partial_write_error_and_unwind_keep_fence_ticket_fd_
         assert!(f.owner.transaction.independently_blocked());
         let raw = fs::read(
             f.state()
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                .join(crate::restore_records::ticket::TICKET_MEMBER),
         )
         .unwrap();
         assert_eq!(raw.len(), 8);
-        assert!(crate::restore_disposition_ticket_model::Ticket::decode(&raw).is_none());
+        assert!(crate::restore_records::ticket::Ticket::decode(&raw).is_none());
         assert!(
             f.state()
-                .join(crate::restore_closure_model::CLOSURE_MEMBER)
+                .join(crate::restore_records::closure::CLOSURE_MEMBER)
                 .exists()
         );
         assert!(
             !f.state()
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                .join(crate::restore_records::complete::COMPLETE_MEMBER)
                 .exists()
         );
         let paths = f.owner.transaction.cutover_paths().clone();
@@ -336,17 +340,16 @@ fn native_new_complete_real_all_three_cut_and_noop_never_unlink_complete_or_gran
         assert_eq!(f.owner.revision(), 0);
         assert_eq!(fs::read(&f.store).unwrap(), expected.as_slice());
         let state = f.state();
-        let closure = crate::restore_closure_model::ClosureRecord::decode(
-            &fs::read(state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
+        let closure = crate::restore_records::closure::ClosureRecord::decode(
+            &fs::read(state.join(crate::restore_records::closure::CLOSURE_MEMBER)).unwrap(),
         )
         .unwrap();
-        let ticket = crate::restore_disposition_ticket_model::Ticket::decode(
-            &fs::read(state.join(crate::restore_disposition_ticket_model::TICKET_MEMBER)).unwrap(),
+        let ticket = crate::restore_records::ticket::Ticket::decode(
+            &fs::read(state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap(),
         )
         .unwrap();
-        let complete = crate::restore_disposition_complete_model::CompleteRecord::decode(
-            &fs::read(state.join(crate::restore_disposition_complete_model::COMPLETE_MEMBER))
-                .unwrap(),
+        let complete = crate::restore_records::complete::CompleteRecord::decode(
+            &fs::read(state.join(crate::restore_records::complete::COMPLETE_MEMBER)).unwrap(),
         )
         .unwrap();
         let marker = crate::cutover::read_marker_existing(
@@ -445,9 +448,9 @@ fn native_new_complete_genuine_current_owner_cut_preserves_prior_audit_before_st
         }
         assert!(!f.stage().exists());
         for name in [
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
         ] {
             assert_eq!(f.state().join(name).exists(), prior < 8);
         }
@@ -481,18 +484,17 @@ fn native_new_complete_actual_partial_complete_write_error_and_unwind_retain_all
         );
         assert!(f.owner.transaction.independently_blocked());
         let state = f.state();
-        let raw = fs::read(state.join(crate::restore_disposition_complete_model::COMPLETE_MEMBER))
-            .unwrap();
+        let raw = fs::read(state.join(crate::restore_records::complete::COMPLETE_MEMBER)).unwrap();
         assert_eq!(raw.len(), 8);
-        assert!(crate::restore_disposition_complete_model::CompleteRecord::decode(&raw).is_none());
+        assert!(crate::restore_records::complete::CompleteRecord::decode(&raw).is_none());
         assert!(
             state
-                .join(crate::restore_closure_model::CLOSURE_MEMBER)
+                .join(crate::restore_records::closure::CLOSURE_MEMBER)
                 .exists()
         );
         assert!(
             state
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER)
+                .join(crate::restore_records::ticket::TICKET_MEMBER)
                 .exists()
         );
         assert!(!state.join("restore-disposition.history").exists());
@@ -660,7 +662,7 @@ fn native_final_new_real_committed_retirement_cut_and_unreached_callback_never_g
             "restore-decision.intent",
             "restore-decision.terminal",
             "restore-finalization.pending",
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
             "restore-disposition.complete",
             "restore-disposition.history",
         ] {
@@ -669,8 +671,8 @@ fn native_final_new_real_committed_retirement_cut_and_unreached_callback_never_g
                 "public cut absence {name}"
             );
         }
-        let closure = crate::restore_closure_model::ClosureRecord::decode(
-            &fs::read(state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
+        let closure = crate::restore_records::closure::ClosureRecord::decode(
+            &fs::read(state.join(crate::restore_records::closure::CLOSURE_MEMBER)).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -810,7 +812,7 @@ fn native_final_old_producer_consumes_real_pause_and_cuts_only_receipt_absent() 
         "restore-decision.intent",
         "restore-decision.terminal",
         "restore-finalization.pending",
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
         "restore-disposition.complete",
         "restore-disposition.history",
     ] {
@@ -819,8 +821,8 @@ fn native_final_old_producer_consumes_real_pause_and_cuts_only_receipt_absent() 
             "public fixture {name}"
         );
     }
-    let closure = crate::restore_closure_model::ClosureRecord::decode(
-        &fs::read(state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
+    let closure = crate::restore_records::closure::ClosureRecord::decode(
+        &fs::read(state.join(crate::restore_records::closure::CLOSURE_MEMBER)).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -1543,7 +1545,7 @@ fn previewed_pair_same_count_replacement_denied_before_slot_then_matching_real_c
     assert_eq!(restored["startup"]["enabled"], false);
     assert_eq!(f.owner.desired().unwrap(), desired_before);
     let history = fs::read(f.state().join("restore-disposition.history")).unwrap();
-    assert!(crate::restore_disposition_complete_model::CompleteRecord::decode(&history).is_some());
+    assert!(crate::restore_records::complete::CompleteRecord::decode(&history).is_some());
     assert_eq!(f.owner.execute_previewed_pair(&first).unwrap(), result);
     assert_eq!(fs::read(&f.store).unwrap(), expected_store.as_slice());
     assert_eq!(
@@ -1658,7 +1660,7 @@ fn native_committed_completion_retains_new_pair_and_one_original_ordinary_lease(
         f.owner.execute_onboarding(&request).unwrap(),
         NativeOwnerExecution::Replay(_)
     ));
-    let history = crate::restore_disposition_complete_model::CompleteRecord::decode(
+    let history = crate::restore_records::complete::CompleteRecord::decode(
         &fs::read(f.state().join("restore-disposition.history")).unwrap(),
     )
     .unwrap();
@@ -1708,7 +1710,7 @@ fn native_committed_completion_late_terminal_source_history_and_effect_cuts_keep
                         );
                     }
                     ("late-fence", NativeStep::Terminal) => private(
-                        &state.join(crate::restore_closure_model::NEXT_CLOSURE_MEMBER),
+                        &state.join(crate::restore_records::closure::NEXT_CLOSURE_MEMBER),
                         b"foreign",
                     ),
                     ("history-collision", NativeStep::Terminal) => private(
@@ -1735,7 +1737,7 @@ fn native_committed_completion_late_terminal_source_history_and_effect_cuts_keep
                         );
                     }
                     ("history-late-fence", NativeStep::History) => private(
-                        &state.join(crate::restore_closure_model::NEXT_CLOSURE_MEMBER),
+                        &state.join(crate::restore_records::closure::NEXT_CLOSURE_MEMBER),
                         b"late foreign fence",
                     ),
                     _ => {}
@@ -2663,7 +2665,7 @@ fn first_restore_owner_late_execution_gates_refuse_without_automatic_rollback() 
                         )
                         .unwrap(),
                         2 | 6 => private(
-                            &state.join(crate::restore_closure_model::CLOSURE_MEMBER),
+                            &state.join(crate::restore_records::closure::CLOSURE_MEMBER),
                             b"late foreign fence",
                         ),
                         3 => owner.transaction.host_mut().idle = false,
@@ -2730,7 +2732,8 @@ fn first_restore_owner_wrong_archive_and_existing_fence_have_no_stage_effect() {
         let mut f = Fixture::new();
         if pending {
             private(
-                &f.state().join(crate::restore_closure_model::CLOSURE_MEMBER),
+                &f.state()
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
                 b"history",
             );
         }
@@ -2753,11 +2756,11 @@ fn first_restore_owner_wrong_archive_and_existing_fence_have_no_stage_effect() {
 fn first_restore_owner_every_unrelated_fence_refuses_late_actual_execution() {
     for name in [
         "restore-finalization.pending",
-        crate::restore_closure_model::CLOSURE_MEMBER,
-        crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-        crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+        crate::restore_records::closure::CLOSURE_MEMBER,
+        crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
+        crate::restore_records::handoff::SUCCESSOR_MEMBER,
         "routing-preset.pending.json",
     ] {
         let mut f = Fixture::new();

@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: MIT
+//! Bind a completed predecessor to a distinct successor intent before rotation.
 
-//! Inactive, pure predecessor-to-successor restore handoff model. No disk
-//! writer, recovery owner or product caller exists. A prior completion fence
-//! must never be removed simply to make a second restore pass admission.
-
-use crate::restore_closure_model::{ClosureRecord, RECORD_BYTES as CLOSURE_BYTES};
 use crate::restore_decision_candidate::{
     DecisionPhase, DecisionRecord, RECORD_BYTES as DECISION_BYTES,
 };
+use crate::restore_records::closure::{ClosureRecord, RECORD_BYTES as CLOSURE_BYTES};
 use crate::restore_staging_candidate::planned_stage_identity;
-use sha2::{Digest, Sha256};
 
 pub(crate) const SUCCESSOR_MEMBER: &str = "restore-successor.pending";
 const MAGIC: &[u8; 8] = b"OVRSUC01";
@@ -115,10 +111,7 @@ impl SuccessorHandoff {
         raw[..8].copy_from_slice(MAGIC);
         raw[8..8 + CLOSURE_BYTES].copy_from_slice(&self.predecessor.encode());
         raw[8 + CLOSURE_BYTES..BODY_BYTES].copy_from_slice(&self.successor_intent.encode());
-        let mut checksum = Sha256::new();
-        checksum.update(CHECKSUM_DOMAIN);
-        checksum.update(&raw[..BODY_BYTES]);
-        raw[BODY_BYTES..].copy_from_slice(&checksum.finalize());
+        super::seal(CHECKSUM_DOMAIN, &mut raw);
         raw
     }
 
@@ -126,10 +119,7 @@ impl SuccessorHandoff {
         if raw.len() != RECORD_BYTES || &raw[..8] != MAGIC {
             return Err(HandoffError::Invalid);
         }
-        let mut checksum = Sha256::new();
-        checksum.update(CHECKSUM_DOMAIN);
-        checksum.update(&raw[..BODY_BYTES]);
-        if raw[BODY_BYTES..] != checksum.finalize()[..] {
+        if raw[BODY_BYTES..] != super::checksum(CHECKSUM_DOMAIN, &raw[..BODY_BYTES]) {
             return Err(HandoffError::Invalid);
         }
         let predecessor =
@@ -156,6 +146,7 @@ mod tests {
     use crate::restore_decision_candidate::TerminalChoice;
     use crate::restore_retirement_candidate::RetirementReceipt;
     use crate::restore_staging_candidate::{StageIdentity, planned_stage_identity};
+    use sha2::{Digest, Sha256};
 
     const OLD_STORE: &[u8] = b"synthetic old store";
     const OLD_TEMPLATE: &[u8] = b"synthetic old template";
@@ -191,6 +182,11 @@ mod tests {
         assert!(
             !raw.windows(NEW_STORE.len())
                 .any(|window| window == NEW_STORE)
+        );
+        // Fixed synthetic predecessor and successor encoded before the refactor.
+        assert_eq!(
+            format!("{:x}", Sha256::digest(raw)),
+            "32d6f283da5c1d7a14821c967f07d3717f98e31653b0ed2cf697328cc4617853"
         );
         let decoded = SuccessorHandoff::decode(&raw).unwrap();
         assert_eq!(decoded.predecessor().encode(), predecessor.encode());

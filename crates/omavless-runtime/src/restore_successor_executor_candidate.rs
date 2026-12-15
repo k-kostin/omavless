@@ -5,14 +5,16 @@
 
 use super::*;
 use crate::restore_cleanup_candidate::read_optional;
-use crate::restore_closure_model::{CLOSURE_MEMBER, ClosureRecord, RECORD_BYTES as CLOSURE_BYTES};
+use crate::restore_records::closure::{
+    CLOSURE_MEMBER, ClosureRecord, RECORD_BYTES as CLOSURE_BYTES,
+};
+use crate::restore_records::handoff::{
+    RECORD_BYTES as HANDOFF_BYTES, SUCCESSOR_MEMBER, SuccessorHandoff,
+};
 use crate::restore_retirement_candidate::RECEIPT_MEMBER;
 use crate::restore_staging_candidate::{MEMBERS, PENDING_DIRECTORY, READY_BYTES, READY_MEMBER};
 use crate::restore_successor_coexistence_candidate::{
     PreparationPhase, preparation::recover_successor_preparation,
-};
-use crate::restore_successor_handoff_model::{
-    RECORD_BYTES as HANDOFF_BYTES, SUCCESSOR_MEMBER, SuccessorHandoff,
 };
 use omavless_domain::private_backup::OpenedBackup;
 
@@ -52,7 +54,7 @@ fn observe(
 ) -> Result<Evidence, ExecutionError> {
     let state = open_private_directory(&paths.state_directory, uid).map_err(|_| REFUSE)?;
     absent(&state, RECEIPT_MEMBER)?;
-    absent(&state, crate::restore_closure_model::NEXT_CLOSURE_MEMBER)?;
+    absent(&state, crate::restore_records::closure::NEXT_CLOSURE_MEMBER)?;
     let evidence = observe_evidence(
         config,
         paths,
@@ -91,15 +93,9 @@ fn observe_evidence(
     let stage_dir = open_private_directory(&paths.state_directory.join(PENDING_DIRECTORY), uid)
         .map_err(|_| REFUSE)?;
     absent(&state, "routing-preset.pending.json")?;
-    absent(
-        &state,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-    )?;
-    absent(
-        &state,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-    )?;
-    absent(&state, crate::restore_closure_model::NEXT_CLOSURE_MEMBER)?;
+    absent(&state, crate::restore_records::ticket::TICKET_MEMBER)?;
+    absent(&state, crate::restore_records::complete::COMPLETE_MEMBER)?;
+    absent(&state, crate::restore_records::closure::NEXT_CLOSURE_MEMBER)?;
     let desired = read_desired_for_decision(paths, uid, lock).map_err(|_| REFUSE)?;
     let stage = read_staged_pair(&paths.state_directory, uid).map_err(|_| REFUSE)?;
     if stage.new_store() != new_store || stage.new_template() != new_template {

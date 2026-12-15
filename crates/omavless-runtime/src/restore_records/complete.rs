@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Inactive terminal disposition record. Canonical bytes are not authority:
-//! only a reviewed, ordered publisher and fresh startup admission can use it.
+//! Completion binds the exact pending ticket. It cannot grant startup on its own.
 
-use crate::restore_disposition_ticket_model::{TICKET_BYTES, Ticket};
-use sha2::{Digest, Sha256};
+use crate::restore_records::ticket::{TICKET_BYTES, Ticket};
 
 pub(crate) const COMPLETE_MEMBER: &str = "restore-disposition.complete";
 const MAGIC: &[u8; 8] = b"OVRDON01";
@@ -29,10 +27,7 @@ impl CompleteRecord {
         let mut raw = [0_u8; COMPLETE_BYTES];
         raw[..8].copy_from_slice(MAGIC);
         raw[8..BODY].copy_from_slice(&self.ticket.encode());
-        let mut hash = Sha256::new();
-        hash.update(DOMAIN);
-        hash.update(&raw[..BODY]);
-        raw[BODY..].copy_from_slice(&hash.finalize());
+        super::seal(DOMAIN, &mut raw);
         raw
     }
 
@@ -50,16 +45,10 @@ impl CompleteRecord {
         self.ticket.encode() == ticket.encode()
     }
     /// Canonical nested comparison DATA only; never admission/publication proof.
+    #[cfg(feature = "t4-manager-actor-service")]
     pub(crate) fn ticket_data(&self) -> &Ticket {
         &self.ticket
     }
-}
-
-pub(crate) fn pending_at(directory: &std::path::Path) -> bool {
-    !matches!(
-        std::fs::symlink_metadata(directory.join(COMPLETE_MEMBER)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound
-    )
 }
 
 #[cfg(test)]
@@ -68,6 +57,7 @@ mod tests {
     use crate::restore_decision_candidate::{DecisionRecord, TerminalChoice};
     use crate::restore_retirement_candidate::RetirementReceipt;
     use crate::restore_staging_candidate::planned_stage_identity;
+    use sha2::{Digest, Sha256};
 
     fn ticket(choice: TerminalChoice) -> Ticket {
         let stage = planned_stage_identity([b"old", b"template", b"new", b"template"]).unwrap();
@@ -82,7 +72,8 @@ mod tests {
         };
         let receipt = RetirementReceipt::synthetic(&terminal, live, b"template");
         let closure =
-            crate::restore_closure_model::ClosureRecord::from_verified_receipt(&receipt).unwrap();
+            crate::restore_records::closure::ClosureRecord::from_verified_receipt(&receipt)
+                .unwrap();
         Ticket::from_bound_closure(&closure, 1000, 7, None).unwrap()
     }
 
@@ -93,6 +84,16 @@ mod tests {
             let raw = CompleteRecord::from_ticket(&expected_ticket)
                 .unwrap()
                 .encode();
+            // Pinned from the pre-refactor writer. Includes the nested ticket and closure.
+            let expected = match choice {
+                TerminalChoice::Commit => {
+                    "15a10251377c8b32e48ff1321ab5f3f2f833cb324cd9a2ec1df8eef66591b52e"
+                }
+                TerminalChoice::Abort => {
+                    "cb36978aa25b7ffc658ea7ef4407b579b725c11264b3eb195a94bbbf296d23a1"
+                }
+            };
+            assert_eq!(format!("{:x}", Sha256::digest(raw)), expected);
             let decoded = CompleteRecord::decode(&raw).unwrap();
             assert!(decoded.matches_ticket(&expected_ticket));
             assert!(

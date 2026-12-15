@@ -692,9 +692,7 @@ fn stage_owned_with_hook(
     mut proceed: impl FnMut(&CreatedStage, Step) -> bool,
 ) -> Result<CreatedStage, StageError> {
     let planned = planned_stage_identity(members)?;
-    if crate::restore_disposition_ticket_model::pending_at(state_directory)
-        || crate::restore_disposition_complete_model::pending_at(state_directory)
-    {
+    if crate::pending_private_transaction::disposition_pending(state_directory) {
         return Err(StageError::AlreadyPending);
     }
     let parent =
@@ -733,8 +731,7 @@ fn stage_owned_with_hook(
         complete: false,
     };
     if !proceed(&created, Step::Directory)
-        || crate::restore_disposition_ticket_model::pending_at(state_directory)
-        || crate::restore_disposition_complete_model::pending_at(state_directory)
+        || crate::pending_private_transaction::disposition_pending(state_directory)
     {
         return Err(StageError::Ambiguous);
     }
@@ -744,8 +741,7 @@ fn stage_owned_with_hook(
         let metadata = file.metadata().map_err(|_| StageError::Ambiguous)?;
         created.members.push((MEMBERS[index], file, metadata));
         if !proceed(&created, Step::Member(index))
-            || crate::restore_disposition_ticket_model::pending_at(state_directory)
-            || crate::restore_disposition_complete_model::pending_at(state_directory)
+            || crate::pending_private_transaction::disposition_pending(state_directory)
         {
             return Err(StageError::Ambiguous);
         }
@@ -761,8 +757,7 @@ fn stage_owned_with_hook(
     created.members.push((READY_MEMBER, file, metadata));
     created.complete = true;
     if !proceed(&created, Step::Ready)
-        || crate::restore_disposition_ticket_model::pending_at(state_directory)
-        || crate::restore_disposition_complete_model::pending_at(state_directory)
+        || crate::pending_private_transaction::disposition_pending(state_directory)
     {
         return Err(StageError::Ambiguous);
     }
@@ -772,8 +767,7 @@ fn stage_owned_with_hook(
         .sync_all()
         .map_err(|_| StageError::Ambiguous)?;
     if !proceed(&created, Step::Complete)
-        || crate::restore_disposition_ticket_model::pending_at(state_directory)
-        || crate::restore_disposition_complete_model::pending_at(state_directory)
+        || crate::pending_private_transaction::disposition_pending(state_directory)
     {
         return Err(StageError::Ambiguous);
     }
@@ -928,19 +922,10 @@ mod tests {
     #[test]
     fn disposition_records_block_direct_stage_initial_and_callback_prefix() {
         for (member, late) in [
-            (
-                crate::restore_disposition_ticket_model::TICKET_MEMBER,
-                false,
-            ),
-            (crate::restore_disposition_ticket_model::TICKET_MEMBER, true),
-            (
-                crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-                false,
-            ),
-            (
-                crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-                true,
-            ),
+            (crate::restore_records::ticket::TICKET_MEMBER, false),
+            (crate::restore_records::ticket::TICKET_MEMBER, true),
+            (crate::restore_records::complete::COMPLETE_MEMBER, false),
+            (crate::restore_records::complete::COMPLETE_MEMBER, true),
         ] {
             let (root, uid) = root();
             let ticket = root.join(member);

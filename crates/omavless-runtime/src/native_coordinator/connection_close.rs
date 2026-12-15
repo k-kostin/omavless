@@ -1088,11 +1088,11 @@ while True:
             "restore-decision.intent",
             "restore-decision.terminal",
             "restore-finalization.pending",
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-            crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
+            crate::restore_records::handoff::SUCCESSOR_MEMBER,
         ]
         .into_iter()
         .flat_map(|name| ["file", "directory", "symlink"].map(|entry_type| (name, entry_type)))
@@ -1192,7 +1192,7 @@ while True:
                 .transaction
                 .desired_paths()
                 .directory
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER);
+                .join(crate::restore_records::complete::COMPLETE_MEMBER);
             {
                 let _lease = fixture.owner.transaction.acquire_lock().unwrap();
                 match entry_type {
