@@ -40,6 +40,20 @@ class FrozenReferenceTests(unittest.TestCase):
     def replay(self):
         return reference.replay(self.tool, self.args, self.payload, self.root)
 
+    def test_packed_lookup_rejects_duplicate_sources_and_keys(self):
+        pack = self.path.parent.with_suffix('.json')
+        pack.write_text(json.dumps({self.key: self.value}))
+        with self.assertRaises(ValueError):
+            self.replay()
+        self.path.unlink()
+        self.assertEqual(self.replay(), self.value)
+        with self.assertRaises(ValueError):
+            reference.replay(self.tool, [], b'unknown', self.root)
+        entry = json.dumps(self.key) + ':' + json.dumps(self.value)
+        pack.write_text('{' + entry + ',' + entry + '}')
+        with self.assertRaises(ValueError):
+            self.replay()
+
     def test_valid_independent_reply(self):
         self.assertEqual(self.replay(), self.value)
 
@@ -159,6 +173,17 @@ class RecorderTests(unittest.TestCase):
         self.assertNotIn('OMAVLESS_RECORD_REFERENCE', kwargs['env'])
         self.assertEqual(kwargs['cwd'], self.archive)
         self.assertEqual(kwargs['timeout'], 45)
+
+    def test_packed_result_cannot_be_shadowed(self):
+        value = self.record()
+        self.destination.unlink()
+        pack = self.destination.parent.with_suffix('.json')
+        pack.write_text(json.dumps({value['requestSha256']: value}))
+        self.assertEqual(self.record(), value)
+        self.run.return_value.stdout = b'changed'
+        with self.assertRaises(ValueError):
+            self.record()
+        self.assertFalse(self.destination.exists())
 
     def test_existing_conflict_not_overwritten(self):
         self.record()

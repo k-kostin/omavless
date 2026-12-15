@@ -32,11 +32,10 @@ def fixture_path(tool, key, root=None):
     return (ROOT / "tests/frozen_reference" if root is None else root) / tool.removesuffix(".py") / (key + ".json")
 
 
-def replay(tool, arguments, payload, root=None):
-    key = request_key(arguments, payload)
-    path = fixture_path(tool, key, root)
+def read_fixture(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > LIMIT:
         raise ValueError("reference_fixture_missing")
+
     def unique(pairs):
         obj = {}
         for name, value in pairs:
@@ -44,7 +43,30 @@ def replay(tool, arguments, payload, root=None):
                 raise ValueError("reference_fixture_invalid")
             obj[name] = value
         return obj
-    value = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+
+
+def packed_reply(path, key):
+    """The reviewed corpus is immutable. New recordings are separate files."""
+    pack = path.parent.with_suffix(".json")
+    if not pack.exists() and not pack.is_symlink():
+        return None
+    records = read_fixture(pack)
+    if not isinstance(records, dict):
+        raise ValueError("reference_fixture_invalid")
+    if key not in records:
+        return None
+    if path.exists() or path.is_symlink() or not isinstance(records[key], dict):
+        raise ValueError("reference_fixture_ambiguous")
+    return records[key]
+
+
+def replay(tool, arguments, payload, root=None):
+    key = request_key(arguments, payload)
+    path = fixture_path(tool, key, root)
+    value = packed_reply(path, key)
+    if value is None:
+        value = read_fixture(path)
     if (not isinstance(value, dict)
             or set(value) != {"schemaVersion", "referenceCommit", "tool", "requestSha256", "inputBytes",
                        "argumentCount", "returncode", "stdout", "stderr"}

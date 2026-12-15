@@ -1,0 +1,90 @@
+{
+  "234a205e874203644800387641b0260144bd3879103f1ee3b2134d921942fbaf": {
+    "argumentCount": 0,
+    "inputBytes": 1119,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "234a205e874203644800387641b0260144bd3879103f1ee3b2134d921942fbaf",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":true,\"changed\":true,\"pruned\":0,\"sha256\":\"439fbde6e8ca7da85fba249a3587870b3044a309447ba6dcdce4891f05a7659c\"}\n",
+    "tool": "connection_pointer_parity.py"
+  },
+  "41053e6d9c3ead37261b3dea9d90b80f1572fee899fece6dd281cf86b750fa83": {
+    "argumentCount": 0,
+    "inputBytes": 824,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "41053e6d9c3ead37261b3dea9d90b80f1572fee899fece6dd281cf86b750fa83",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":true,\"changed\":true,\"pruned\":0,\"sha256\":\"3972621e499d892fceca795ef56bcf9032af8c5fa8e51bd230fcd918f45502c2\"}\n",
+    "tool": "connection_pointer_parity.py"
+  },
+  "66cfb6cef9c55a340a9fa729afe5d92c0204a6fa44f1c65e6115031d3a313e55": {
+    "argumentCount": 0,
+    "inputBytes": 1119,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "66cfb6cef9c55a340a9fa729afe5d92c0204a6fa44f1c65e6115031d3a313e55",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":false,\"code\":\"profile_not_found\"}\n",
+    "tool": "connection_pointer_parity.py"
+  },
+  "80dec0dc66d317d5f3d28585aa1ccb0aba0b18908a9e8e1e6ff6cd885314d0cc": {
+    "argumentCount": 0,
+    "inputBytes": 1091,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "80dec0dc66d317d5f3d28585aa1ccb0aba0b18908a9e8e1e6ff6cd885314d0cc",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":true,\"changed\":true,\"pruned\":1,\"sha256\":\"25f2b53063a9fc858d773021193d51c53608cc14d3457fb9edd36ab48b98a941\"}\n",
+    "tool": "connection_pointer_parity.py"
+  },
+  "8663812bb6eb626254cfa17eb408a51092e7105e643bdf7d6c47176da1fc50a4": {
+    "argumentCount": 0,
+    "inputBytes": 1092,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "8663812bb6eb626254cfa17eb408a51092e7105e643bdf7d6c47176da1fc50a4",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":true,\"changed\":true,\"pruned\":0,\"sha256\":\"87b37f5548b93000343b03495f28c1116927f5899dd2d8194cce76dd978cc280\"}\n",
+    "tool": "connection_pointer_parity.py"
+  },
+  "91a0b6bad27326abb5db2113b2dee94e47e1f7c8f1ed495dfe855636dd3cf6bd": {
+    "argumentCount": 0,
+    "inputBytes": 1119,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "91a0b6bad27326abb5db2113b2dee94e47e1f7c8f1ed495dfe855636dd3cf6bd",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":true,\"changed\":true,\"pruned\":0,\"sha256\":\"55558811dcea6802626ef65a97006aac3ed1f365f1bd19e15072ef7f85fdc93a\"}\n",
+    "tool": "connection_pointer_parity.py"
+  },
+  "eedabb30216763addcf416c7e25f886817878023707b36d646897fa83d26b320": {
+    "argumentCount": 0,
+    "inputBytes": 796,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "eedabb30216763addcf416c7e25f886817878023707b36d646897fa83d26b320",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":true,\"changed\":true,\"pruned\":1,\"sha256\":\"8ded7eb78fce8993460d059ade426798d3ce41b2bb599cb5e2bae06186cb4f3c\"}\n",
+    "tool": "connection_pointer_parity.py"
+  },
+  "ff42e164ba978a084e1d3a358288d0fc8ff96ffe9a73340ad33c1db2ecc4ef6f": {
+    "argumentCount": 0,
+    "inputBytes": 1092,
+    "referenceCommit": "aa5873783c019edc303a732e55ea8c85f1f0b090",
+    "requestSha256": "ff42e164ba978a084e1d3a358288d0fc8ff96ffe9a73340ad33c1db2ecc4ef6f",
+    "returncode": 0,
+    "schemaVersion": 1,
+    "stderr": "",
+    "stdout": "{\"ok\":true,\"changed\":true,\"pruned\":0,\"sha256\":\"9a5c7e5843db65d26ed03d4bc1b1b4fe5291903e87cfb5d59a0d8f653880afb0\"}\n",
+    "tool": "connection_pointer_parity.py"
+  }
+}
