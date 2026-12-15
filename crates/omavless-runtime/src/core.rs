@@ -107,6 +107,7 @@ pub struct OwnedCore {
     child: Option<Child>,
     controller_socket: PathBuf,
     diagnostics: crate::core_diagnostics::Capture,
+    #[cfg(any(test, feature = "developer-conditional-close"))]
     conditional_lifetime: Option<Arc<crate::conditional_close_candidate::Lifetime>>,
     read_lifetime: Arc<ReadLifetime>,
     stop_forced: bool,
@@ -186,6 +187,7 @@ impl OwnedCore {
             child: Some(child),
             controller_socket: controller_socket.to_owned(),
             diagnostics: logs.capture,
+            #[cfg(any(test, feature = "developer-conditional-close"))]
             conditional_lifetime: None,
             read_lifetime: Arc::new(ReadLifetime::default()),
             stop_forced: false,
@@ -210,12 +212,14 @@ impl OwnedCore {
         Arc::clone(&self.read_lifetime)
     }
 
+    #[cfg(any(test, feature = "developer-conditional-close"))]
     pub(crate) fn controller_path(&self) -> &Path {
         &self.controller_socket
     }
 
     // Child stays exclusively here. Revocation precedes all signal/reap work;
     // a detached old Arc can never probe a reused numeric PID.
+    #[cfg(any(test, feature = "developer-conditional-close"))]
     pub(crate) fn conditional_lifetime(
         &mut self,
     ) -> Result<Arc<crate::conditional_close_candidate::Lifetime>, CoreError> {
@@ -244,6 +248,7 @@ impl OwnedCore {
             Err(_error) => Err(stop_failure!(ChildObservation, Some(_error as i32))),
             _ => Err(stop_failure!(ChildObservation, None)),
         };
+        #[cfg(any(test, feature = "developer-conditional-close"))]
         if !matches!(observation, Ok(true))
             && let Some(lifetime) = &self.conditional_lifetime
         {
@@ -384,6 +389,7 @@ impl OwnedCore {
             self.managed_stop = Some(ManagedStop::Attempted);
         }
         self.read_lifetime.revoke();
+        #[cfg(any(test, feature = "developer-conditional-close"))]
         if let Some(lifetime) = &self.conditional_lifetime {
             lifetime.revoke();
         }

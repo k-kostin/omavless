@@ -7,17 +7,17 @@
 use crate::backup_source_candidate::open_private_directory;
 use crate::cutover::{CutoverPaths, MigrationLock};
 use crate::restore_cleanup_candidate::{inspect_completion_record, read_optional};
-use crate::restore_closure_model::{
-    CLOSURE_MEMBER, ClosureRecord, NEXT_CLOSURE_MEMBER, RECORD_BYTES as CLOSURE_BYTES,
-};
 use crate::restore_decision_candidate::DecisionRecord;
 use crate::restore_executor_candidate::{NEW_SLOT, OLD_SLOT};
 use crate::restore_journal_candidate::read_desired_for_decision;
+use crate::restore_records::closure::{
+    CLOSURE_MEMBER, ClosureRecord, NEXT_CLOSURE_MEMBER, RECORD_BYTES as CLOSURE_BYTES,
+};
+use crate::restore_records::handoff::{RECORD_BYTES, SUCCESSOR_MEMBER, SuccessorHandoff};
 use crate::restore_retirement_candidate::RECEIPT_MEMBER;
 use crate::restore_staging_candidate::{
     PENDING_DIRECTORY, planned_stage_identity, same_directory, same_member,
 };
-use crate::restore_successor_handoff_model::{RECORD_BYTES, SUCCESSOR_MEMBER, SuccessorHandoff};
 use nix::errno::Errno;
 use nix::fcntl::{OFlag, openat};
 use nix::sys::stat::Mode;
@@ -104,8 +104,8 @@ impl Context<'_> {
         // This publisher requires completion-only, not that dual-fence state.
         for name in [
             NEXT_CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
             RECEIPT_MEMBER,
             PENDING_DIRECTORY,
             "restore-decision.intent",
@@ -200,14 +200,8 @@ fn publish_with_hook(
     // Completion inspection predates the rotation slot. Its presence always
     // fences a new successor, even if canonical C1 and the live pair match.
     absent(&state, NEXT_CLOSURE_MEMBER)?;
-    absent(
-        &state,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-    )?;
-    absent(
-        &state,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-    )?;
+    absent(&state, crate::restore_records::ticket::TICKET_MEMBER)?;
+    absent(&state, crate::restore_records::complete::COMPLETE_MEMBER)?;
     let config_dir = open_private_directory(config, uid).map_err(|_| REFUSE)?;
     let (_, predecessor_identity) = read_optional(&state, CLOSURE_MEMBER, uid, CLOSURE_BYTES)
         .map_err(|_| REFUSE)?

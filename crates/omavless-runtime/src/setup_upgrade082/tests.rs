@@ -824,11 +824,11 @@ fn all_reserved_transaction_names_refuse_before_and_during_update() {
         "restore-decision.intent",
         "restore-decision.terminal",
         "restore-finalization.pending",
-        crate::restore_closure_model::CLOSURE_MEMBER,
-        crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-        crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+        crate::restore_records::closure::CLOSURE_MEMBER,
+        crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
+        crate::restore_records::handoff::SUCCESSOR_MEMBER,
     ] {
         for kind in ["file", "directory", "dangling-symlink"] {
             for after_acquisition in [false, true] {

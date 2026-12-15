@@ -10,7 +10,13 @@ Python launch shims now only replay the matching JSON fixture. No backend import
 network, subprocess or private-store access occurs in ordinary replay. Python
 is developer test tooling, not an application dependency.
 
-Each file binds the tool name, exact argument/input hash, byte/argument counts,
+Each tool has one JSON object keyed by request SHA-256. The recorder compares
+existing entries without rewriting the corpus. New vectors go into separate
+`<tool>/<hash>.json` files for independent review. A key present in both places
+is rejected. To consolidate a reviewed vector, move its complete object under
+the same key and remove the standalone file in the same commit.
+
+Each entry binds the tool name, exact argument/input hash, byte/argument counts,
 reference commit, exit code and stdout/stderr. Raw inputs and argument values
 are not duplicated here; the synthetic vectors remain in the Rust tests and
 `tests/parity_cases`. A changed or missing vector fails with a fixed safe error;

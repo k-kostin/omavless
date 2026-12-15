@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 pub(crate) enum StartupAdmission<'a, 'b> {
     Ordinary(PhantomData<&'a &'b ()>),
     HistoricalOff(&'a mut crate::restore_executor_candidate::successor::rotation::final_review::disposition::recovery::completion::historical::RetainedEpochOff<'b>),
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     NativeCompleted(crate::native_coordinator::NativeCompletedOff<'a, 'b>),
 }
 impl StartupAdmission<'_, '_> {
@@ -22,7 +22,7 @@ impl StartupAdmission<'_, '_> {
                     .map_err(|_| crate::desired::DesiredError::UnsafeStateDirectory)?;
                 crate::desired::read_desired_snapshot(paths, uid)
             }
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::NativeCompleted(e) => e
                 .desired(paths, uid)
                 .map_err(|_| crate::desired::DesiredError::UnsafeStateDirectory),
@@ -39,7 +39,7 @@ impl StartupAdmission<'_, '_> {
                 self.recheck()?;
                 crate::cutover::read_marker_existing(paths, uid).map_err(|_| ())
             }
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::NativeCompleted(e) => e.marker(paths, uid),
         }
     }
@@ -50,7 +50,7 @@ impl StartupAdmission<'_, '_> {
         match self {
             Self::Ordinary(_) => Ok(()),
             Self::HistoricalOff(e) => e.recheck().map_err(|_| ()),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::NativeCompleted(e) => e.recheck(),
         }
     }
@@ -69,7 +69,7 @@ impl StartupAdmission<'_, '_> {
                 }
             }
             Self::HistoricalOff(e) => e.bind(paths, uid, lock).map_err(|_| ()),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::NativeCompleted(e) => e.bind(paths, uid, lock),
         }
     }
@@ -87,7 +87,7 @@ impl StartupAdmission<'_, '_> {
                     .map_err(|_| ())
             }
             Self::HistoricalOff(_) => self.recheck(),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::NativeCompleted(_) => self.recheck(),
         }
     }
@@ -116,7 +116,7 @@ impl StartupAdmission<'_, '_> {
             {
                 Err(())
             }
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::NativeCompleted(_)
                 if action != crate::desired::ReconcileAction::SettledDisconnected =>
             {
@@ -135,7 +135,7 @@ impl StartupAdmission<'_, '_> {
         self.recheck()?;
         match self {
             Self::HistoricalOff(_) if plan.changed() => Err(()),
-            #[cfg(feature = "t4-manager-actor-service")]
+            #[cfg(feature = "private-pair")]
             Self::NativeCompleted(_) if plan.changed() => Err(()),
             _ => {
                 let _ = plan;

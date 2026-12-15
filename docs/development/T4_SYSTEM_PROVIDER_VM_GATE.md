@@ -51,7 +51,7 @@ must still refuse the surviving fences.
 
 ## Acceptance limits
 
-The subsequent [exact-source mechanism checkpoint](../testing/T4_SYSTEM_PROVIDER_MECHANISM_2026-10-03.md)
+The subsequent [exact-source mechanism checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_SYSTEM_PROVIDER_MECHANISM_2026-10-03.md)
 records a real positive at `fbe5fb9` after correcting the test-only seed preset.
 The original cut and its failed attempts remain separately attributed.
 

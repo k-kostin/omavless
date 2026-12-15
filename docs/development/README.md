@@ -120,8 +120,7 @@ separate; this rule grants none of them automatically.
 | --- | --- |
 | Durable architecture, roadmap, security or agent rules | Keep in their canonical docs/skills; preserve decision history. |
 | Significant acceptance/failure evidence | Keep a bounded report under `docs/testing/`; date/source/environment/results, not private raw logs. |
-| Cross-machine handoff needed to finish a release | Keep one current indexed prompt; mark older chronology as historical. Existing useful handoffs are not deleted merely for age. |
-| Per-turn plan, scratch transcript, temporary screenshot or intermediate report | Outside Git or in the relevant PR discussion; do not create another permanent session diary. |
+| Agent handoff, prompt, scratch transcript, private capture or intermediate report | Keep outside Git in the local project workspace. Extract reusable facts into a test or the owning guide. |
 | Build/package artifacts and recovery archives | Outside the checkout in retained artifact directories; never remove them as worktree cleanup. |
 | Private fixtures, stores, backups, exports, results | Private local storage outside Git; never publish. |
 
@@ -187,11 +186,9 @@ the current task. Source-only, installed and administrator-repair results stay
 distinct. Retain only the repair's effect on acceptance, not a general host
 repair diary or copied terminal session.
 
-Batch report-only commits at a meaningful completed gate or a useful handoff.
-Use the existing PR body for intermediate progress while expensive CI runs.
-Raw logs, screenshots, private backups and detailed machine-repair checkpoints
-stay local; a cross-machine handoff carries only the bounded facts needed to
-continue. This does not prohibit preserving a substantive new failure promptly.
+Keep one current status per subject. Replace superseded instructions and
+link to a pinned revision when historical context matters. Preserve original
+failures, limits and reproduction steps. Keep progress logs local.
 
 ## Proactive retention gate
 

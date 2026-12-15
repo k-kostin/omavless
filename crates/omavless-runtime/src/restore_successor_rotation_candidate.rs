@@ -3,7 +3,7 @@
 //! recovery owner or startup authority is provided by this module.
 use super::*;
 use crate::restore_cleanup_candidate::{Step, inspect_cleanup_prefix};
-use crate::restore_closure_model::NEXT_CLOSURE_MEMBER;
+use crate::restore_records::closure::NEXT_CLOSURE_MEMBER;
 use crate::restore_retirement_candidate::{RECEIPT_BYTES, RetirementReceipt};
 
 #[path = "restore_successor_cleanup_candidate.rs"]
@@ -127,14 +127,8 @@ fn observe_rotation(
     let state = open_private_directory(&paths.state_directory, uid).map_err(|_| REFUSE)?;
     let config_dir = open_private_directory(config, uid).map_err(|_| REFUSE)?;
     absent(&state, "routing-preset.pending.json")?;
-    absent(
-        &state,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-    )?;
-    absent(
-        &state,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-    )?;
+    absent(&state, crate::restore_records::ticket::TICKET_MEMBER)?;
+    absent(&state, crate::restore_records::complete::COMPLETE_MEMBER)?;
     let desired = read_desired_for_decision(paths, uid, lock).map_err(|_| REFUSE)?;
     let mut members = Vec::new();
     for (name, limit) in [

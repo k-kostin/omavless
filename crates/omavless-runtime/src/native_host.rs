@@ -34,15 +34,23 @@ const OBSERVATION_TIMEOUT: Duration = Duration::from_millis(250);
 const ROUTE_BASELINE_TIMEOUT: Duration = Duration::from_millis(750);
 const MAX_PATH_BYTES: usize = 4096;
 
+// Preserve the host trait's opaque return type in normal builds. Without
+// the workspace no host can issue an observation or open its controller.
+#[cfg(not(any(test, feature = "developer-conditional-close")))]
+#[doc(hidden)]
+pub enum CloseObservation {}
+
 /// Captured only from the actual parent-owned host. All controller reads and
 /// executable hashing happen after moving this out of the owner mutex.
 /// Opaque retained observation for the fixed lifecycle host seam. No public
 /// constructor, serialization, clone or access to its authority is available.
+#[cfg(any(test, feature = "developer-conditional-close"))]
 #[doc(hidden)]
 pub struct CloseObservation {
     session: crate::conditional_close_candidate::Session,
     facts: CloseFacts,
 }
+#[cfg(any(test, feature = "developer-conditional-close"))]
 pub(crate) struct CloseFacts {
     readiness: ConfigReadiness,
     proc_root: PathBuf,
@@ -76,6 +84,7 @@ struct PreparedImageObservation {
     controller: PathBuf,
     uid: u32,
 }
+#[cfg(any(test, feature = "developer-conditional-close"))]
 enum CloseImageCapture {
     Direct,
     #[cfg(all(test, feature = "developer-image-witness"))]
@@ -198,6 +207,7 @@ impl ProductImageEpochs {
     }
 }
 
+#[cfg(any(test, feature = "developer-conditional-close"))]
 impl CloseObservation {
     pub(crate) fn session(&self) -> &crate::conditional_close_candidate::Session {
         &self.session
@@ -227,6 +237,7 @@ impl CloseObservation {
         self.facts.observe(&mut self.session)
     }
 }
+#[cfg(any(test, feature = "developer-conditional-close"))]
 impl CloseFacts {
     pub(crate) fn observe(
         &self,
@@ -659,7 +670,7 @@ impl ObservationOnlyNativeHost {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 impl NativeLifecycleHost {
     pub(crate) fn new_retained_completion(
         paths: NativeHostPaths,
@@ -1158,6 +1169,7 @@ impl NativeLifecycleHost {
         self.core.as_ref().and_then(OwnedCore::pid)
     }
 
+    #[cfg(any(test, feature = "developer-conditional-close"))]
     pub(crate) fn capture_connection_close(
         &mut self,
         desired: &DesiredState,
@@ -1230,6 +1242,7 @@ impl NativeLifecycleHost {
         self.capture_original_close(desired, CloseImageCapture::Direct)
     }
 
+    #[cfg(any(test, feature = "developer-conditional-close"))]
     fn capture_original_close(
         &mut self,
         desired: &DesiredState,
@@ -1669,6 +1682,7 @@ impl LifecycleHost for NativeLifecycleHost {
             epochs.complete_group(original);
         }
     }
+    #[cfg(any(test, feature = "developer-conditional-close"))]
     fn capture_connection_close(
         &mut self,
         desired: &DesiredState,

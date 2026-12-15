@@ -4,7 +4,7 @@ Source successor to the exact installed `9b7f33d9` checkpoint. This is one
 explicit controlled positive interruption, not recovery from a revoked or
 unknown-error engine. Default Backup/Restore dispatch stays unavailable.
 The exact-source installed VM gate subsequently completed; see the
-[Current36 evidence](../testing/T4_CURRENT_INTENT_VM_2026-10-07.md). That result
+[Current36 evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_CURRENT_INTENT_VM_2026-10-07.md). That result
 is controlled positive pause/Abort, not arbitrary uncertain-error recovery.
 
 The fixed private pause entry uses the existing genuine current constructor,
@@ -70,7 +70,7 @@ A nonmatching revision,
 missing/poisoned holder, nonpaused request or repeated callback cannot emit it.
 The later installed Current42 gate at exact runtime `4603904e` accepted this
 source-closed publication-loss seal with separately observed SAME live daemon;
-see the [Current42 extension](../testing/T4_CURRENT_INTENT_VM_2026-10-07.md#current42-status-producer-authentication-and-publication-loss).
+see the [Current42 extension](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_CURRENT_INTENT_VM_2026-10-07.md#current42-status-producer-authentication-and-publication-loss).
 Current36 at immutable6fe remains its separate controlled positive Abort proof.
 Client loss, unavailable hello and Intent presence alone cannot distinguish an
 ordinary resumable pause from this sealed state. Without the exact source-closed
@@ -128,7 +128,7 @@ ordinary completion outside this source cut.
 
 The separately selected installed gate completed at exact normal runtime
 `d0ab2e16` and recovery test source `68809402`; see the
-[Current43 evidence](../testing/T4_CURRENT_INTENT_VM_2026-10-07.md#current43-typed-denials-and-new-authenticated-oldintent-abort).
+[Current43 evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_CURRENT_INTENT_VM_2026-10-07.md#current43-typed-denials-and-new-authenticated-oldintent-abort).
 Its result is AbortedStillFenced, not history disposition or ordinary admission.
 
 The feature-and-test-only `native_current_recovery_vm_tests` has five separately
@@ -136,7 +136,7 @@ selected originals, not a dispatcher, startup factory or automatic scenario.
 ROOT must first earn genuine normal current/login admission with exact d0ab
 normal package and the compatible whole LegacyMeta2 bundle. A fresh private
 archive is exported by the existing current backup API; the fixed private
-schema-1 request at `/home/kdk_vm/.cache/t4-installed-current-recovery-review43/request.json`
+schema-1 request at `$HOME/.cache/t4-installed-current-recovery-review43/request.json`
 names only sibling `actual-current.ovb`. Neither a private password nor a path
 is supplied through arguments/environment/output. Two required correlation
 fields `expectedInstanceId`/`expectedRevision` come from ROOT's original normal
@@ -301,7 +301,7 @@ cleanup or automatic follow-on. Current44 completed this exact selector at sourc
 `0f2a1b8a` with original0 and the separately selected normal d0ab daemon admission.
 Incumbent history0 and new history1 were retained; actual normal profiles numbered37
 with the original whole projection checked. See the
-[scoped Current44 report](../testing/T4_CURRENT_INTENT_VM_2026-10-07.md#current44-retained-completion-and-independent-normal-admission).
+[scoped Current44 report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_CURRENT_INTENT_VM_2026-10-07.md#current44-retained-completion-and-independent-normal-admission).
 The subsequently installed normal0f2 runtime/image3c84a877 performed two positive
 NEW/Committed repetitions into slots2/3, with a known normal stop/start and freshly
 earned genuine current admission between them. Both originals and separate

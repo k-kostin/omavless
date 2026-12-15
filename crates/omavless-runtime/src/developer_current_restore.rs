@@ -1,49 +1,23 @@
 // SPDX-License-Identifier: MIT
 //! Private developer selector only; never advertised or compiled by default.
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::Path;
 use zeroize::Zeroizing;
 
-pub(crate) const METHOD: &str = "developer.restore_current";
+pub(crate) use crate::private_pair_input::*;
 const CONFIRM: &str = "replace-current-private-pair";
-pub(crate) const BACKUP_METHOD: &str = "developer.backup_current";
 const BACKUP_CONFIRM: &str = "export-current-private-pair";
-pub(crate) const PAUSE_METHOD: &str = "developer.pause_current_intent";
 const PAUSE_CONFIRM: &str = "pause-current-private-intent";
-pub(crate) const ABORT_METHOD: &str = "developer.abort_current_intent";
 const ABORT_CONFIRM: &str = "abort-current-private-intent";
-pub(crate) const ABORT_RETIREMENT_CUT_METHOD: &str = "developer.abort_current_after_retirement_cut";
 const ABORT_RETIREMENT_CUT_CONFIRM: &str = "abort-current-after-retirement-cut";
-pub(crate) const FIRST_RENAME_CUT_METHOD: &str = "developer.cut_current_first_rename";
 const FIRST_RENAME_CUT_CONFIRM: &str = "cut-current-first-rename";
-pub(crate) const TERMINAL_CUT_METHOD: &str = "developer.cut_current_terminal";
 const TERMINAL_CUT_CONFIRM: &str = "cut-current-terminal";
-pub(crate) const COMMITTED_RETIREMENT_CUT_METHOD: &str =
-    "developer.cut_current_committed_retirement";
 const COMMITTED_RETIREMENT_CUT_CONFIRM: &str = "cut-current-committed-retirement";
-pub(crate) const COMMITTED_TICKET_CUT_METHOD: &str = "developer.cut_current_committed_ticket";
 const COMMITTED_TICKET_CUT_CONFIRM: &str = "cut-current-committed-ticket";
-pub(crate) const COMMITTED_COMPLETE_CUT_METHOD: &str = "developer.cut_current_committed_complete";
 const COMMITTED_COMPLETE_CUT_CONFIRM: &str = "cut-current-committed-complete";
-pub(crate) fn loss_cut_method(method: &str) -> bool {
-    matches!(
-        method,
-        FIRST_RENAME_CUT_METHOD
-            | TERMINAL_CUT_METHOD
-            | ABORT_RETIREMENT_CUT_METHOD
-            | COMMITTED_RETIREMENT_CUT_METHOD
-            | COMMITTED_TICKET_CUT_METHOD
-            | COMMITTED_COMPLETE_CUT_METHOD
-    )
-}
-pub(crate) fn private_method(method: &str) -> bool {
-    matches!(method, METHOD | BACKUP_METHOD | PAUSE_METHOD | ABORT_METHOD)
-        || loss_cut_method(method)
-}
-pub(crate) const MAX_INPUT: usize = 32768;
 /// Fixed best-effort observation only. Never replaces the original publication
 /// failure with a stderr error/unwind, and never flushes/retries caller data.
 pub(crate) fn write_publication_sealed_diagnostic(writer: &mut impl std::io::Write) {
@@ -119,12 +93,6 @@ fn classify_response_field(response: &Value, field: &str) -> Result<(), ReplyDis
     // unrecognized outcome may follow effects. No retry or no-effect claim.
     Err(ReplyDisposition::Unknown)
 }
-pub(crate) struct PrivateText(pub(crate) Zeroizing<String>);
-impl<'de> Deserialize<'de> for PrivateText {
-    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        String::deserialize(input).map(|text| Self(Zeroizing::new(text)))
-    }
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
@@ -180,21 +148,6 @@ impl AbortRequest {
     pub(crate) fn revision(&self) -> u64 {
         self.expected_revision
     }
-}
-pub(crate) fn valid_private(schema: u8, archive: &str, passphrase: &str) -> bool {
-    schema == 1
-        && !archive.is_empty()
-        && archive.len() <= 4096
-        && Path::new(archive).is_absolute()
-        && !archive.ends_with('/')
-        && !archive.contains("//")
-        && !archive.contains("/./")
-        && !archive.ends_with("/.")
-        && !archive.chars().any(char::is_control)
-        && !Path::new(archive)
-            .components()
-            .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
-        && (12..=1024).contains(&passphrase.len())
 }
 fn parse_input(raw: &[u8]) -> Result<Input, ()> {
     if raw.len() > MAX_INPUT {
@@ -267,16 +220,6 @@ impl Request {
                     COMMITTED_COMPLETE_CUT_CONFIRM
                 )
         )
-    }
-}
-pub(crate) fn wipe_request(request: &mut Value) {
-    if request["method"]
-        .as_str()
-        .is_some_and(|method| private_method(method) || crate::private_pair_api::is_method(method))
-        && let Some(params) = request["params"].as_object_mut()
-        && let Some(Value::String(secret)) = params.remove("passphrase")
-    {
-        drop(Zeroizing::new(secret));
     }
 }
 pub fn arguments_admitted(arguments: &[OsString]) -> bool {

@@ -140,6 +140,13 @@ unredacted screenshots.
 - [Updates, Quit and removal](docs/user/NATIVE_INSTALL.md#updates-close-quit-and-removal)
 - [Release notes](CHANGELOG.md)
 
+## Source code
+
+The [development branch](https://github.com/k-kostin/omavless/tree/development)
+contains the [Rust runtime](https://github.com/k-kostin/omavless/tree/development/crates/omavless-runtime),
+QML interface, build tools and tests. The default branch ships the installable
+plugin. See [Contributing](CONTRIBUTING.md) for the source of this exact release.
+
 ## Credits and license
 
 Maintained by [kdk](https://github.com/k-kostin). Community project; not

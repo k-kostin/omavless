@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Opt-in normal private-pair API. Not whole-settings backup, nor authority in data.
-use crate::developer_current_restore::{MAX_INPUT, PrivateText, valid_private};
 use crate::mutation::{MutationDigest, MutationKind, MutationRequest};
+use crate::private_pair_input::{MAX_INPUT, PrivateText, valid_private};
 use serde::Deserialize;
 use serde_json::Value;
 use std::ffi::OsString;
@@ -520,7 +520,7 @@ fn private_exchange(
     let mut message = omavless_control_protocol::make_request(&id, method, params())
         .map_err(|_| RuntimeError::Protocol)?;
     let encoded = omavless_control_protocol::encode_request(&message);
-    crate::developer_current_restore::wipe_request(&mut message);
+    crate::private_pair_input::wipe_request(&mut message);
     let frame = Zeroizing::new(encoded.map_err(|_| RuntimeError::Protocol)?);
     let mut io = PrivateDeadlineIo { stream, end };
     omavless_control_protocol::write_unary_frame(

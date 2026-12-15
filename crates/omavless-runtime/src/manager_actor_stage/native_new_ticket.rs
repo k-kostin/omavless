@@ -15,10 +15,7 @@ impl NativeEngine {
                     && self.stage_name.is_none()
                     && self.lower.original[Slot::Scratch0 as usize].is_some()
                     && self.expected[Slot::Scratch0 as usize]
-                        == Some((
-                            crate::restore_disposition_ticket_model::TICKET_BYTES,
-                            digest,
-                        ))
+                        == Some((crate::restore_records::ticket::TICKET_BYTES, digest))
                     && self.lower.original[Slot::Scratch3 as usize].is_some()
             }
             NativeTicketRole::OwnedCut => {
@@ -42,25 +39,25 @@ impl NativeEngine {
             && self.fresh_new_ticket.as_ref().is_some_and(|proof| {
                 self.expected[Slot::Scratch3 as usize]
                     == Some((
-                        crate::restore_closure_model::RECORD_BYTES,
+                        crate::restore_records::closure::RECORD_BYTES,
                         proof.closure_digest,
                     ))
                     && self.expected[Slot::Scratch0 as usize]
                         == Some((
-                            crate::restore_disposition_ticket_model::TICKET_BYTES,
+                            crate::restore_records::ticket::TICKET_BYTES,
                             proof.ticket_digest,
                         ))
             })
     }
     pub(super) fn verify_observed_new_ticket(
         &mut self,
-        closure: &crate::restore_closure_model::ClosureRecord,
+        closure: &crate::restore_records::closure::ClosureRecord,
         uid: u32,
         generation: u64,
         desired: &[u8],
         until: Instant,
-    ) -> Result<crate::restore_disposition_ticket_model::Ticket, FirstError> {
-        use crate::restore_disposition_ticket_model::{TICKET_BYTES, TICKET_MEMBER, Ticket};
+    ) -> Result<crate::restore_records::ticket::Ticket, FirstError> {
+        use crate::restore_records::ticket::{TICKET_BYTES, TICKET_MEMBER, Ticket};
         if !self.new_ticket_qualified() || self.unlinked[Slot::Scratch0 as usize] {
             return Err(FirstError::StillFenced);
         }
@@ -175,10 +172,10 @@ impl<H: LifecycleHost> RetiredForTicket<'_, '_, '_, H> {
         self,
         cut: &mut impl FnMut(NativeStep) -> Result<(), FirstError>,
     ) -> Result<(), FirstError> {
-        use crate::restore_disposition_ticket_model::{TICKET_MEMBER, Ticket};
+        use crate::restore_records::ticket::{TICKET_MEMBER, Ticket};
         self.engine.ticket_role = NativeTicketRole::OwnedCut; // consumed before first effect
         self.engine.gate(self.origin, self.until)?;
-        let mut bytes = [0; crate::restore_closure_model::RECORD_BYTES];
+        let mut bytes = [0; crate::restore_records::closure::RECORD_BYTES];
         self.engine
             .lower
             .io
@@ -187,7 +184,7 @@ impl<H: LifecycleHost> RetiredForTicket<'_, '_, '_, H> {
             .read_exact_at(&mut bytes, 0)
             .map_err(|_| FirstError::StillFenced)?;
         self.engine.gate(self.origin, self.until)?;
-        let closure = crate::restore_closure_model::ClosureRecord::decode(&bytes)
+        let closure = crate::restore_records::closure::ClosureRecord::decode(&bytes)
             .map_err(|_| FirstError::StillFenced)?;
         if closure.receipt().terminal().phase() != DecisionPhase::Committed {
             return Err(FirstError::StillFenced);

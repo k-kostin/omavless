@@ -16,7 +16,7 @@ sealed deliveries, original build files and retained evidence remain untouched.
 
 Only the new source generation uses UID/GID48048, account `ov-t4-abort-v5`,
 HOME `/home/ov-t4-abort-v5`, runtime `/run/user/48048`, delivery
-`/home/kdk_vm/.cache/t4-first-abort-cli-delivery-v7`, root stage
+`$HOME/.cache/t4-first-abort-cli-delivery-v7`, root stage
 `/run/ov-t4-cli-guard-v7` and delivery schema v7. Native source checkpoint is
 `c338449e5c7c9706a34620a663966e1b78c3229b`; source pins and build receipts still
 require resealing after this material native test-only change.

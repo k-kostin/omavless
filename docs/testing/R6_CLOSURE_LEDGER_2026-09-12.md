@@ -39,12 +39,12 @@ scenario green. Current connection preservation is not proof of a fresh start.
 | Boundary | Existing evidence / qualification |
 | --- | --- |
 | Native profile, subscription, routing, startup preferences, diagnostics and desktop-helper dispatch | Restored QML uses fixed Rust launcher commands; [dependency audit](R6_PYTHON_DEPENDENCY_AUDIT.md). Legacy implementation remains a reference/rollback path, not a hidden native fallback. |
-| Empty private config preparation and first activation | [Fresh installed account](R6_FRESH_PACKAGE_ACTIVATION_2026-09-11.md) passes real packaged initialize/activate without an old legacy service. Preparation alone is not activation. |
+| Empty private config preparation and first activation | [Fresh installed account](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_FRESH_PACKAGE_ACTIVATION_2026-09-11.md) passes real packaged initialize/activate without an old legacy service. Preparation alone is not activation. |
 | Native-only installed frontend | [Payload gate](R6_NATIVE_ONLY_FRONTEND.md): installed frontend omits backend.py and legacy remover. `install.sh --native-only` requires already committed ownership; ordinary compatibility install is not a new automatic cutover. |
 | Primary/IPC file import and profile export | [Installed UI/IPC](R6_NATIVE_IPC_FILE_IMPORT.md), with confirmation and credential-safe private output. |
-| Support report | [Schema-3 host/configuration completion](R6_NATIVE_SUPPORT_COMPOSITION.md) at `7b75b74`; installed matching parser/writer passes in the [Python-unavailable bridge](R6_INSTALLED_NO_PYTHON_BRIDGE_2026-09-12.md). No fabricated DNS/internet or aggregate conflict claims. |
-| Login Off without Python | [Actual empty-account user-manager gate](R6_INSTALLED_NO_PYTHON_LOGIN_OFF_2026-09-11.md). Covers a new epoch and same-session disconnected restart, not Last/pinned or connected startup. |
-| Full Quit and plugin disable/remove | [Quit](R5_NATIVE_FULL_QUIT.md), [plugin removal](R5_NATIVE_PLUGIN_REMOVAL.md). Package uninstall and the outstanding authorization/Disconnect correction are separate. |
+| Support report | [Schema-3 host/configuration completion](R6_NATIVE_SUPPORT_COMPOSITION.md) at `7b75b74`; installed matching parser/writer passes in the [Python-unavailable bridge](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_INSTALLED_NO_PYTHON_BRIDGE_2026-09-12.md). No fabricated DNS/internet or aggregate conflict claims. |
+| Login Off without Python | [Actual empty-account user-manager gate](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_INSTALLED_NO_PYTHON_LOGIN_OFF_2026-09-11.md). Covers a new epoch and same-session disconnected restart, not Last/pinned or connected startup. |
+| Full Quit and plugin disable/remove | [Quit](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_FULL_QUIT.md), [plugin removal](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_PLUGIN_REMOVAL.md). Package uninstall and the outstanding authorization/Disconnect correction are separate. |
 | Latest requested main-panel simplification | Duplicate mode caption removed at `6690652`; the three mode buttons remain. Test and latency sections are intentionally hidden, not missing backend implementations. |
 
 ## Required remainder before calling R6 complete
@@ -54,7 +54,7 @@ scenario green. Current connection preservation is not proof of a fresh start.
 | Installed Python-unavailable live lifecycle | Actual installed connection/disconnection with interpreter execution genuinely unavailable and normal host authorization | DONE for lifecycle: [attended installed cycle](R6_ATTENDED_PYTHON_ABSENCE.md) proves Full VPN/core/TUN/controller, Disconnect and restoration without Python. HTTPS timed out; overall network gate remains FAIL, not a fabricated interoperability PASS. The earlier 12 domain + 16 real QML/HTTP stages remain valid. |
 | Login Last/pinned | Real fresh user-manager epoch with valid existing fixture; intended mode/profile selected once; explicit Disconnect then same-epoch restart does not reconnect | Saving these preferences and ordinary restart already have evidence. Fresh connected login remains distinct and can invoke host authorization. |
 | Attended Disconnect/recovery correction | One observed transition at a time, all authorization resolved, fresh owned cleanup facts and `manualRecoveryRequired=false` | DONE for guarded cleanup in the installed no-Python cycle. No claim of DNS/route-restoration correctness; that separate investigation remains deferred. The earlier unattended twenty-cycle result is still not complete acceptance. |
-| Upgrade, rollback/recovery and package removal | Real installed package route; preserve and validate private store/ownership; use supported recovery commands; prove no duplicate owner/core/TUN | DONE across [separately attended package runs](R6_INSTALLED_PACKAGE_RECOVERY_2026-09-12.md), including final current-archive recovery. Compatible native-package rollback only; not ownership rollback to Python. |
+| Upgrade, rollback/recovery and package removal | Real installed package route; preserve and validate private store/ownership; use supported recovery commands; prove no duplicate owner/core/TUN | DONE across [separately attended package runs](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_INSTALLED_PACKAGE_RECOVERY_2026-09-12.md), including final current-archive recovery. Compatible native-package rollback only; not ownership rollback to Python. |
 
 ### Latest continuation: fresh Last/pinned login remains
 
@@ -181,7 +181,7 @@ working save path. The owner explicitly stopped further file-dialog automation
 to prioritize R6. Additional cancel/overwrite experiments remain UI follow-ups,
 not new Rust retirement gates. The actual native profile/report writer now also
 passes through installed Service under the Python mask. Preserve the limits in
-[the export report](R6_SAVE_AS_UI_CHECKPOINT_2026-09-12.md); do not relabel an
+[the export report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_SAVE_AS_UI_CHECKPOINT_2026-09-12.md); do not relabel an
 unrun cancellation or overwrite interaction PASS.
 
 Schema-3 completes the actual legacy support intent with bounded setup, service,

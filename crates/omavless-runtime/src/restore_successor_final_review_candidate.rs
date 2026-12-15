@@ -13,14 +13,8 @@ pub(crate) mod disposition;
 
 fn ticket_absent(paths: &CutoverPaths, uid: u32) -> Result<(), ExecutionError> {
     let state = open_private_directory(&paths.state_directory, uid).map_err(|_| REFUSE)?;
-    absent(
-        &state,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-    )?;
-    absent(
-        &state,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-    )
+    absent(&state, crate::restore_records::ticket::TICKET_MEMBER)?;
+    absent(&state, crate::restore_records::complete::COMPLETE_MEMBER)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -8,7 +8,7 @@ approval. See the [current status](CURRENT_STATUS.md) and [RC scope](../developm
 
 ## Evidence and the actual missing boundary
 
-The [existing attended host finding](../testing/TRY_OMARCHY_ARM64_2026-08-26.md#finding-3--repeated-authentication-prompts)
+The [existing attended host finding](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/TRY_OMARCHY_ARM64_2026-08-26.md#finding-3--repeated-authentication-prompts)
 records the native OS sequence: Mihomo creates the TUN and launches resolvectl;
 resolved authorizes domains, DNS-default-route and DNS servers independently.
 That older capture is historical evidence, not a fresh capture of this candidate.
@@ -45,7 +45,7 @@ These source facts explain a missing completion signal; they do not prove the
 cause of a particular provider/network outage. Current exact-candidate prompt
 and cancellation observations remain separate attended gates.
 
-The [attended RC package test](../testing/RC_090_DNS_AUTHORIZATION_2026-09-24.md)
+The [attended RC package test](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/RC_090_DNS_AUTHORIZATION_2026-09-24.md)
 now reproduces the completion defect: after explicitly cancelled OS requests,
 the runtime still reports Connected / Full VPN while all three resolved
 properties remain absent. Accepted authorization applies them, but only after
@@ -191,7 +191,7 @@ and successful DNS setup is not fail-closed egress protection.
 DNS-0's reviewed exclusive-writer core adapter and descriptor handoff, DNS-1's
 experimental package and DNS-2's managed-readiness path have implementation and
 installed evidence. The exact source/VM identities and remaining negative gates
-are in the [PC record](../testing/DNS_BROKER_PC_PREINSTALL_2026-09-27.md).
+are in the [PC record](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_BROKER_PC_PREINSTALL_2026-09-27.md).
 They are not completed production/distribution stages: the legacy stock-core
 path remains the default and still reproduces #132. #270 owns the scoped host
 integration; #132 owns cancellation truthfulness. Old Python PR #135 is

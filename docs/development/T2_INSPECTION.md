@@ -64,6 +64,6 @@ theme following, launch/focus/default packaging and combined host acceptance.
 Main/release/marketplace updates remain owner-controlled.
 
 Later same-day checkpoint: the active-runtime gate above passed on the combined
-T2d/e client; see [exact evidence](../testing/T2_INSPECTION_THEME_2026-09-22.md).
+T2d/e client; see [exact evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T2_INSPECTION_THEME_2026-09-22.md).
 Theme following is now separately implemented in T2e. The initial inactive-host
 observation remains historical evidence, not the current gate status.

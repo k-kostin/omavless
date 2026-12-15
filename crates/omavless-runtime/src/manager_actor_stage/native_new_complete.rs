@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Closed Complete-present NEW shapes. Records are comparison DATA only.
 use super::*;
-use crate::restore_closure_model::{CLOSURE_MEMBER, RECORD_BYTES as CLOSURE_BYTES};
-use crate::restore_disposition_complete_model::{COMPLETE_BYTES, COMPLETE_MEMBER, CompleteRecord};
-use crate::restore_disposition_ticket_model::{TICKET_BYTES, TICKET_MEMBER};
+use crate::restore_records::closure::{CLOSURE_MEMBER, RECORD_BYTES as CLOSURE_BYTES};
+use crate::restore_records::complete::{COMPLETE_BYTES, COMPLETE_MEMBER, CompleteRecord};
+use crate::restore_records::ticket::{TICKET_BYTES, TICKET_MEMBER};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NewCompletePresence {
@@ -983,7 +983,7 @@ impl<H: LifecycleHost> RetiredForComplete<'_, '_, '_, H> {
         self,
         cut: &mut impl FnMut(NativeStep) -> Result<(), FirstError>,
     ) -> Result<(), FirstError> {
-        use crate::restore_disposition_ticket_model::Ticket;
+        use crate::restore_records::ticket::Ticket;
         self.engine.complete_role = NativeCompleteRole::OwnedCut; // consuming continuation BEFORE effects
         self.engine.gate(self.origin, self.until)?;
         let mut bytes = [0; CLOSURE_BYTES];
@@ -995,7 +995,7 @@ impl<H: LifecycleHost> RetiredForComplete<'_, '_, '_, H> {
             .read_exact_at(&mut bytes, 0)
             .map_err(|_| FirstError::StillFenced)?;
         self.engine.gate(self.origin, self.until)?;
-        let closure = crate::restore_closure_model::ClosureRecord::decode(&bytes)
+        let closure = crate::restore_records::closure::ClosureRecord::decode(&bytes)
             .map_err(|_| FirstError::StillFenced)?;
         if closure.receipt().terminal().phase() != DecisionPhase::Committed {
             return Err(FirstError::StillFenced);

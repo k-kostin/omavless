@@ -238,8 +238,8 @@ manual restoration are recorded in the linked x86_64 evidence.
 
 ## Installed evidence and remaining gates
 
-The [ARM64 record](../../../docs/testing/DNS_BROKER_TRY_OMARCHY_2026-09-25.md)
-and [x86_64 PC-VM record](../../../docs/testing/DNS_BROKER_PC_PREINSTALL_2026-09-27.md)
+The [ARM64 record](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_BROKER_TRY_OMARCHY_2026-09-25.md)
+and [x86_64 PC-VM record](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_BROKER_PC_PREINSTALL_2026-09-27.md)
 now document explicit installation, capability readback, default-off behavior,
 enrolled access, a real managed DNS lease and positive release. Real ALPM
 transactions refused active-lease removal, crash-quarantined removal and an

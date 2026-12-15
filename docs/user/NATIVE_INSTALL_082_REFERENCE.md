@@ -118,7 +118,7 @@ does not follow `latest` or fall back to older 0.8.0/0.8.1 runtimes. Confirm the
 matching assets are present on [GitHub Releases](https://github.com/k-kostin/omavless/releases)
 before provisioning. The complete fresh download/install/activation/onboarding
 path, including initially absent Mihomo, passed on a clean Omarchy x86_64 VM;
-see the [scoped acceptance record](../testing/NATIVE_082_FRESH_VM_2026-09-21.md).
+see the [scoped acceptance record](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/NATIVE_082_FRESH_VM_2026-09-21.md).
 This is distinct from live VPN/TUN acceptance and does not silently grant
 permissions. Stable promotion does not itself change the marketplace snapshot.
 
@@ -326,7 +326,7 @@ Successful activation commits Rust ownership and starts the native service
 disconnected. The target must report `rust`. It does not enable login startup.
 If the command's output was lost, inspect target/status first: repeating
 activation is not recovery. A refused or interrupted transition must follow the
-[activation/recovery contract](../testing/R5_DISCONNECTED_ACTIVATION.md); there
+[activation/recovery contract](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_DISCONNECTED_ACTIVATION.md); there
 is no supported force-activation or marker-deletion shortcut.
 
 From the extracted **matching frontend archive**, run `./install.sh` without
@@ -478,7 +478,7 @@ optional feature is validated. The [local R6 closure](../testing/R6_LOCAL_CLOSUR
 records the accepted native Python-unavailable path and exact candidate identities.
 Enabled fresh-login Last/pinned validation and network/DNS limitations remain
 explicit follow-ups, not passing evidence.
-The [package recovery procedure](../testing/R6_INSTALLED_PACKAGE_RECOVERY_2026-09-12.md)
+The [package recovery procedure](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_INSTALLED_PACKAGE_RECOVERY_2026-09-12.md)
 must have actual executed results before it is called PASS. Static tests,
 an opened file dialog and archive inspection cannot substitute for host gates.
 

@@ -66,7 +66,7 @@ impl RetirementReceipt {
     /// Data encoding for an already bound retained terminal/pair. This does
     /// not mint durability, a creation token, cleanup or startup authority.
     /// The private held engine must separately prove all original bindings.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn from_retained_terminal(
         terminal: &DecisionRecord,
         members: [&[u8]; 4],
@@ -76,7 +76,7 @@ impl RetirementReceipt {
 
     /// Encoding only for the retained engine's distinct NEW/Committed path.
     /// This accepts no Intent/Aborted terminal and grants no cleanup authority.
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn from_retained_committed(
         terminal: &DecisionRecord,
         members: [&[u8]; 4],
@@ -84,7 +84,7 @@ impl RetirementReceipt {
         Self::from_retained_choice(terminal, members, DecisionPhase::Committed, 2)
     }
 
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn from_retained_choice(
         terminal: &DecisionRecord,
         members: [&[u8]; 4],
@@ -268,7 +268,7 @@ impl RetirementReceipt {
     }
 }
 
-#[cfg(all(test, feature = "t4-manager-actor-service"))]
+#[cfg(all(test, feature = "private-pair"))]
 #[test]
 fn retained_terminal_encodings_keep_committed_new_distinct_from_aborted_old() {
     use crate::restore_decision_candidate::TerminalChoice;
@@ -369,8 +369,7 @@ pub(crate) fn inspect_retirement_receipt(
     lock: &MigrationLock,
 ) -> Result<RetirementReceipt, RetirementError> {
     if !lock.authorizes(paths, uid)
-        || crate::restore_disposition_ticket_model::pending_at(&paths.state_directory)
-        || crate::restore_disposition_complete_model::pending_at(&paths.state_directory)
+        || crate::pending_private_transaction::disposition_pending(&paths.state_directory)
     {
         return Err(RetirementError::Admission);
     }
@@ -589,8 +588,7 @@ pub(crate) fn publish_retirement_receipt(
 ) -> Result<PendingOutcome, RetirementError> {
     if !gate()
         || !lock.authorizes(paths, uid)
-        || crate::restore_disposition_ticket_model::pending_at(&paths.state_directory)
-        || crate::restore_disposition_complete_model::pending_at(&paths.state_directory)
+        || crate::pending_private_transaction::disposition_pending(&paths.state_directory)
     {
         return Err(RetirementError::Admission);
     }
@@ -624,9 +622,7 @@ pub(crate) fn publish_retirement_receipt(
     {
         return Err(RetirementError::ManualRecovery);
     }
-    if crate::restore_disposition_ticket_model::pending_at(&paths.state_directory)
-        || crate::restore_disposition_complete_model::pending_at(&paths.state_directory)
-    {
+    if crate::pending_private_transaction::disposition_pending(&paths.state_directory) {
         return Err(RetirementError::ManualRecovery);
     }
     let written = write_receipt(paths, uid, &receipt.encode())?;
@@ -648,9 +644,7 @@ pub(crate) fn publish_retirement_receipt(
     {
         return Err(RetirementError::ManualRecovery);
     }
-    if crate::restore_disposition_ticket_model::pending_at(&paths.state_directory)
-        || crate::restore_disposition_complete_model::pending_at(&paths.state_directory)
-    {
+    if crate::pending_private_transaction::disposition_pending(&paths.state_directory) {
         return Err(RetirementError::ManualRecovery);
     }
     Ok(outcome)
@@ -831,7 +825,7 @@ mod tests {
         let ticket = fixture
             .paths
             .state_directory
-            .join(crate::restore_disposition_ticket_model::TICKET_MEMBER);
+            .join(crate::restore_records::ticket::TICKET_MEMBER);
         let receipt = fixture.paths.state_directory.join(RECEIPT_MEMBER);
         assert_eq!(
             publish_retirement_receipt(
@@ -963,7 +957,7 @@ mod tests {
 
     #[test]
     fn closure_record_retains_full_terminal_binding_after_pending_receipt_is_gone() {
-        use crate::restore_closure_model::{ClosureRecord, ReceiptIdentity};
+        use crate::restore_records::closure::ClosureRecord;
 
         let fixture = Fixture::new();
         let lock = fixture.lock();
@@ -986,7 +980,7 @@ mod tests {
         let raw = closure.encode();
         let decoded = ClosureRecord::decode(&raw).unwrap();
         assert!(decoded.matches_pending(&pending));
-        assert!(decoded.identity() == ReceiptIdentity::from_receipt(&pending));
+        assert_eq!(decoded.receipt().encode(), pending.encode());
         for bad in [&raw[..raw.len() - 1], &[0][..]] {
             assert!(ClosureRecord::decode(bad).is_err());
         }

@@ -52,7 +52,7 @@ which immediately changes the requested SHA. Submission is not approval.
 Updated September 22. The established filename is retained for external links.
 The current stable release is **0.8.2**, with published, inspected ARM64/x86_64
 packages and matching frontend pins. The
-[clean x86_64 guided setup](../testing/NATIVE_082_FRESH_VM_2026-09-21.md) passed;
+[clean x86_64 guided setup](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/NATIVE_082_FRESH_VM_2026-09-21.md) passed;
 the [artifact record](../testing/NATIVE_082_ARTIFACTS_2026-09-21.md) identifies
 the immutable bytes. Do not reuse 0.8.0/0.8.1 hashes or reopen unchanged R6 gates.
 September 22: the owner authorized finishing release and marketplace submission.

@@ -198,9 +198,9 @@ impl Recovered {
 }
 
 fn no_unrelated(paths: &CutoverPaths) -> bool {
-    ["routing-preset.pending.json", "restore-finalization.pending", crate::restore_closure_model::CLOSURE_MEMBER,
-        crate::restore_closure_model::NEXT_CLOSURE_MEMBER, crate::restore_disposition_ticket_model::TICKET_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER, crate::restore_successor_handoff_model::SUCCESSOR_MEMBER]
+    ["routing-preset.pending.json", "restore-finalization.pending", crate::restore_records::closure::CLOSURE_MEMBER,
+        crate::restore_records::closure::NEXT_CLOSURE_MEMBER, crate::restore_records::ticket::TICKET_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER, crate::restore_records::handoff::SUCCESSOR_MEMBER]
         .into_iter().all(|name| matches!(std::fs::symlink_metadata(paths.state_directory.join(name)), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
 }
 
@@ -490,7 +490,7 @@ mod tests {
         fs::remove_file(
             f.paths
                 .state_directory
-                .join(crate::restore_closure_model::CLOSURE_MEMBER),
+                .join(crate::restore_records::closure::CLOSURE_MEMBER),
         )
         .unwrap();
         write_desired(&desired(&f), f.uid, &DesiredState::default()).unwrap();

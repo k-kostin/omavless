@@ -11,7 +11,7 @@ not receive these capabilities. This proposal preserves that Arch model for
 the Rust supervisor; it does not introduce a privileged daemon or IPC method.
 
 The accepted three-prompt systemd-resolved interaction is documented in
-[`TRY_OMARCHY_ARM64_2026-08-26.md`](../testing/TRY_OMARCHY_ARM64_2026-08-26.md),
+[`TRY_OMARCHY_ARM64_2026-08-26.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/TRY_OMARCHY_ARM64_2026-08-26.md),
 Finding 3. Mihomo invokes three resolvectl operations. File capabilities do not
 authorize those D-Bus methods. Normal prompts must be allowed to finish;
 cancellation is not evidence of a Rust-only capability failure. No polkit

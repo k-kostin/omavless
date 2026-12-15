@@ -53,7 +53,7 @@ identity and headless-file-import gap below: see
 actual UI file export and a shell-restart requirement observed during deployment.
 The earlier zero-auth-helper statement below was incorrect because Linux
 truncates process names; see the correction in the
-[UI audit](TRY_OMARCHY_NATIVE_UI_AUDIT_2026-09-11.md). No new authorization
+[UI audit](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/TRY_OMARCHY_NATIVE_UI_AUDIT_2026-09-11.md). No new authorization
 was initiated by these UI fixes.
 
 The findings below describe the audited source SHA, not permanent deficiencies.
@@ -93,7 +93,7 @@ helpers. No host authorization command or installed-state mutation was run.
 | Missing native executable | `legacy_without_native()` checks ownership artifacts and their ancestors. Present or unprovable native ownership refuses; it does not invoke Python merely because the executable disappeared. |
 | `backend.sh` legacy target | Final `exec python3 .../backend.py` is real legacy runtime behavior, retained for existing marketplace/reference/rollback users. It is not native dispatch. |
 | Native `plugin/Service.qml` operations | Native imports, profile/subscription/routing mutations, probes, telemetry, helper operations and Quit use fixed launcher/native commands. Legacy `runControl`, drop/mark-active queues and sampling methods have native guards. |
-| Service startup/destruction | `cleanup-runtime` selects Rust desktop cleanup under native ownership. Destruction starts the fixed installed native watcher independently of asynchronous QML owner discovery; the guarded legacy launcher remains only for legacy/undiscovered state. See [removal evidence](R5_NATIVE_PLUGIN_REMOVAL.md). |
+| Service startup/destruction | `cleanup-runtime` selects Rust desktop cleanup under native ownership. Destruction starts the fixed installed native watcher independently of asynchronous QML owner discovery; the guarded legacy launcher remains only for legacy/undiscovered state. See [removal evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_PLUGIN_REMOVAL.md). |
 | Rust desktop helpers | `desktop_helpers.rs` calls fixed native/desktop tools, not Python. Clipboard uses wl-clipboard, pickers use zenity/kdialog/yad, editing requires zenity, QR uses qrencode. These remain real external dependencies. |
 | Rust source Python subprocess matches | Reviewed matches in desktop helpers, route probes, provider refresh, profile transactions, routing presets, store bootstrap, core selectors and resolver tests are inside `#[cfg(test)]` modules/test files. They are parity/test dependencies, not compiled application dispatch. |
 | Arch native payload | `stage-payload.sh` installs the native executable, two user units and documentation/licenses; no `backend.py`. `PKGBUILD.local.in` has no Python/Cargo runtime dependency. Existing package tests assert Python absence from the archive. |
@@ -184,11 +184,11 @@ documented explicit reopen sequence still need their complete declared gates.
 Do not delete packaged units, private data or ownership/receipt state to force
 an apparent success. Fresh login must cover Off/Last/pinned preferences and
 same-manager restart after explicit Disconnect; saved settings are not proof
-of login activation. The subsequent [installed Off/no-Python gate](R6_INSTALLED_NO_PYTHON_LOGIN_OFF_2026-09-11.md)
+of login activation. The subsequent [installed Off/no-Python gate](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_INSTALLED_NO_PYTHON_LOGIN_OFF_2026-09-11.md)
 passes empty-user setup/cutover, actual new-session Off activation and ordinary
 disconnected restart using a real daemon with Python inaccessible. Last/pinned
-and restart after a real connected session remain separate. See [login contract/evidence](R5_NATIVE_LOGIN_INTEGRATION.md)
-and [Full Quit](R5_NATIVE_FULL_QUIT.md).
+and restart after a real connected session remain separate. See [login contract/evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_LOGIN_INTEGRATION.md)
+and [Full Quit](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_FULL_QUIT.md).
 
 ## Feasible next no-sudo slice
 
@@ -245,11 +245,11 @@ network/DNS or complete graphical parity gates.
 - [ ] Repeat the affected Disconnect correction gate with fresh facts and
   `manualRecoveryRequired=false`. The reported automatic twenty-cycle run is
   explicitly not full acceptance because of unresolved authentication helpers;
-  see [correction and interruption](R5_NATIVE_DISCONNECT_PROCESS_EXIT.md).
+  see [correction and interruption](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_DISCONNECT_PROCESS_EXIT.md).
 - [ ] Finish fresh-login and package upgrade/removal/rollback/recovery gates,
   without editing receipts or ownership markers to bypass failures.
 - [ ] Preserve the open DNS/provider/independent-network checklist in
-  `DEVELOPMENT_ROADMAP.md` and [probe evidence](R5_NATIVE_SUBSCRIPTION_PROBES.md).
+  `DEVELOPMENT_ROADMAP.md` and [probe evidence](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_SUBSCRIPTION_PROBES.md).
   Its deferral is not a claim of a universal VM or Rust DNS bug.
 - [ ] Retain usable golden/differential corpora and explicitly classify the
   remaining Python source as legacy rollback or developer-only before removal.

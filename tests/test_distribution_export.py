@@ -93,6 +93,7 @@ class DistributionTests(unittest.TestCase):
         for name in EXPORT.TOOLS:
             self.write(name, (ROOT / name).read_bytes())
         for name in ('AGENTS.md', 'CONTRIBUTING.md', 'compatibility.md', 'test.yml',
+                     'bug_report.md', 'pull_request_template.md',
                      'source-bootstrap.py', 'source-validator-pins.json'):
             self.write(EXPORT.TEMPLATES + name, (ROOT / EXPORT.TEMPLATES / name).read_bytes())
         for name in EXPORT.FILES | EXPORT.ASSETS:
@@ -122,6 +123,7 @@ class DistributionTests(unittest.TestCase):
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
         self.git('config', 'commit.gpgsign', 'false')
+        self.write('.github/ISSUE_TEMPLATE/internal.md', b'internal triage')
         self.producer = self.commit()
         pin = {'sourceCommit': self.producer, 'sha256': 'a' * 64}
         for name in ('runtime', 'dns'):
@@ -217,6 +219,18 @@ class DistributionTests(unittest.TestCase):
             + EXPORT.canonical(value).rstrip() + b';\n// END GUIDE MANIFEST\n', 0o644)
         with self.assertRaisesRegex(ValueError, 'missing translated guide anchor'):
             EXPORT.guide_manifest(entries, '0.9.8')
+
+    def test_public_templates_come_only_from_the_reviewed_distribution(self):
+        self.write(EXPORT.TEMPLATES + 'bug_report.md', b'uncommitted')
+        self.export()
+        self.assertFalse((self.output / '.github/ISSUE_TEMPLATE/internal.md').exists())
+        for name, target in [('bug_report.md', '.github/ISSUE_TEMPLATE/bug_report.md'),
+                             ('pull_request_template.md', '.github/pull_request_template.md')]:
+            page = self.output / target
+            self.assertEqual(page.read_bytes(), (ROOT / EXPORT.TEMPLATES / name).read_bytes())
+            self.assertEqual(page.stat().st_mode & 0o777, 0o644)
+        self.assertIn('subscription URLs', (self.output / '.github/ISSUE_TEMPLATE/bug_report.md').read_text())
+        self.assertIn('development', (self.output / '.github/pull_request_template.md').read_text())
 
     def test_real_export_is_reproducible_user_tree_not_working_files(self):
         self.write('README.md', b'UNCOMMITTED-MUST-NOT-SHIP')

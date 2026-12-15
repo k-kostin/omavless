@@ -15,8 +15,11 @@ use std::path::Path;
 const PERSISTENT: usize = 28;
 const SCRATCH: usize = 8;
 pub(super) const IO_SLOTS: usize = PERSISTENT + SCRATCH;
+#[cfg(feature = "t4-manager-actor-service")]
 const MANAGER_ORIGINALS: usize = 17;
+#[cfg(feature = "t4-manager-actor-service")]
 const BASE_FDS: usize = 4; // actor stdio and its original channel, not supervisor
+#[cfg(feature = "t4-manager-actor-service")]
 const NOFILE: usize = super::ACTOR_NOFILE as usize;
 
 // Names are internal operation roles, never an input-selected descriptor index.
@@ -70,6 +73,7 @@ enum State {
     Reserved,
     Live,
     Revoked,
+    #[cfg(feature = "t4-manager-actor-service")]
     Finished,
 }
 
@@ -80,6 +84,7 @@ struct Ledger<T> {
 }
 
 impl<T> Ledger<T> {
+    #[cfg(feature = "t4-manager-actor-service")]
     fn new(manager_originals: usize) -> Result<Self, Unavailable> {
         // Three-observation capacity (51 manager originals) cannot be silently
         // combined with this transaction plan. Admission requires ONE actual
@@ -169,6 +174,7 @@ impl<T> Ledger<T> {
         })
     }
 
+    #[cfg(feature = "t4-manager-actor-service")]
     fn finish(&mut self) -> Result<(), Unavailable> {
         if self.state != State::Live {
             return Err(Unavailable);
@@ -249,7 +255,7 @@ impl FileIo {
     pub(super) fn test_retains_original(&self, slot: Slot) -> bool {
         self.ledger.slots[slot as usize].is_some()
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "t4-manager-actor-service"))]
     pub(super) fn local_files(files: Vec<(Slot, File)>) -> Self {
         // Real locally owned originals only. This test adapter supplies no
         // Canonical/manager/lease admission and is absent from production.
@@ -268,6 +274,7 @@ impl FileIo {
     pub fn revoke(&mut self) {
         self.ledger.state = State::Revoked;
     }
+    #[cfg(feature = "t4-manager-actor-service")]
     pub fn reserve() -> Result<Self, Unavailable> {
         let mut ledger = Ledger::new(MANAGER_ORIGINALS)?;
         ledger.state = State::Reserved;
@@ -287,7 +294,9 @@ impl FileIo {
             },
         }
     }
-
+}
+#[cfg(feature = "t4-manager-actor-service")]
+impl FileIo {
     pub fn admit_canonical(
         &mut self,
         original: &mut crate::restore_abort_cli::stopped_owner::actor_canonical::Canonical,
@@ -386,7 +395,9 @@ impl FileIo {
         self.ledger.state = State::Live;
         Ok(())
     }
-
+}
+impl FileIo {
+    #[cfg(feature = "t4-manager-actor-service")]
     pub fn root(
         &mut self,
         gate: impl FnMut() -> Result<(), Unavailable>,
@@ -452,6 +463,7 @@ impl FileIo {
         self.ledger.perform(slot, gate, operation)
     }
 
+    #[cfg(feature = "t4-manager-actor-service")]
     pub fn finish(&mut self) -> Result<(), Unavailable> {
         if self.ledger.state == State::Reserved {
             // Non-transaction scenarios never admitted or acquired a lower FD.
@@ -462,7 +474,7 @@ impl FileIo {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "t4-manager-actor-service"))]
 mod tests {
     use super::*;
     use std::cell::Cell;

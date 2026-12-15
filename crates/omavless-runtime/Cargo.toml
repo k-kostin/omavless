@@ -10,11 +10,13 @@ repository.workspace = true
 [features]
 default = ["tui"]
 tui = ["dep:omavless-tui"]
-t4-manager-actor-service = ["dep:rustix", "nix/resource", "omavless-tui?/private-backup"]
+# Shared file ownership and recovery engine. No actor, channel or supervisor.
+private-pair = ["dep:rustix", "nix/resource", "omavless-tui?/private-backup"]
+t4-manager-actor-service = ["private-pair"]
 # Trusted release restriction; dominates development-feature combinations.
-product-private-backup = ["t4-manager-actor-service"]
+product-private-backup = ["private-pair"]
 # Full user Backup/Restore with developer entry points disabled.
-product-private-restore = ["t4-manager-actor-service"]
+product-private-restore = ["private-pair"]
 # Development VM only; same-UID semantic close IPC is absent in default builds.
 developer-conditional-close = ["omavless-tui?/developer-conditional-close"]
 # Separate default-off current-image helper and explicit development daemon mode.

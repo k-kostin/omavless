@@ -154,7 +154,7 @@ October 15 owner-authorized successor: prepare immutable `v0.9.8-fix.7`
 and main integration of the reviewed setup stack #783–787/#782. Common native
 app/DNS source is `d4d4310be6ade7e7e166f8b672cf90c7ad3e5b3b`; product/package
 versions remain 0.9.8 / 0.9.8-1. Exact installed x86_64 update/fresh/partial
-and CI results are in the [onboarding report](../testing/ONBOARDING_CORE_REVIEW_2026-10-14.md).
+and CI results are in the [onboarding report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/ONBOARDING_CORE_REVIEW_2026-10-14.md).
 The release PR owns final source/frontend identity, anonymous downloads,
 ordinary main installation and actual publication/merge outcomes. ARM64 archives
 are inspected but not installed, as explicitly permitted by the owner.
@@ -320,9 +320,9 @@ the change.
   remote head; two agents must not concurrently rewrite or force-push the same
   branch. Independent branches may proceed in parallel when their scopes do
   not overlap.
-- Push the first meaningful checkpoint and open a Draft PR early enough to make
-  active scope visible. Do not create empty commits or ceremonial PRs merely to
-  reserve a name.
+- Use the [branch cleanup lifecycle](../roadmap/DEVELOPMENT_WORKFLOW.md#branch-cleanup-lifecycle).
+  Open a Draft PR for a coherent change that needs review or hosted checks.
+  Keep session coordination local. Batch edits before each required CI run.
 - Prepare agreed documentation-only updates in reviewed `dev/docs/*` PRs;
   readiness is not authorization to update `main`. The former automatic docs
   merge permission is revoked by the [2026-09-22 workflow decision](../roadmap/DEVELOPMENT_WORKFLOW.md#agreed-documentation-only-updates).
@@ -334,9 +334,8 @@ the change.
   remote head changed unexpectedly, stop and reconcile its commits before
   writing. Use `--force-with-lease` only against the exact observed remote head;
   never use an unguarded force push.
-- Preserve useful work on GitHub before ending an ephemeral/local VM session.
-  Never leave the only copy of a useful commit or test report inside Try
-  Omarchy.
+- Move useful work from disposable environments to the durable project
+  workspace before teardown. Verify the saved result before deleting a VM.
 - After inclusion in an authorized main update, classify the source branch
   before deletion. Generated main ancestry preserves full-source history but
   does not mean every ancestor's feature is enabled or its evidence is complete.
@@ -379,9 +378,9 @@ An agent handing work to another environment should report at minimum:
 - whether Python remains oracle/rollback for the migrated slice;
 - push/PR state.
 
-When an investigation produces findings that future agents need, store a
-credential-safe report or update canonical documentation in Git rather than
-leaving the result only in chat history.
+Keep the handoff itself in the local project workspace. Publish only the
+reusable decision, reproduction steps or verified limitation in the owning
+contract, test or issue. Omit machine paths, chat IDs and private logs.
 
 ## UI interaction and presentation work
 
@@ -433,7 +432,7 @@ for the reconciled native branch. Do not restart R0–R6 from this historical li
   `69fe05b03129a23664fff3f8289821a7b7f80095`.
 - D1 / PR `#27` is merged; its selector-readiness and diagnostics acceptance is
   preserved in
-  [`docs/testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md`](../testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md).
+  [`docs/testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/TRY_OMARCHY_D1_ACCEPTANCE_2026-08-27.md).
 - V0 / PR `#30` remains Draft at exact tested head
   `a643db595ad5369b5fea200ebc601b4f0f70f18f`: XHTTP representative evidence
   passes, while VLESS Encryption/REALITY PQ, Trojan, Hysteria2 and TUIC fixtures

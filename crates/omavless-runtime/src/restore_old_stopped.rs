@@ -6,9 +6,9 @@
 //! performs no endpoint retirement, journal operation, Start or admission bypass.
 
 use crate::cutover::{CutoverPaths, MigrationLock};
-use crate::manager_actor_service::NativeStageView;
 use crate::native_coordinator::NativeFirstError;
 use crate::restore_abort_cli::stopped_owner::OldRecoveryOwner;
+use crate::restore_engine::NativeStageView;
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};

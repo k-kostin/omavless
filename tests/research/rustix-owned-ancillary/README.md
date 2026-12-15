@@ -112,12 +112,12 @@ Corrected immutable recipe SHA256:
 `70e155150a965877fe524a3b29d97dde0d80b551a9aade457e52a01d3261411c`;
 its review SHA256:
 `8b586e80a5a75352a7a293d07c344c70522df69dc7b382eabf1db15aada0ddf6`.
-Actual inherited HOME was `/home/kk`, never assigned/exported by the recipe;
+Actual inherited HOME was `$HOME`, never assigned/exported by the recipe;
 TMPDIR/CARGO_HOME/RUSTUP_HOME/CARGO_TARGET_DIR were explicit fixed paths.
 The earlier rejected HOME-assigning proposal remained unexecuted.
 
 Original private captures are preserved under
-`/home/kk/.cache/ovtmp-root/t4-rustix-kernel-first-v2.AbvZJuwU/`, both0600
+`$HOME/.cache/ovtmp-root/<private-run>/`, both0600
 single-link uid/gid1000. No raw stderr is exported or read for this report.
 
 | Capture | Bytes | SHA256 |
@@ -185,7 +185,7 @@ Fresh fixed recipe SHA256:
 review SHA256:
 `0eda5b911aa7b3f47080d2b0682ba83c22b4792864435697d264bf3f810b626b`.
 Original private captures remain under
-`/home/kk/.cache/ovtmp-root/t4-pidfd-kernel-first.vntjfV7H/`, both0600
+`$HOME/.cache/ovtmp-root/<private-run>/`, both0600
 single-link uid/gid1000. Only fixed stdout summary and capture metadata/hashes
 were read for this report; raw stderr remains private and unread.
 
@@ -261,9 +261,9 @@ Fixed inert recipe SHA256:
 `3dff5329228c3533cde2b6df75441703433319a001f3e32c7956c1ea10a883b3`;
 review SHA256:
 `6bb4179d9934b401fc0427587924d93f505ec8ad278096a70371f2b59aabf886`.
-HOME was inherited `/home/kk`, never assigned/exported; the fixed private
+HOME was inherited `$HOME`, never assigned/exported; the fixed private
 target/TMPDIR and normal Cargo/Rustup homes were retained. Original captures
-remain under `/home/kk/.cache/ovtmp-root/t4-preallocated-inert-first.4lO08ES2/`,
+remain under `$HOME/.cache/ovtmp-root/<private-run>/`,
 both0600 single-link uid/gid1000. Raw stderr was hashed only, not read/exported.
 
 | Capture | Bytes | SHA256 |
@@ -321,7 +321,7 @@ ignored body compiled but was not invoked. Inert recipe SHA256:
 `cbefd3a0a9b862814afccbee8a4c675b68f53cb06aff30936a537e9c58262624`;
 review `9167b0c828a56f8648fab7c7f9abd8c262d3597183618c57954a97d486f6cfb4`.
 Original captures remain private under
-`/home/kk/.cache/ovtmp-root/t4-prepared-control-inert.jClhr2Ak/`:
+`$HOME/.cache/ovtmp-root/<private-run>/`:
 
 | Capture | Bytes | SHA256 |
 | --- | ---: | --- |
@@ -337,9 +337,9 @@ Cargo nor actual receive. No second backend, child, VM, old scope, product
 binary, privilege or network configuration was exercised. Fresh actual recipe
 SHA256 `b5fd7734ff2953c5f981007b8bab00075a07f7674c5ebe19c8ffeb6c9223c882`;
 review `e747c4d0d7f57a72ae7fdd8e82aa584afa64160614635d1b3a88e2f2925639a7`.
-HOME remained inherited `/home/kk`, never assigned/exported. Target/TMPDIR and
+HOME remained inherited `$HOME`, never assigned/exported. Target/TMPDIR and
 normal Cargo/Rustup homes stayed fixed. Original captures remain private under
-`/home/kk/.cache/ovtmp-root/t4-prepared-own-pair-first.nAzlQWD5/`:
+`$HOME/.cache/ovtmp-root/<private-run>/`:
 
 | Capture | Bytes | SHA256 |
 | --- | ---: | --- |

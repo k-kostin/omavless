@@ -30,7 +30,7 @@ Historical local-only R6 continuity, 2026-09-11: native config preparation and
 [strict absent-legacy activation composition](../testing/R6_ABSENT_LEGACY_ACTIVATION.md)
 now have deterministic coverage, including unchanged initial-config parity and
 transaction compensation. The subsequent
-[installed fresh-account gate](../testing/R6_FRESH_PACKAGE_ACTIVATION_2026-09-11.md)
+[installed fresh-account gate](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R6_FRESH_PACKAGE_ACTIVATION_2026-09-11.md)
 PASSed real initialize/activate/retry refusal on Try Omarchy ARM64 with no legacy
 service. Complete onboarding, login/recovery and full installed Python-absence
 remain required; this local work is not published acceptance. The production TUI
@@ -1161,7 +1161,7 @@ remains the reference and rollback; it cannot be removed yet.
 `onboarding.complete` / `onboarding complete` now supplies the store-only
 first-use completion action through the shared native owner. Actual Python
 command parity and exact private socket/CLI gates are described in
-[`R5_ONBOARDING_COMPLETION.md`](../testing/R5_ONBOARDING_COMPLETION.md).
+[`R5_ONBOARDING_COMPLETION.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_ONBOARDING_COMPLETION.md).
 No-op/replay avoids duplicate writes, interrupted preset recovery blocks
 admission, and no host observation or connection/startup transition is made.
 Python still owns the installed onboarding frontend until cutover.
@@ -1210,7 +1210,7 @@ fix; an early diagnostic may safely return `core_rejected` until initialized.
 The follow-up lifecycle gate must distinguish controller liveness from complete
 config/selector readiness before claiming the overall runtime ready.
 
-The subsequent [configured-readiness checkpoint](../testing/R5_CONFIGURED_READINESS.md)
+The subsequent [configured-readiness checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_CONFIGURED_READINESS.md)
 introduces native-host admission/observation of requested mode and selected
 members, initialized collection shapes, and bounded controller I/O. It retains
 the stronger exact fixture checks above: provider download success and complete
@@ -1268,7 +1268,7 @@ remains distinct. Python still owns production and remains oracle/rollback.
 
 ### Native support configuration checkpoint
 
-The independent [support configuration report](../testing/R5_SUPPORT_DIAGNOSTICS.md)
+The independent [support configuration report](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_SUPPORT_DIAGNOSTICS.md)
 adds exact `diagnostics.export` plus fixed CLI with a bounded shareable
 counts/preferences projection. Actual Python support-output subset parity and
 private-socket/CLI privacy gates cover this read. It explicitly omits fresh
@@ -1290,7 +1290,7 @@ client-selected host interface.
 
 ### Native exact-attribution Routing observation checkpoint
 
-The follow-up [bounded live observation](../testing/R5_ROUTE_OBSERVATION.md)
+The follow-up [bounded live observation](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_ROUTE_OBSERVATION.md)
 implements the connected/unmatched Rule path with exact held-probe TCP tuple
 attribution, owned controller PID and accepted-socket inode proof, three-second
 detached work, and desired/store/config/revision revalidation. It also corrects
@@ -1338,15 +1338,15 @@ Unix sockets and production HTTP transport against controlled loopback fixtures
 cover success, failure, cancellation, ownership revocation and shutdown. This
 does not claim private-provider or installed QML acceptance. Interrupted preset
 state and uncertain batch persistence block the shared owner safely.
-See `docs/testing/R5_BATCH_SCHEDULER.md` for current evidence boundaries;
-`CLOUD_BATCH_SCHEDULER_HANDOFF_2026-09-04.md` is historical. Frontend compatibility
+See [R5 batch scheduler](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_BATCH_SCHEDULER.md) for the evidence boundaries.
+Frontend compatibility
 client integration and the actual R5/T1 transition remain implementation work;
 this is not production cutover or permission to remove Python.
 
 ### Offline login-intent decision boundary
 
 The pure planner described in
-[`R5_LOGIN_INTENT_PLANNER.md`](../testing/R5_LOGIN_INTENT_PLANNER.md) separates
+[`R5_LOGIN_INTENT_PLANNER.md`](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_LOGIN_INTENT_PLANNER.md) separates
 first-login preferences from current desired state. Daemon restart and an
 already-consumed login preserve exact durable intent, including explicit
 disconnect. First login resolves canonical configured preferences or refuses
@@ -1355,52 +1355,52 @@ It performs no host effects, writes, IPC registration or installed activation.
 Once-per-login consumption, ownership/lock proofs, configured readiness and
 legacy unit conversion still belong to the future fixed host integration.
 
-The subsequent [offline login transaction](../testing/R5_LOGIN_INTENT_TRANSACTION.md)
+The subsequent [offline login transaction](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_LOGIN_INTENT_TRANSACTION.md)
 applies those plans to private files under owner/migration locks and ownership
 generation fences. A pending/consumed receipt protects against blind retry of
 interrupted writes. This is not multi-file atomicity or cross-boot recovery;
 uncertainty remains explicit. No production caller or login unit is added.
 
-The [read-side startup barrier](../testing/R5_LOGIN_STARTUP_BARRIER.md) now checks
+The [read-side startup barrier](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_LOGIN_STARTUP_BARRIER.md) now checks
 the canonical receipt under the migration lease before native reconciliation.
 Unsafe/pending/stale receipts refuse without host effects; matching consumed
 receipts preserve normal current-intent recovery. Candidate cutover refuses any
 receipt. This does not activate the applying transaction or establish a trusted
 login epoch. Installed Python ownership, #178 and the R5/R6 gates remain.
 
-The [strict startup inventory foundation](../testing/R5_STRICT_STARTUP_OBSERVATION.md)
+The [strict startup inventory foundation](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_STRICT_STARTUP_OBSERVATION.md)
 adds separate bounded process/TUN reads that refuse incomplete observations
 instead of returning zero. Existing tolerant projections and production callers
 remain unchanged. Fixed service/controller absence checks, snapshot-input
 validation, trusted login ordering and installed activation are still required.
 
-The [strict empty-host adapter](../testing/R5_STRICT_EMPTY_HOST.md) now offers a
+The [strict empty-host adapter](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_STRICT_EMPTY_HOST.md) now offers a
 separate repeated read-only check of both fixed services, strict process/TUN
 inventories and controller/control socket absence. Service-query pipe completion
 is bounded even if a descendant retains stdout. No login caller is registered;
 snapshot-input isolated validation and trusted activation remain open.
 
-The [private UI metadata snapshot](../testing/R5_UI_METADATA_SNAPSHOT.md)
+The [private UI metadata snapshot](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_UI_METADATA_SNAPSHOT.md)
 provides `ui.snapshot` / `plugin snapshot` under the committed owner's store
 lease, with desired intent separate from explicitly stale lifecycle state.
 This does not supply all legacy QML status fields or switch the installed
 launcher. Python removal and R5/R6 completion remain gated on actual integration.
-The subsequent [native read bridge](../testing/R5_NATIVE_PLUGIN_READ_BRIDGE.md)
+The subsequent [native read bridge](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_PLUGIN_READ_BRIDGE.md)
 wires the launcher selector and an explicitly read-only QML view. It does not
 activate ownership or enable native VPN controls; live health and the complete
 frontend operation bridge remain necessary before R6.
 
-The [fresh local observation](../testing/R5_NATIVE_RUNTIME_OBSERVATION.md)
+The [fresh local observation](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_RUNTIME_OBSERVATION.md)
 adds owner-fenced `runtime.observation` / `runtime observation`: strict visible
 inventories and PID-authenticated owned-controller configuration facts, separate
 from cached lifecycle state. It does not establish TUN ownership, routes, DNS or
 internet connectivity and does not change the QML snapshot contract or owner.
-The [native action bridge](../testing/R5_NATIVE_PLUGIN_ACTIONS.md) then adds
+The [native action bridge](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_PLUGIN_ACTIONS.md) then adds
 profile selection and explicit connection/mode controls, instance/revision/replay
 fencing and outcome-unknown handling. Full native tool parity, installed
 activation/login and R6 Python retirement remain separate required gates.
 
-The [explicit disconnected activation candidate](../testing/R5_DISCONNECTED_ACTIVATION.md)
+The [explicit disconnected activation candidate](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_DISCONNECTED_ACTIVATION.md)
 exposes only the fixed local `cutover activate` command, with installed package
 identity, matching CLI/user-manager private roots, disabled startup and strict
 empty-host admission. It composes the existing transaction and verifies the
@@ -1417,7 +1417,7 @@ attribution and harness corrections are recorded in the linked report. Human
 native-button connect/disconnect also passed. Complete frontend coverage, login
 activation and Python-absence acceptance remain pending; R5/R6 are not complete.
 
-The [snapshot validation boundary](../testing/R5_STARTUP_VALIDATION_SNAPSHOT.md)
+The [snapshot validation boundary](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_STARTUP_VALIDATION_SNAPSHOT.md)
 now separates exact-input rendering from filesystem loading and guards scratch
 cleanup identity. Current native validation retains its existing data-directory
 policy; it is not an isolated login adapter. A controlled installed-core GEOSITE

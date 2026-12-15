@@ -29,7 +29,7 @@ it was not an atomic complete admission. Neither invocation created a stage,
 account or manager. Those failures remain unchanged.
 
 The fixed delivery source is now
-`/home/kdk_vm/.cache/t4-first-abort-cli-delivery-v2`; the independent create-only
+`$HOME/.cache/t4-first-abort-cli-delivery-v2`; the independent create-only
 root destination is `/run/ov-t4-cli-guard-v2`. No runtime tmpfs is mounted,
 remounted or resized. Native UID48044 HOME/runtime/test paths, native source
 `2bfedf3ce203ad639c766ca5dcd8c4d35f5f2c38` and ELF bytes remain unchanged.

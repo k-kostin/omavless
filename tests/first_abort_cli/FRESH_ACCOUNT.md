@@ -51,7 +51,7 @@ or content is changed, and the earlier NONPASS is not repaired or relabelled.
 
 - UID/GID48045; account `ov-t4-abort-v2`.
 - HOME `/home/ov-t4-abort-v2`; runtime `/run/user/48045`.
-- Delivery `/home/kdk_vm/.cache/t4-first-abort-cli-delivery-v4`.
+- Delivery `$HOME/.cache/t4-first-abort-cli-delivery-v4`.
 - Root stage `/run/ov-t4-cli-guard-v4`; delivery schema v4.
 
 The native ignored helper's fixed credentials/paths and retained-lineage

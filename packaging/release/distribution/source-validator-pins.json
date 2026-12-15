@@ -1,6 +1,6 @@
 {
   "packaging/release/build-candidate.py": "9c35d9b7097f514d44e690e0d3fd6b955611094492aa8ca0817de3035511256b",
-  "packaging/release/export-distribution.py": "c26d53b46fdac75167976596d76b439f3bf6f69ab7b488bc4ac2542518be9501",
+  "packaging/release/export-distribution.py": "04252c56ff1442a976ebb9b9d38494c43f3b5f94c627564bdf9b8a294d04aba0",
   "packaging/release/pair-frontend.py": "138a23a1466be5b8bf01e57a88d9dc7192b0bba249421e96684e0d2d054819a8",
   "tests/human_authorization.py": "4131b46e5ec39d4efe76830de0c278b577b969ec2e42c6cfb5658d6a0117dcbf",
   "tests/installed_native_package.py": "70d53c5e9600bfaa3eff4a7f42f5907133e48f4e512b601b6ef261a20aa8c88c"

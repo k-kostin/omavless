@@ -487,7 +487,7 @@ K1 should remain reviewable:
 No slice adds Routing protection, LAN exceptions, permanent Lockdown,
 WireGuard/AWG, arbitrary firewall configuration or a generic privileged IPC.
 
-The [2026-10-02 first-listener publication checkpoint](../testing/K1_FIRST_LISTENER_PUBLICATION_2026-10-02.md)
+The [2026-10-02 first-listener publication checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/K1_FIRST_LISTENER_PUBLICATION_2026-10-02.md)
 records an inactive bind-before-group-access candidate. It is not a packaged
 helper or evidence that any kill switch is available.
 The [fixed Emergency reply transcript candidate](../development/K1_EMERGENCY_REPLY_TRANSCRIPT.md)
@@ -502,7 +502,7 @@ does not confer namespace, ownership or effect authority.
 The separate [raw FullVpn packet candidate](../development/K1_RAW_FULL_PACKET_GATE.md)
 reuses the isolated 53-vector matrix with exact encoded bytes and a retained
 creator; it introduces no installed caller or physical-host acceptance.
-The [package-group identity follow-up](../testing/K1_PACKAGE_GROUP_IDENTITY_2026-10-02.md)
+The [package-group identity follow-up](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/K1_PACKAGE_GROUP_IDENTITY_2026-10-02.md)
 checks a proposed fixed local group name before publishing access; package
 creation and real session membership are still separate gates.
 

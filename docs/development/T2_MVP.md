@@ -1,7 +1,7 @@
 # T2 MVP completion candidate
 
 Status: bounded T2 MVP accepted for [rc/0.9.0](RC_090.md), not a main update or
-release. The [combined installed acceptance](../testing/T2_MVP_2026-09-24.md)
+release. The [combined installed acceptance](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T2_MVP_2026-09-24.md)
 records exact runtime/frontend identities, observed results and remaining
 independent host/release gates. Final integration head/CI belong in PR #284.
 

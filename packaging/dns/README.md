@@ -66,7 +66,7 @@ not fall back to the experimental package when the release pair is absent.
 An existing experimental marker is refused by the new runtime rather than
 silently authorizing the release package. One isolated x86_64 VM migration
 with fresh enrollment and release-pair selection was checked in the
-[scoped diagnostic](../../docs/testing/DNS_RELEASE_VM_MIGRATION_2026-09-28.md);
+[scoped diagnostic](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/DNS_RELEASE_VM_MIGRATION_2026-09-28.md);
 it is not the public first-use installer or formal owner-attended acceptance.
 
 The staged package version is derived from matching `Cargo.toml` and

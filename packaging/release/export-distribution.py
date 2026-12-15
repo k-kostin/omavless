@@ -317,6 +317,9 @@ def compose(root, sha):
             raise ValueError('unsafe product member')
     for name in ('AGENTS.md', 'CONTRIBUTING.md'):
         entries[name] = (template(root, tree, name).replace('@SOURCE_URL@', WEB + sha).encode(), 0o644)
+    for name, target in (('bug_report.md', '.github/ISSUE_TEMPLATE/bug_report.md'),
+                         ('pull_request_template.md', '.github/pull_request_template.md')):
+        entries[target] = (template(root, tree, name).encode(), 0o644)
     entries['.github/workflows/test.yml'] = (template(root, tree, 'test.yml').encode(), 0o644)
     entries['.github/source-bootstrap.py'] = (template(root, tree, 'source-bootstrap.py').encode(), 0o644)
     pins = decode(blob(root, tree, TEMPLATES + 'source-validator-pins.json')[0])

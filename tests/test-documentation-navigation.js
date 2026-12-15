@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const files = ['AGENTS.md', 'CONTRIBUTING.md', 'docs/README.md',
+  'DEVELOPMENT_ROADMAP.md', 'docs/roadmap/CURRENT_STATUS.md',
+  'docs/roadmap/ARCHITECTURE.md', 'docs/development/RELEASE_099_READINESS.md',
   'docs/development/README.md', 'docs/development/AGENT_GUIDE.md',
   'docs/development/EXECUTION_POLICY.md',
   'docs/development/AGENT_OPERATING_WORKFLOW.md',
@@ -575,5 +577,22 @@ for (const file of ['CONTRIBUTING.md', 'docs/development/README.md', 'DEVELOPMEN
   assert(fs.readFileSync(path.join(root, file), 'utf8').includes('reconciliation'),
     'release documentation reconciliation must remain discoverable: ' + file);
 }
+// Scan tracked documentation only. Local notes never enter the test output.
+const trackedDocs = spawnSync('git', ['ls-files', '-z', '--', '*.md'], {
+  cwd: root, encoding: 'utf8', timeout: 10000
+});
+assert.equal(trackedDocs.status, 0, 'cannot enumerate tracked documentation');
+const sessionFile = /(?:^|[-_])(?:handoff|acceptance[-_]prompt|chat[-_]log|session[-_]log)(?:[-_.]|$)/i;
+const localReference = /codex:\/\/threads\/|\/home\/[^/\s]+\/\.(?:codex\/worktrees|local\/state|cache)\//;
+assert(sessionFile.test('PC_080_ACCEPTANCE_PROMPT_2026-09-15.md'));
+assert(!sessionFile.test('HOST_AUTHORIZATION_ACCEPTANCE.md'));
+assert(localReference.test('/home/example/.codex/worktrees/checkout'));
+assert(!localReference.test('/home/example/private/original-profiles.json'));
+for (const name of trackedDocs.stdout.split('\0').filter(Boolean)) {
+  assert(!sessionFile.test(path.basename(name)), 'keep session documents outside Git: ' + name);
+  assert(!localReference.test(fs.readFileSync(path.join(root, name), 'utf8')),
+    'replace local workspace references in ' + name);
+}
+
 console.log('documentation navigation: ' + links + ' local links, ' + operatingRules.length +
   ' operating-rule removal controls, agent discovery and retained policy PASS');

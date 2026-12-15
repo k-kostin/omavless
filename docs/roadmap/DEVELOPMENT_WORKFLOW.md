@@ -113,7 +113,7 @@ prior effects are not human-only gaps. Prepare actual matching artifacts and
 required capability setup before the user's quick interaction session; do not
 replace guarantees with a green icon or ask the user to debug internal protocols.
 Retain separate machine/fault/hardware gates and all release/main authorization.
-Current example: [0.9.8 manual plan](../testing/BETA_098_MANUAL_PLAN.md).
+Current example: [0.9.8 manual plan](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/BETA_098_MANUAL_PLAN.md).
 
 ## 2. Short-lived branch roles
 
@@ -133,9 +133,9 @@ is accepted; historical migration branch names are not a new work queue.
 
 ### Concurrent agent ownership
 
-A remote branch plus its Draft PR is the visible ownership record for active
-work; chat and handoff files are supporting context, not locks or sources of
-truth.
+Keep local experiments and session notes outside the public queue. Record
+the current writer, branch and exact commit in the project workspace. Once
+a change needs external review or hosted checks, its PR is the shared record.
 
 Before starting a branch, every local or cloud agent must fetch/prune and check:
 
@@ -150,9 +150,11 @@ branch unexpectedly, fetch and reconcile those commits before doing more work;
 do not overwrite them. Independent agents may work in parallel on independent
 branches.
 
-Push a meaningful checkpoint and open a Draft PR early enough that other agents
-can discover the active scope. Do not use empty commits or placeholder PRs as
-branch reservations. Before any history rewrite or merge, fetch again and
+Open one Draft PR per reviewable outcome. Include the reason for the change,
+what was checked and which decisions are still open. Keep intermediate edits
+local until the next meaningful review or required CI run. Use the existing
+package workflows for a selected build. Never open a PR just to reserve a name,
+store a handoff or obtain a runner. Before any history rewrite or merge, fetch again and
 compare the observed remote SHA. Reconstructed history may use
 `--force-with-lease` against that exact SHA; unguarded force pushes are not
 allowed.
@@ -178,6 +180,15 @@ Every proposed main update must complete the [release reconciliation checklist](
 There is no docs-only exception for bypassing that checklist or the main hold.
 
 ### Branch cleanup lifecycle
+
+At merge, closure or deferral, the writer checks the head and base consumers,
+linked checkouts, unpublished commits and any release evidence still in use.
+Close superseded drafts once the remaining work has a durable reference.
+Record any reason to keep a branch and the event that will end that need.
+Retire redundant names in the same batch when authorized. Preserve unique
+work in a verified, recoverable location before deleting its last convenience
+ref. Verify every deletion against its original SHA and check the remaining
+remote and local refs afterwards. Never automate deletion based on age.
 
 After inclusion in an authorized main update, classify the source branch before
 proposing deletion. Generated main carries source ancestry, but reachability

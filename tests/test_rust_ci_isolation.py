@@ -2,9 +2,11 @@
 import hashlib
 import json
 import re
+import runpy
 import shlex
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -28,6 +30,25 @@ ARGON2_TEST_PROFILE = [
 
 
 class RustCiIsolationTests(unittest.TestCase):
+    def test_release_input_boundaries(self):
+        guard = runpy.run_path(str(ROOT / "packaging/release/check-runtime-inputs.py"))
+        required = guard["REQUIRED"]
+        with tempfile.TemporaryDirectory() as tmp:
+            dep = Path(tmp) / "omavless.d"
+
+            def check(names):
+                inputs = " ".join(str(ROOT / "crates/omavless-runtime/src" / n) for n in names)
+                dep.write_text(f"release/omavless: {inputs}\n")
+                guard["check"](dep)
+
+            check(required)
+            for name in required:
+                with self.subTest(missing=name), self.assertRaises(ValueError):
+                    check(required - {name})
+            for name in guard["EXCLUDED"] | {"omavless-runtime-acceptance-final-proof.service"}:
+                with self.subTest(forbidden=name), self.assertRaises(ValueError):
+                    check(required | {name})
+
     def without_auxiliary_module_scheduling(self, commands, complete=True):
         """Restore only the independently checked module/negative partition."""
         restored, isolated, skipped = [], [], []
@@ -433,6 +454,25 @@ class RustCiIsolationTests(unittest.TestCase):
         self.assertRegex(result.stderr,
                          r"OVT_CHECK_END lint-workspace-2 elapsed_s=\d+ exit=23")
 
+    def test_private_pair_packages_do_not_select_the_developer_actor(self):
+        manifest = tomllib.loads((ROOT / "crates/omavless-runtime/Cargo.toml").read_text())
+        features = manifest["features"]
+        actor = "t4-manager-actor-service"
+        binary = next(b for b in manifest["bin"]
+                      if b["name"] == "omavless-t4-manager-actor-development")
+        self.assertEqual(binary["required-features"], [actor])
+        for package in ["product-private-backup", "product-private-restore"]:
+            selected = {"default", package, "setup-upgrade082"}
+            pending = list(selected)
+            while pending:
+                for dependency in features.get(pending.pop(), []):
+                    if dependency not in selected:
+                        selected.add(dependency)
+                        pending.append(dependency)
+            self.assertIn("private-pair", selected)
+            self.assertNotIn(actor, selected)
+        self.assertIn("private-pair", features[actor])
+
     def test_product_restore_tests_use_the_packaged_feature_combination(self):
         features = subprocess.check_output(
             ["bash", str(ROOT / "packaging/release/client-features.sh"), "0.9.9"],
@@ -443,7 +483,7 @@ class RustCiIsolationTests(unittest.TestCase):
         selected = [row for row in commands if row[:2] == ["cargo", "test"]
                     and "--features" in row and row[row.index("--features") + 1] == features]
         self.assertEqual([row[-1] for row in selected if RESTORE_REENTRY_TEST not in row], [
-            "product_scope", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
+            "product_scope", "restore_engine::stage::native::recovery_tests::", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
             "setup_upgrade082", "product_restore_cli_"])
         reentry = [
             "cargo", "test",
@@ -467,12 +507,22 @@ class RustCiIsolationTests(unittest.TestCase):
         restore = [row for row in commands if "--features" in row
                    and "developer_terminal_pty_" not in row
                    and row[row.index("--features") + 1].startswith("product-private-restore")]
-        self.assertEqual(len(restore), 7)
+        mixed = [row for row in restore if row[row.index("--features") + 1] ==
+                 "product-private-restore,setup-upgrade082,t4-manager-actor-service"]
+        self.assertEqual(len(mixed), 1)
+        self.assertEqual(mixed[0][:2], ["cargo", "test"])
+        self.assertEqual(mixed[0][-5:], ["--test", "cli",
+                         "product_restore_cli_standalone_actor_refuses_before_scenario_dispatch",
+                         "--", "--exact"])
+        self.assertIn("--locked", mixed[0])
+        commands.remove(mixed[0])
+        restore.remove(mixed[0])
+        self.assertEqual(len(restore), 8)
         self.assertTrue(all(row[row.index("--features") + 1] ==
                             "product-private-restore,setup-upgrade082" for row in restore))
-        self.assertEqual([row[1] for row in restore], ["clippy"] + ["test"] * 6)
+        self.assertEqual([row[1] for row in restore], ["clippy"] + ["test"] * 7)
         self.assertEqual([row[-1] for row in restore[1:] if RESTORE_REENTRY_TEST not in row],
-                         ["product_scope", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
+                         ["product_scope", "restore_engine::stage::native::recovery_tests::", "product_restore_socket_refuses", "normal_pair_promoted_candidate",
                           "setup_upgrade082", "product_restore_cli_"])
         commands = [row for row in commands if row not in restore]
         static = [c for c in commands if c[:2] in

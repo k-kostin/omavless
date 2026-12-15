@@ -4,7 +4,7 @@ use super::*;
 use crate::profile_mutation::prepare_onboarding_completion;
 
 impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     pub(crate) fn execute_onboarding_native_completed(
         &mut self,
         request: &Value,
@@ -21,7 +21,7 @@ impl<H: LifecycleHost> OfflineNativeCoordinator<H> {
             })
             .map_err(|_| NativeOwnerError::ManualRecoveryRequired)
     }
-    #[cfg(feature = "t4-manager-actor-service")]
+    #[cfg(feature = "private-pair")]
     fn execute_onboarding_original(
         &mut self,
         request: &Value,

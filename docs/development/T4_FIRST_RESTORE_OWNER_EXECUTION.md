@@ -194,7 +194,7 @@ to the existing backup/restore contract; private original/portable profile and
 template equality checks may remain private, with only booleans published.
 Onboarding already true must be recorded NoChange, not a fabricated Changed
 effect. Installed positive/restart evidence for the exact developer-feature
-composition is recorded in the [2026-10-06 VM checkpoint](../testing/T4_INSTALLED_CURRENT_VM_2026-10-06.md).
+composition is recorded in the [2026-10-06 VM checkpoint](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/T4_INSTALLED_CURRENT_VM_2026-10-06.md).
 
 ### Exact installed-current developer checkpoint
 

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from frozen_reference import REFERENCE, ROOT, LIMIT, request_key, fixture_path
+from frozen_reference import REFERENCE, ROOT, LIMIT, request_key, fixture_path, packed_reply
 
 # Closed list of reviewed, synthetic-only archive adapters. A tracked file is
 # not sufficient authority to execute some other historical utility.
@@ -96,6 +96,11 @@ def record(tool, arguments, payload):
     encoded = (json.dumps(value, ensure_ascii=True, sort_keys=True, indent=2) + "\n").encode()
     if len(encoded) > LIMIT:
         raise ValueError("reference_result_invalid")
+    existing = packed_reply(destination, key)
+    if existing is not None:
+        if json.dumps(existing, sort_keys=True) != json.dumps(value, sort_keys=True):
+            raise ValueError("reference_nondeterministic_or_existing_fixture_changed")
+        return value
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Publish complete bytes without replacement, even when two tests produce
     # the same vector concurrently. Never read another writer's partial file.

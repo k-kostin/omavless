@@ -4,13 +4,13 @@
 //! No sync, writer, secret input, IPC caller or normal owner is introduced.
 use super::*;
 use crate::backup_source_candidate::open_private_directory;
-use crate::restore_closure_model::{
+use crate::restore_executor_candidate::{NEW_SLOT, OLD_SLOT};
+use crate::restore_records::closure::{
     CLOSURE_MEMBER, ClosureRecord, NEXT_CLOSURE_MEMBER, RECORD_BYTES,
 };
-use crate::restore_executor_candidate::{NEW_SLOT, OLD_SLOT};
+use crate::restore_records::handoff::SUCCESSOR_MEMBER;
 use crate::restore_retirement_candidate::RECEIPT_MEMBER;
 use crate::restore_staging_candidate::PENDING_DIRECTORY;
-use crate::restore_successor_handoff_model::SUCCESSOR_MEMBER;
 use nix::fcntl::{OFlag, openat};
 use nix::sys::stat::Mode;
 use omavless_domain::{config::MAX_TEMPLATE_BYTES, private_store::MAX_PRIVATE_STORE_BYTES};
@@ -22,8 +22,8 @@ pub(crate) enum PreauthClosureStatus {
 }
 
 const STATE_TRANSIENTS: [&str; 9] = [
-    crate::restore_disposition_ticket_model::TICKET_MEMBER,
-    crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+    crate::restore_records::ticket::TICKET_MEMBER,
+    crate::restore_records::complete::COMPLETE_MEMBER,
     NEXT_CLOSURE_MEMBER,
     SUCCESSOR_MEMBER,
     RECEIPT_MEMBER,

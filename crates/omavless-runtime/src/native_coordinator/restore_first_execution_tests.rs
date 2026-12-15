@@ -10,10 +10,7 @@ use std::sync::Arc;
 const PASSWORD: &[u8] = b"synthetic fixture passphrase";
 const PORTABLE: &[u8] = br#"{"version":3,"profiles":[],"subscriptions":[],"activeId":"","lastId":"","routingPreset":"roscomvpn-default","customRules":[],"rulesUpdatedAt":0,"startup":{"enabled":false,"target":"last","profileId":"","mode":"rule"},"startupConfigured":true,"onboardingComplete":false}"#;
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 fn ticket_new_input(f: &Fixture) {
     private(
         &f.store.with_file_name("route-template.yaml"),
@@ -32,10 +29,7 @@ fn ticket_new_input(f: &Fixture) {
     );
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_ticket_real_cut_and_always_ok_publisher_never_complete_or_handoff() {
     for noop in [false, true] {
@@ -68,14 +62,18 @@ fn native_new_ticket_real_cut_and_always_ok_publisher_never_complete_or_handoff(
         assert_eq!(f.owner.revision(), 0);
         assert_eq!(original.metadata().unwrap().nlink(), 0);
         assert_eq!(fs::read(&f.store).unwrap(), expected.as_slice());
-        let closure = crate::restore_closure_model::ClosureRecord::decode(
-            &fs::read(f.state().join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
-        )
-        .unwrap();
-        let ticket = crate::restore_disposition_ticket_model::Ticket::decode(
+        let closure = crate::restore_records::closure::ClosureRecord::decode(
             &fs::read(
                 f.state()
-                    .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let ticket = crate::restore_records::ticket::Ticket::decode(
+            &fs::read(
+                f.state()
+                    .join(crate::restore_records::ticket::TICKET_MEMBER),
             )
             .unwrap(),
         )
@@ -138,22 +136,13 @@ fn native_new_ticket_real_cut_and_always_ok_publisher_never_complete_or_handoff(
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_ticket_panic_and_error_before_or_after_ticket_always_block_the_admitted_graph() {
     for (point, panic) in [
-        (crate::manager_actor_service::NativeStep::StageReady, true),
-        (
-            crate::manager_actor_service::NativeStep::DispositionTicket,
-            false,
-        ),
-        (
-            crate::manager_actor_service::NativeStep::DispositionTicket,
-            true,
-        ),
+        (crate::restore_engine::NativeStep::StageReady, true),
+        (crate::restore_engine::NativeStep::DispositionTicket, false),
+        (crate::restore_engine::NativeStep::DispositionTicket, true),
     ] {
         let mut f = Fixture::new();
         ticket_new_input(&f);
@@ -174,7 +163,7 @@ fn native_new_ticket_panic_and_error_before_or_after_ticket_always_block_the_adm
         assert_eq!(f.owner.revision(), 0);
         assert!(
             !f.state()
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                .join(crate::restore_records::complete::COMPLETE_MEMBER)
                 .exists()
         );
         assert!(!f.state().join("restore-disposition.history").exists());
@@ -191,10 +180,7 @@ fn native_new_ticket_panic_and_error_before_or_after_ticket_always_block_the_adm
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_ticket_actual_partial_write_error_and_unwind_keep_fence_ticket_fd_and_block() {
     for panic in [false, true] {
@@ -212,19 +198,19 @@ fn native_new_ticket_actual_partial_write_error_and_unwind_keep_fence_ticket_fd_
         assert!(f.owner.transaction.independently_blocked());
         let raw = fs::read(
             f.state()
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER),
+                .join(crate::restore_records::ticket::TICKET_MEMBER),
         )
         .unwrap();
         assert_eq!(raw.len(), 8);
-        assert!(crate::restore_disposition_ticket_model::Ticket::decode(&raw).is_none());
+        assert!(crate::restore_records::ticket::Ticket::decode(&raw).is_none());
         assert!(
             f.state()
-                .join(crate::restore_closure_model::CLOSURE_MEMBER)
+                .join(crate::restore_records::closure::CLOSURE_MEMBER)
                 .exists()
         );
         assert!(
             !f.state()
-                .join(crate::restore_disposition_complete_model::COMPLETE_MEMBER)
+                .join(crate::restore_records::complete::COMPLETE_MEMBER)
                 .exists()
         );
         let paths = f.owner.transaction.cutover_paths().clone();
@@ -232,10 +218,7 @@ fn native_new_ticket_actual_partial_write_error_and_unwind_keep_fence_ticket_fd_
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_ticket_busy_pause_auth_and_queue_refusals_leave_previous_or_unsubmitted_state_untouched()
  {
@@ -302,10 +285,7 @@ fn native_new_ticket_product_direct_producer_denies_before_acquisition() {
     assert!(!f.owner.held_restore_execution.occupied() && !f.stage().exists());
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_complete_real_all_three_cut_and_noop_never_unlink_complete_or_grant() {
     for noop in [false, true] {
@@ -336,17 +316,16 @@ fn native_new_complete_real_all_three_cut_and_noop_never_unlink_complete_or_gran
         assert_eq!(f.owner.revision(), 0);
         assert_eq!(fs::read(&f.store).unwrap(), expected.as_slice());
         let state = f.state();
-        let closure = crate::restore_closure_model::ClosureRecord::decode(
-            &fs::read(state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
+        let closure = crate::restore_records::closure::ClosureRecord::decode(
+            &fs::read(state.join(crate::restore_records::closure::CLOSURE_MEMBER)).unwrap(),
         )
         .unwrap();
-        let ticket = crate::restore_disposition_ticket_model::Ticket::decode(
-            &fs::read(state.join(crate::restore_disposition_ticket_model::TICKET_MEMBER)).unwrap(),
+        let ticket = crate::restore_records::ticket::Ticket::decode(
+            &fs::read(state.join(crate::restore_records::ticket::TICKET_MEMBER)).unwrap(),
         )
         .unwrap();
-        let complete = crate::restore_disposition_complete_model::CompleteRecord::decode(
-            &fs::read(state.join(crate::restore_disposition_complete_model::COMPLETE_MEMBER))
-                .unwrap(),
+        let complete = crate::restore_records::complete::CompleteRecord::decode(
+            &fs::read(state.join(crate::restore_records::complete::COMPLETE_MEMBER)).unwrap(),
         )
         .unwrap();
         let marker = crate::cutover::read_marker_existing(
@@ -409,10 +388,7 @@ fn native_new_complete_real_all_three_cut_and_noop_never_unlink_complete_or_gran
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_complete_genuine_current_owner_cut_preserves_prior_audit_before_stage() {
     let (past_fixture, past_lock, _, past) =
@@ -445,9 +421,9 @@ fn native_new_complete_genuine_current_owner_cut_preserves_prior_audit_before_st
         }
         assert!(!f.stage().exists());
         for name in [
-            crate::restore_closure_model::CLOSURE_MEMBER,
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
-            crate::restore_disposition_complete_model::COMPLETE_MEMBER,
+            crate::restore_records::closure::CLOSURE_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
+            crate::restore_records::complete::COMPLETE_MEMBER,
         ] {
             assert_eq!(f.state().join(name).exists(), prior < 8);
         }
@@ -457,10 +433,7 @@ fn native_new_complete_genuine_current_owner_cut_preserves_prior_audit_before_st
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_complete_actual_partial_complete_write_error_and_unwind_retain_all_three() {
     for panic in [false, true] {
@@ -481,18 +454,17 @@ fn native_new_complete_actual_partial_complete_write_error_and_unwind_retain_all
         );
         assert!(f.owner.transaction.independently_blocked());
         let state = f.state();
-        let raw = fs::read(state.join(crate::restore_disposition_complete_model::COMPLETE_MEMBER))
-            .unwrap();
+        let raw = fs::read(state.join(crate::restore_records::complete::COMPLETE_MEMBER)).unwrap();
         assert_eq!(raw.len(), 8);
-        assert!(crate::restore_disposition_complete_model::CompleteRecord::decode(&raw).is_none());
+        assert!(crate::restore_records::complete::CompleteRecord::decode(&raw).is_none());
         assert!(
             state
-                .join(crate::restore_closure_model::CLOSURE_MEMBER)
+                .join(crate::restore_records::closure::CLOSURE_MEMBER)
                 .exists()
         );
         assert!(
             state
-                .join(crate::restore_disposition_ticket_model::TICKET_MEMBER)
+                .join(crate::restore_records::ticket::TICKET_MEMBER)
                 .exists()
         );
         assert!(!state.join("restore-disposition.history").exists());
@@ -503,15 +475,12 @@ fn native_new_complete_actual_partial_complete_write_error_and_unwind_retain_all
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_complete_panic_before_capability_and_after_complete_never_yields_cut_success() {
     for point in [
-        crate::manager_actor_service::NativeStep::StageReady,
-        crate::manager_actor_service::NativeStep::DispositionComplete,
+        crate::restore_engine::NativeStep::StageReady,
+        crate::restore_engine::NativeStep::DispositionComplete,
     ] {
         let mut f = Fixture::new();
         ticket_new_input(&f);
@@ -536,10 +505,7 @@ fn native_new_complete_panic_before_capability_and_after_complete_never_yields_c
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_new_complete_prior_pause_authentication_and_queue_are_not_submitted_or_touched() {
     let mut paused = Fixture::new();
@@ -605,10 +571,7 @@ fn native_new_complete_product_direct_producer_denies_before_acquisition() {
     assert!(!f.owner.held_restore_execution.occupied() && !f.stage().exists());
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_final_new_real_committed_retirement_cut_and_unreached_callback_never_grant_completion() {
     for no_callback in [false, true] {
@@ -660,7 +623,7 @@ fn native_final_new_real_committed_retirement_cut_and_unreached_callback_never_g
             "restore-decision.intent",
             "restore-decision.terminal",
             "restore-finalization.pending",
-            crate::restore_disposition_ticket_model::TICKET_MEMBER,
+            crate::restore_records::ticket::TICKET_MEMBER,
             "restore-disposition.complete",
             "restore-disposition.history",
         ] {
@@ -669,8 +632,8 @@ fn native_final_new_real_committed_retirement_cut_and_unreached_callback_never_g
                 "public cut absence {name}"
             );
         }
-        let closure = crate::restore_closure_model::ClosureRecord::decode(
-            &fs::read(state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
+        let closure = crate::restore_records::closure::ClosureRecord::decode(
+            &fs::read(state.join(crate::restore_records::closure::CLOSURE_MEMBER)).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -703,10 +666,7 @@ fn native_final_new_real_committed_retirement_cut_and_unreached_callback_never_g
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_final_new_busy_original_is_not_sealed_or_reclassified_by_unsubmitted_cut() {
     let mut f = Fixture::new();
@@ -730,10 +690,7 @@ fn native_final_new_busy_original_is_not_sealed_or_reclassified_by_unsubmitted_c
     f.owner.abort_current_restore_intent().unwrap(); // same genuine positive pause remains usable
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_final_new_authentication_and_queued_admission_refusals_never_submit_or_return_cut_data() {
     let mut f = Fixture::new();
@@ -781,10 +738,7 @@ fn native_final_new_product_direct_cut_helper_denies_before_original_acquisition
     assert!(!f.owner.held_restore_execution.occupied() && !f.stage().exists());
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_final_old_producer_consumes_real_pause_and_cuts_only_receipt_absent() {
     let mut f = Fixture::new();
@@ -810,7 +764,7 @@ fn native_final_old_producer_consumes_real_pause_and_cuts_only_receipt_absent() 
         "restore-decision.intent",
         "restore-decision.terminal",
         "restore-finalization.pending",
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
         "restore-disposition.complete",
         "restore-disposition.history",
     ] {
@@ -819,8 +773,8 @@ fn native_final_old_producer_consumes_real_pause_and_cuts_only_receipt_absent() 
             "public fixture {name}"
         );
     }
-    let closure = crate::restore_closure_model::ClosureRecord::decode(
-        &fs::read(state.join(crate::restore_closure_model::CLOSURE_MEMBER)).unwrap(),
+    let closure = crate::restore_records::closure::ClosureRecord::decode(
+        &fs::read(state.join(crate::restore_records::closure::CLOSURE_MEMBER)).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -857,10 +811,7 @@ fn native_final_old_producer_product_helper_denies_before_pause_acquisition() {
     assert!(!f.stage().exists());
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_developer_loss_cuts_produce_real_mixed_or_terminal_and_retain_same_lease() {
     for terminal_cut in [false, true] {
@@ -972,10 +923,7 @@ fn native_developer_loss_cuts_produce_real_mixed_or_terminal_and_retain_same_lea
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_developer_loss_cuts_wrong_auth_or_unreached_gate_never_return_positive() {
     for terminal in [false, true] {
@@ -1008,10 +956,7 @@ fn native_developer_loss_cuts_wrong_auth_or_unreached_gate_never_return_positive
     }
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn native_developer_loss_cuts_queued_revision_admission_precedes_authentication() {
     use crate::mutation::{MutationKind, MutationRequest};
@@ -1055,7 +1000,7 @@ fn native_developer_loss_cuts_product_direct_helpers_deny_before_acquisition() {
     assert!(!f.stage().exists());
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_positive_intent_pause_aborts_old_without_live_rename_and_moves_same_lease() {
     let mut f = Fixture::new();
@@ -1119,10 +1064,10 @@ fn native_positive_intent_pause_aborts_old_without_live_rename_and_moves_same_le
     ));
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_paused_abort_publication_and_retirement_cuts_are_sticky() {
-    use crate::manager_actor_service::NativeStep;
+    use crate::restore_engine::NativeStep;
     for selected in [
         NativeStep::Terminal,
         NativeStep::RetirementReceipt,
@@ -1161,10 +1106,10 @@ fn native_paused_abort_publication_and_retirement_cuts_are_sticky() {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_pause_first_publication_unknown_and_original_substitution_never_resume() {
-    use crate::manager_actor_service::NativeStep;
+    use crate::restore_engine::NativeStep;
     for selected in [NativeStep::StageReady, NativeStep::Intent] {
         let mut f = Fixture::new();
         let old = fs::read(&f.store).unwrap();
@@ -1219,7 +1164,7 @@ fn native_pause_first_publication_unknown_and_original_substitution_never_resume
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_positive_pause_lost_response_publication_seals_same_original_slot() {
     use std::os::unix::net::UnixStream;
@@ -1270,7 +1215,7 @@ fn native_positive_pause_lost_response_publication_seals_same_original_slot() {
     assert_eq!(fs::read(&f.store).unwrap(), old);
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn publication_seal_diagnostic_requires_original_positive_pause_and_exact_revision() {
     let mut f = Fixture::new();
@@ -1289,7 +1234,7 @@ fn publication_seal_diagnostic_requires_original_positive_pause_and_exact_revisi
     assert!(!f.owner.refuse_unpublished_intent_pause(0));
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_pause_queue_and_active_refuse_before_original_acquisition() {
     use crate::mutation::{BeginOutcome, MutationKind, MutationRequest, SubmitOutcome};
@@ -1327,7 +1272,7 @@ fn native_pause_queue_and_active_refuse_before_original_acquisition() {
     assert_eq!(f.owner.revision(), 0);
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_intent_pause_identical_pair_uses_aborted_not_committed_proof() {
     let mut f = Fixture::new();
@@ -1348,7 +1293,7 @@ fn native_intent_pause_identical_pair_uses_aborted_not_committed_proof() {
     assert!(!crate::pending_private_transaction::pending_at(&f.state()));
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn normal_pair_completed_restore_replays_then_denies_nested_entry_without_poisoning() {
     use crate::private_pair_api::{Action, Request};
@@ -1436,7 +1381,7 @@ fn normal_pair_completed_restore_replays_then_denies_nested_entry_without_poison
     assert!(!f.owner.retained_restore_busy());
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn previewed_pair_same_count_replacement_denied_before_slot_then_matching_real_completion() {
     use crate::private_pair_api::{PreviewedRestoreRequest, ciphertext_hex};
@@ -1543,7 +1488,7 @@ fn previewed_pair_same_count_replacement_denied_before_slot_then_matching_real_c
     assert_eq!(restored["startup"]["enabled"], false);
     assert_eq!(f.owner.desired().unwrap(), desired_before);
     let history = fs::read(f.state().join("restore-disposition.history")).unwrap();
-    assert!(crate::restore_disposition_complete_model::CompleteRecord::decode(&history).is_some());
+    assert!(crate::restore_records::complete::CompleteRecord::decode(&history).is_some());
     assert_eq!(f.owner.execute_previewed_pair(&first).unwrap(), result);
     assert_eq!(fs::read(&f.store).unwrap(), expected_store.as_slice());
     assert_eq!(
@@ -1578,7 +1523,7 @@ fn previewed_pair_same_count_replacement_denied_before_slot_then_matching_real_c
     assert!(!crate::pending_private_transaction::pending_at(&f.state()));
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_committed_completion_retains_new_pair_and_one_original_ordinary_lease() {
     let mut f = Fixture::new();
@@ -1658,7 +1603,7 @@ fn native_committed_completion_retains_new_pair_and_one_original_ordinary_lease(
         f.owner.execute_onboarding(&request).unwrap(),
         NativeOwnerExecution::Replay(_)
     ));
-    let history = crate::restore_disposition_complete_model::CompleteRecord::decode(
+    let history = crate::restore_records::complete::CompleteRecord::decode(
         &fs::read(f.state().join("restore-disposition.history")).unwrap(),
     )
     .unwrap();
@@ -1674,7 +1619,7 @@ fn native_committed_completion_retains_new_pair_and_one_original_ordinary_lease(
     );
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_committed_completion_late_terminal_source_history_and_effect_cuts_keep_originals() {
     for case in [
@@ -1698,7 +1643,7 @@ fn native_committed_completion_late_terminal_source_history_and_effect_cuts_keep
         let result = f
             .owner
             .execute_first_restore_completed_cut(&f.backup, PASSWORD, |step| {
-                use crate::manager_actor_service::NativeStep;
+                use crate::restore_engine::NativeStep;
                 match (case, step) {
                     ("terminal-swap", NativeStep::Terminal) => {
                         fs::rename(&terminal, state.join("displaced-terminal")).unwrap();
@@ -1708,7 +1653,7 @@ fn native_committed_completion_late_terminal_source_history_and_effect_cuts_keep
                         );
                     }
                     ("late-fence", NativeStep::Terminal) => private(
-                        &state.join(crate::restore_closure_model::NEXT_CLOSURE_MEMBER),
+                        &state.join(crate::restore_records::closure::NEXT_CLOSURE_MEMBER),
                         b"foreign",
                     ),
                     ("history-collision", NativeStep::Terminal) => private(
@@ -1735,7 +1680,7 @@ fn native_committed_completion_late_terminal_source_history_and_effect_cuts_keep
                         );
                     }
                     ("history-late-fence", NativeStep::History) => private(
-                        &state.join(crate::restore_closure_model::NEXT_CLOSURE_MEMBER),
+                        &state.join(crate::restore_records::closure::NEXT_CLOSURE_MEMBER),
                         b"late foreign fence",
                     ),
                     _ => {}
@@ -1765,7 +1710,7 @@ fn native_committed_completion_late_terminal_source_history_and_effect_cuts_keep
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_retained_vm_fault_bridge_executes_actual_original_lease_intent_and_mixed_cuts() {
     let reservations = [
@@ -1806,7 +1751,7 @@ fn native_retained_vm_fault_bridge_executes_actual_original_lease_intent_and_mix
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_retained_execution_keeps_real_lease_and_denies_mutable_host_after_result() {
     let mut f = Fixture::new();
@@ -1861,7 +1806,7 @@ fn native_retained_execution_keeps_real_lease_and_denies_mutable_host_after_resu
     );
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_retained_error_unwind_and_owner_drop_never_free_original_lease() {
     for unwind in [false, true] {
@@ -1907,10 +1852,10 @@ fn native_retained_error_unwind_and_owner_drop_never_free_original_lease() {
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_retained_every_real_pair_effect_cut_keeps_lease_and_never_compensates() {
-    use crate::manager_actor_service::NativeStep;
+    use crate::restore_engine::NativeStep;
     let steps = [
         NativeStep::StageReady,
         NativeStep::Intent,
@@ -1989,10 +1934,10 @@ fn native_retained_every_real_pair_effect_cut_keeps_lease_and_never_compensates(
     }
 }
 
-#[cfg(feature = "t4-manager-actor-service")]
+#[cfg(feature = "private-pair")]
 #[test]
 fn native_retained_fences_reject_real_stage_name_content_absence_and_catalogue_drift() {
-    use crate::manager_actor_service::NativeStep;
+    use crate::restore_engine::NativeStep;
     for case in 0..7 {
         let mut f = Fixture::new();
         let stage = f.stage();
@@ -2197,10 +2142,7 @@ fn assert_fenced(f: &mut Fixture) {
     );
 }
 
-#[cfg(all(
-    feature = "t4-manager-actor-service",
-    not(feature = "product-private-backup")
-))]
+#[cfg(all(feature = "private-pair", not(feature = "product-private-backup")))]
 #[test]
 fn preview_restart_advice_requires_the_exact_settled_off_restore_keeper() {
     use crate::private_pair_api::{PreviewedRestoreRequest, ciphertext_hex};
@@ -2663,7 +2605,7 @@ fn first_restore_owner_late_execution_gates_refuse_without_automatic_rollback() 
                         )
                         .unwrap(),
                         2 | 6 => private(
-                            &state.join(crate::restore_closure_model::CLOSURE_MEMBER),
+                            &state.join(crate::restore_records::closure::CLOSURE_MEMBER),
                             b"late foreign fence",
                         ),
                         3 => owner.transaction.host_mut().idle = false,
@@ -2730,7 +2672,8 @@ fn first_restore_owner_wrong_archive_and_existing_fence_have_no_stage_effect() {
         let mut f = Fixture::new();
         if pending {
             private(
-                &f.state().join(crate::restore_closure_model::CLOSURE_MEMBER),
+                &f.state()
+                    .join(crate::restore_records::closure::CLOSURE_MEMBER),
                 b"history",
             );
         }
@@ -2753,11 +2696,11 @@ fn first_restore_owner_wrong_archive_and_existing_fence_have_no_stage_effect() {
 fn first_restore_owner_every_unrelated_fence_refuses_late_actual_execution() {
     for name in [
         "restore-finalization.pending",
-        crate::restore_closure_model::CLOSURE_MEMBER,
-        crate::restore_closure_model::NEXT_CLOSURE_MEMBER,
-        crate::restore_disposition_ticket_model::TICKET_MEMBER,
-        crate::restore_disposition_complete_model::COMPLETE_MEMBER,
-        crate::restore_successor_handoff_model::SUCCESSOR_MEMBER,
+        crate::restore_records::closure::CLOSURE_MEMBER,
+        crate::restore_records::closure::NEXT_CLOSURE_MEMBER,
+        crate::restore_records::ticket::TICKET_MEMBER,
+        crate::restore_records::complete::COMPLETE_MEMBER,
+        crate::restore_records::handoff::SUCCESSOR_MEMBER,
         "routing-preset.pending.json",
     ] {
         let mut f = Fixture::new();

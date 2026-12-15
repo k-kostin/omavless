@@ -5,14 +5,14 @@
 //! Abort keeps its direct Process/ELF/namespace qualification.
 
 use super::*;
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, getsockopt, sockopt};
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 use std::os::fd::OwnedFd;
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 use std::os::unix::fs::FileTypeExt;
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct RecoveryManagerRecord {
     pub(super) pid: u32,
@@ -20,7 +20,7 @@ pub(super) struct RecoveryManagerRecord {
     invocation: String,
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 impl RecoveryManagerRecord {
     pub(super) fn parse(bytes: &[u8], uid: u32) -> Result<Self> {
         let mut fields = recovery_fields(bytes)?;
@@ -63,7 +63,7 @@ pub(super) enum ManagerIdentity {
         process: Box<Process>,
         executable: Box<TrustedExecutable>,
     },
-    #[cfg(any(test, feature = "t4-manager-actor-service"))]
+    #[cfg(any(test, feature = "private-pair"))]
     Recovery(Box<RecoveryManagerIdentity>),
 }
 
@@ -71,35 +71,35 @@ impl ManagerIdentity {
     pub(super) fn pid(&self) -> u32 {
         match self {
             Self::Historical { process, .. } => process.pid,
-            #[cfg(any(test, feature = "t4-manager-actor-service"))]
+            #[cfg(any(test, feature = "private-pair"))]
             Self::Recovery(v) => v.record.pid,
         }
     }
     pub(super) fn recheck(&self, root: &File, budget: &mut Budget) -> Result<()> {
         match self {
             Self::Historical { process, .. } => process.recheck(root, budget),
-            #[cfg(any(test, feature = "t4-manager-actor-service"))]
+            #[cfg(any(test, feature = "private-pair"))]
             Self::Recovery(v) => v.recheck(root, budget),
         }
     }
     pub(super) fn recheck_executable(&self) -> Result<()> {
         match self {
             Self::Historical { executable, .. } => executable.recheck(),
-            #[cfg(any(test, feature = "t4-manager-actor-service"))]
+            #[cfg(any(test, feature = "private-pair"))]
             Self::Recovery(_) => Ok(()),
         }
     }
     pub(super) fn historical_process(&self) -> Option<&Process> {
         match self {
             Self::Historical { process, .. } => Some(process),
-            #[cfg(any(test, feature = "t4-manager-actor-service"))]
+            #[cfg(any(test, feature = "private-pair"))]
             Self::Recovery(_) => None,
         }
     }
     pub(super) fn is_recovery(&self) -> bool {
         self.historical_process().is_none()
     }
-    #[cfg(any(test, feature = "t4-manager-actor-service"))]
+    #[cfg(any(test, feature = "private-pair"))]
     pub(super) fn recovery(&self) -> Option<&RecoveryManagerIdentity> {
         match self {
             Self::Recovery(v) => Some(v),
@@ -108,7 +108,7 @@ impl ManagerIdentity {
     }
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 pub(super) struct RecoveryManagerIdentity {
     record: RecoveryManagerRecord,
     directory: File,
@@ -123,7 +123,7 @@ pub(super) struct RecoveryManagerIdentity {
     peer: OwnedFd,
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 fn alive(pidfd: &File) -> Result<()> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let mut fds = [PollFd::new(pidfd, PollFlags::IN)];
@@ -141,7 +141,7 @@ fn alive(pidfd: &File) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 fn peer_matches(peer: &OwnedFd, record: &RecoveryManagerRecord) -> Result<()> {
     let credentials = getsockopt(peer, sockopt::PeerCredentials).map_err(|_| ())?;
     if credentials.pid() != record.pid as i32 || credentials.uid() != record.uid {
@@ -164,7 +164,7 @@ fn peer_matches(peer: &OwnedFd, record: &RecoveryManagerRecord) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 fn private_socket_mode(mode: u32) -> bool {
     // systemd binds its private AF_UNIX socket under umask 0077, producing
     // 0700. The owner execute bit grants no additional socket-connect access.
@@ -172,13 +172,13 @@ fn private_socket_mode(mode: u32) -> bool {
     matches!(mode & 0o7777, 0o600 | 0o700)
 }
 
-#[cfg(any(test, feature = "t4-manager-actor-service"))]
+#[cfg(any(test, feature = "private-pair"))]
 impl RecoveryManagerIdentity {
     pub(super) fn capture(
         root: &File,
         record: RecoveryManagerRecord,
         budget: &mut Budget,
-        #[cfg(feature = "t4-manager-actor-service")] progress: RecoveryProgress,
+        #[cfg(feature = "private-pair")] progress: RecoveryProgress,
     ) -> Result<Self> {
         use rustix::process::{Pid as RustPid, PidfdFlags, pidfd_open};
         recovery_checkpoint!(progress, ManagerProcDirectory);

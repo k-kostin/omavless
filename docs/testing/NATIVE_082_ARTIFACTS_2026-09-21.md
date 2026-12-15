@@ -1,6 +1,6 @@
 # 0.8.2 native artifact checkpoint — September 21, 2026
 
-Later evidence: [fresh x86_64 guided installation](NATIVE_082_FRESH_VM_2026-09-21.md)
+Later evidence: [fresh x86_64 guided installation](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/NATIVE_082_FRESH_VM_2026-09-21.md)
 passed against these immutable package bytes and unchanged product inputs.
 Pending-gate statements below describe artifact-publication time. Stable
 promotion and marketplace publication remain separate owner decisions.
@@ -47,7 +47,7 @@ frontend is not the release frontend because its bootstrap pins were empty.
   the final PR validation.
 - Full Quit's attended disconnected-PC result and connected UI-only review
   belong to their exact development heads in the
-  [#263 follow-up](R5_NATIVE_FULL_QUIT.md#september-21-release-follow-up-263).
+  [#263 follow-up](https://github.com/k-kostin/omavless/blob/7bbd987149f86c39f56939aecfeef0b4c9c1beba/docs/testing/R5_NATIVE_FULL_QUIT.md#september-21-release-follow-up-263).
   Rebuilding those sources with a new version is not a new installed acceptance.
 - Fresh guided provisioning remains the stable-promotion gate. AUTO-1,
   DNS/provider findings, V0 fixtures and #135 keep their existing scope.
