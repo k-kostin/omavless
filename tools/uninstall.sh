@@ -197,8 +197,7 @@ take_setup_lock() {
       || fail 'A setup may still be running. Finish or cancel its terminal and authorization prompts. If no setup is running and all prompts are closed, save your work and restart the computer, then run this command again. Do not delete the setup lock.'
     [[ -z $(find "$setup_lock" -mindepth 1 -maxdepth 1 -print -quit) ]] \
       || fail 'The earlier setup directory is not empty. Nothing in it was deleted.'
-    # Parent gone. The root barrier settled pending authorization.
-    # Reuse its exact empty directory.
+    # Root settled authorization. Reuse the exact empty directory.
     return
   fi
   if [[ -n "$lock_token" ]]; then
@@ -214,8 +213,7 @@ take_setup_lock() {
   temporary="$runtime/.omavless-uninstall-$lock_token"
   mkdir -- "$temporary" || fail 'Cannot create a private removal exclusion.'
   recorded_lock=$(stat -c '%d:%i:%u:%a' -- "$temporary")
-  # Record identity before publication. A crash can leave only
-  # a private directory without a shared setup lock.
+  # Record identity before sharing the lock. A crash leaves a private directory.
   save_progress "$phase"
   mv -T --no-clobber -- "$temporary" "$setup_lock"
   [[ -d "$setup_lock" && ! -L "$setup_lock" && $(stat -c '%d:%i:%u:%a' -- "$setup_lock") == "$recorded_lock" ]] \
@@ -284,12 +282,10 @@ mask_future_start() {
     fi
     # Publish only after exact mask identity was durably recorded; no overwrite.
     ln -P -T -- "$temporary" "$destination"
-    # Keep a private hardlink witness across reboot. st_dev alone is not a
-    # persistent identity (Btrfs may assign another device number next boot).
+    # Keep a private hardlink. Btrfs st_dev can change on reboot.
     sync -f -- "${destination%/*}" || fail 'Startup changes could not be saved. Free space before continuing; removal progress is kept.'
   done
-  # Existing-pair retries must earn durability too, including a previous
-  # publication whose sync failed with .cache on another filesystem.
+  # Sync retries too. A previous publication on a separate mount may lack a sync.
   sync -f -- "$HOME/.config/systemd/user" || fail 'Startup changes could not be saved. Free space before continuing; removal progress is kept.'
   systemctl --user daemon-reload
   for unit in omavless-runtime.service omavless-login-prepare.service; do
@@ -382,8 +378,7 @@ clear_created_masks() {
     if [[ "$witness" != '' && "$destination_present" == true && "$temporary_present" != true ]]; then
       fail 'The saved service-mask witness is missing. Removal progress is kept; no service file was changed.'
     fi
-    # Validate the complete pair before either unlink; after an interruption a
-    # lone witness is expected, but a lone new-format destination is not.
+    # Check both before unlink. Only a lone witness is valid after interruption.
     if [[ "$links" == 2 ]]; then
       [[ $(stat -c '%d:%i' -- "$destination") == $(stat -c '%d:%i' -- "$temporary") ]] \
         || fail 'A saved service mask was replaced. No service file was changed.'
@@ -393,8 +388,7 @@ clear_created_masks() {
         mask_link_matches "$path" "${expected#*:}" "$links" \
           || fail 'A service mask changed. It was left untouched; removal progress is saved.'
         if [[ -z "$witness" && $(stat -c '%d:%i' -- "$path") != "$expected" ]]; then
-          # Compatibility with the unreleased b4 receipt, after this invocation
-          # freshly proved packages/resources absent. Ignore only old st_dev.
+          # Ignore b4 st_dev only after proving packages and resources absent.
           [[ ${mask_cleanup_admitted:-false} == true && "$phase" == removing && "$prepared_boot" != "$boot_id" && "$links" == 1 ]] \
             || fail 'The older service mask identity changed. It was left untouched; removal progress is saved.'
         fi
@@ -458,9 +452,7 @@ runtime_disabled() {
 }
 plugin_state() {
   local registry
-  # Omarchy queries Quickshell: Qt emits a non-UTF-8 warning on stdout under
-  # plain C, corrupting the JSON even when the command succeeds. Keep the
-  # parent/root byte-oriented checks in C, and the desktop children in UTF-8.
+  # Qt warnings pollute JSON under C. Use UTF-8 for desktop children only.
   registry=$(LC_ALL=C.UTF-8 timeout 8 omarchy plugin list --json) || return 1
   [[ ${#registry} -le 262144 ]] || return 1
   printf '%s' "$registry" | jq -er '
@@ -564,6 +556,7 @@ check_supported_installation() {
     if [[ "$app" == 'omavless 0.9.9-1' ]]; then
       # Exact inspected 0.9.9 ELFs.
       case "${digest%% *}" in
+        4222ba75d8a5c074f52a98ac0227e21bff093301357a2ab06d636fdaba4402c3|239964e81b0bb1426bac2f9307fdeda4ceb6f9233f90bbf2b753dbcca43d9e4f) ;;
         7fe8242256767c25d74b1c6664a95d2799a65c076eccf1b816550a5516082514|5d85045b55f1aff23780b870a621fd5c9937b307a24773b7c47fd92f8c85e070) ;;
         b0cb0d7dfdcb34bbf4b7c073ed92adb51c9214e4b7d5081f2a23707bc13ef80d|777af31a3f7299ae788a1d65d91757279b679e9c2db42be16b1523c9c9047028) ;;
         268c5395cb88bb863b1020e6b2e84e4eb386b89d6111441f0593107e1c54a95e|4fda8d5a08547be80d283303bb4c60c38b9c40c41e4f61bffd1ce8f5ac62f29d) ;;
