@@ -50,8 +50,9 @@ Panel {
 
   // Owner-selected restoration, October23/29. Keep read-only checks separate
   // from connection state; see docs/roadmap/MAIN_PANEL_DEFERRED_SECTIONS.md.
-  readonly property bool showMainConnectionTest: true
-  readonly property bool showMainLatencySection: true
+  property bool checksExpanded: false
+  readonly property bool showMainConnectionTest: checksExpanded
+  readonly property bool showMainLatencySection: checksExpanded
   // First-run provisioning cannot depend on a working backend. The existing
   // native owner gate remains authoritative; no legacy controls are exposed
   // when the application is missing or ownership has not been committed.
@@ -65,7 +66,7 @@ Panel {
   property bool componentSetupReview: false
   readonly property string runtimePanelState: setupPage.runtimePanelState
   onRuntimePanelStateChanged: if (runtimePanelState !== "") vless.enterNativeReadOnly()
-  readonly property bool bootstrapRequired: componentSetupReview || (runtimePanelState === "" && SetupState.bootstrapRequired(
+  readonly property bool bootstrapRequired: componentSetupReview || (setupPage.terminalOpened && !setupPage.nativeEffectBlocked) || (runtimePanelState === "" && SetupState.bootstrapRequired(
     setupPage.facts, vless.nativeOwner, vless.nativeSnapshot !== null
       || !!(vless.nativeObservation && vless.nativeObservation.availability === "observed"),
     vless.nativeActionRunning, vless.nativePending !== null, vless.nativeOutcomeUnknown))
@@ -134,7 +135,7 @@ Panel {
   // wheel gesture move two surfaces and exposes two competing scrollbars.
   readonly property bool modalInputActive: removeReview.visible || helpPrompt.visible || onboardingWizard.visible
     || subscriptionUsagePrompt.visible
-    || startupPrompt.visible || routingToolsPrompt.visible
+    || routingToolsPrompt.visible
     || routingPresetPrompt.visible || importDialog.visible || importEntryPrompt.visible || bundleImportPrompt.visible
     || subscriptionPrompt.visible
     || pendingDelete !== null || pendingSubscriptionDelete !== null || quitConfirmation
@@ -197,6 +198,8 @@ Panel {
     nativeQrRefusalCode = ""
   }
   onPageChanged: {
+    checksExpanded = false
+    if (startupPrompt && page !== "settings") startupPrompt.dismiss()
     nativeExpandedDetailsId = ""
     nativeQrRefusalCode = ""
     if (nativeProtocolChoices) nativeProtocolChoices.collapse(false)
@@ -989,8 +992,8 @@ Panel {
   function panelTabTargets() {
     if (root.bootstrapRequired) return setupPage.focusTargets
     if (page === "diagnostics") return advancedDiagnosticsPage.focusTargets
-    var targets = page === "settings" ? [nativeSettingsBack, nativeRefresh, nativeLanguageRow.focusTarget, nativeThroughputSetting.focusTarget, nativeGlobal, nativeRule, nativeDirect, nativeRoutingPresetSetting.focusTarget, nativeDnsDefault, nativeDnsGoogle, nativeDnsCloudflare].concat(recordedTrafficSetting.focusTargets,
-        [nativeRoutingToolsSetting.focusTarget, nativeProvidersRefresh.focusTarget, nativeSubscriptionsSetting.focusTarget, nativeCoreSetupRow.focusTarget, nativeOnboardingSetting.focusTarget, nativeAppStartupRow.focusTarget, nativeStartupSummaryRow.focusTarget, nativeHelpersRefresh.focusTarget, nativeFileImportRow.focusTarget, nativeProfileEditorRow.focusTarget, nativeQrExportRow.focusTarget, nativeDiagnosticsSetting.focusTarget, nativeHelpSetting.focusTarget, nativeSupportSetting.focusTarget, nativeSupportSetting.exportFocusTarget, nativeExitIpSetting.focusTarget, nativeQuitSetting.focusTarget])
+    var targets = page === "settings" ? [nativeSettingsBack, nativeRefresh, nativeAppStartupRow.focusTarget].concat(startupPrompt.focusTargets(), [nativeLanguageRow.focusTarget, nativeThroughputSetting.focusTarget, nativeGlobal, nativeRule, nativeDirect, nativeRoutingPresetSetting.focusTarget, nativeDnsDefault, nativeDnsGoogle, nativeDnsCloudflare], recordedTrafficSetting.focusTargets,
+        [nativeRoutingToolsSetting.focusTarget, nativeProvidersRefresh.focusTarget, nativeSubscriptionsSetting.focusTarget, nativeCoreSetupRow.focusTarget, nativeOnboardingSetting.focusTarget, nativeHelpersRefresh.focusTarget, nativeFileImportRow.focusTarget, nativeProfileEditorRow.focusTarget, nativeQrExportRow.focusTarget, nativeDiagnosticsSetting.focusTarget, nativeHelpSetting.focusTarget, nativeSupportSetting.focusTarget, nativeSupportSetting.exportFocusTarget, nativeExitIpSetting.focusTarget, nativeQuitSetting.focusTarget])
       : page === "subscriptions" ? [nativeSettingsBack, nativeRefresh, nativeRecoveryDisconnect, nativeSubscriptionAdd, nativeSubscriptionRefreshAll]
       : page === "subscription" ? [nativeSettingsBack, nativeSubscriptionTest, nativeSubscriptionSort, nativeSubscriptionRefresh, nativeSubscriptionUsage, nativeSubscriptionEdit, nativeSubscriptionDelete, nativeSearch]
       : [nativeSettingsControl, nativePowerControl, nativeGlobal, nativeRule, nativeDirect, nativeSubscriptionsButton, nativeImportEntry, nativeImportClipboard, nativeImportFile, nativeSearch]
@@ -1000,8 +1003,9 @@ Panel {
     if (searchIndex >= 0)
       targets = targets.slice(0, searchIndex).concat(nativeProtocolChoices.tabTargets(), targets.slice(searchIndex))
     // Follow the visible order: mode, connection checks, then profiles.
-    if (page === "main" && showMainConnectionTest) targets.splice(5, 0, nativeTestButton)
-    if (page === "main" && showMainLatencySection) targets.splice(showMainConnectionTest ? 6 : 5, 0, nativePingTest)
+    if (page === "main") targets.splice(5, 0, nativeConnectionChecks)
+    if (page === "main" && showMainConnectionTest) targets.splice(6, 0, nativeTestButton)
+    if (page === "main" && showMainLatencySection) targets.splice(showMainConnectionTest ? 7 : 6, 0, nativePingTest)
     for (var s = 0; s < nativeSubscriptions.count; s++) {
       var subscriptionRow = nativeSubscriptions.itemAt(s)
       if (subscriptionRow) targets = targets.concat(subscriptionRow.focusTargets)
@@ -1368,7 +1372,7 @@ Panel {
     nativeRuntimeUnavailable: root.runtimePanelState !== ""
     nativeRoutingToolsVisible: root.opened && routingToolsPrompt.visible
     nativeCoreSetupVisible: root.opened && (root.page === "settings" || onboardingWizard.visible || root.componentSetupReview) && vless.nativeOwner
-    nativeStartupSettingsVisible: root.opened && (root.page === "settings" || startupPrompt.visible) && vless.nativeOwner
+    nativeStartupSettingsVisible: root.opened && root.page === "settings" && vless.nativeOwner
     nativeStatisticsVisible: root.opened && root.page === "settings" && vless.nativeOwner
     nativeAppStartupVisible: root.opened && root.page === "settings" && vless.nativeOwner
     nativeUsageSubscriptionId: root.opened && root.page === "subscription" && subscriptionUsagePrompt.visible
@@ -1633,7 +1637,7 @@ Panel {
       anchors.fill: parent
       blocked: removeReview.visible || helpPrompt.visible || subscriptionUsagePrompt.visible || root.quitConfirmation || root.pendingDelete !== null || root.pendingSubscriptionDelete !== null
         || importDialog.visible || importEntryPrompt.visible || bundleImportPrompt.visible || subscriptionPrompt.visible
-        || routingPresetPrompt.visible || startupPrompt.visible || onboardingWizard.visible
+        || routingPresetPrompt.visible || onboardingWizard.visible
         || routingToolsPrompt.visible || nativeSearch.activeFocus
         || root.panelTabFocusActive || advancedDiagnosticsPage.keyboardControlActive
       onMoveRequested: function(dx, dy) {
@@ -1792,10 +1796,11 @@ Panel {
                     foreground: root.foreground
                     fontFamily: root.fontFamily
                     Component.onCompleted: root.nativeSettingsControl = this
-                    Component.onDestruction: root.nativeSettingsControl = null
+                    Component.onDestruction: if (root && root.nativeSettingsControl === this) root.nativeSettingsControl = null
                     onClicked: root.openSettings()
                   }
                   ToggleSwitch {
+                    visible: root.runtimePanelState === ""
                     activeFocusOnTab: enabled
                     anchors.verticalCenter: parent.verticalCenter
                     checked: root.nativeView.connected
@@ -1807,7 +1812,7 @@ Panel {
                     height: nativeHeader.controlHeight
                     foreground: root.foreground
                     Component.onCompleted: root.nativePowerControl = this
-                    Component.onDestruction: root.nativePowerControl = null
+                    Component.onDestruction: if (root && root.nativePowerControl === this) root.nativePowerControl = null
                     onToggled: root.nativeToggleConnection()
                     Keys.onReturnPressed: if (enabled && !busy) root.nativeToggleConnection()
                     Keys.onEnterPressed: if (enabled && !busy) root.nativeToggleConnection()
@@ -1834,12 +1839,13 @@ Panel {
 
           // Ordinary app lifecycle, not setup or VPN connection. Keep the
           // existing panel, mode selector and fixed profile dock in place.
-          Flow {
+          RowLayout {
             Layout.fillWidth: true
             visible: root.page === "main" && root.runtimePanelState !== ""
             spacing: Style.space(8)
             Button {
               id: nativeStartApp
+              Layout.fillWidth: true
               text: root.textFor(root.runtimePanelState === "appStarting" ? "native.state.appStarting" : "native.app.start")
               bordered: true
               focusable: true
@@ -1851,6 +1857,7 @@ Panel {
             }
             Button {
               id: nativeStartCheck
+              Layout.fillWidth: true
               text: root.textFor("setup.check")
               bordered: true
               focusable: true
@@ -1861,6 +1868,7 @@ Panel {
             }
             Button {
               id: nativeStartHelp
+              Layout.fillWidth: true
               text: root.textFor("setup.guide_short")
               bordered: true
               focusable: true
@@ -1935,6 +1943,52 @@ Panel {
             PlainText { Layout.fillWidth: true; Layout.minimumWidth: 0; text: root.page === "subscription" ? (root.nativeSubscription ? root.nativeSubscription.name : "") : root.textFor(root.page === "subscriptions" ? "settings.subscriptions" : "settings.title"); elide: Text.ElideRight; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.title }
             OmaNavigationButton { id: nativeRefresh; visible: root.page !== "subscription"; iconText: "󰑓"; tooltipText: root.textFor("common.refresh"); focusable: true; enabled: !vless.statusProcessRunning && !vless.nativeActionRunning; onClicked: vless.refresh() }
           }
+          SettingsActionRow {
+            id: nativeAppStartupRow
+            Layout.fillWidth: true
+            visible: root.page === "settings"
+            title: root.textFor("native.startup.app_title")
+            description: root.textFor(vless.nativeAppStartupState === "loading" ? "common.loading"
+              : "native.startup.app_" + vless.nativeAppStartupState) + "\n" + root.textFor(
+                vless.nativeAppStartupState === "off" ? "native.startup.app_enable_help" : "native.startup.app_scope")
+            actionText: root.textFor("native.setup.check_facts")
+            actionEnabled: vless.nativeAppStartupCanRead
+            onAction: vless.refreshNativeAppStartup()
+          }
+          StartupPrompt {
+            id: startupPrompt
+            lastProfileId: (vless.nativeSnapshot && vless.nativeSnapshot.lastProfileId) || ""
+            Layout.fillWidth: true
+            visible: root.page === "settings"
+            summary: root.nativeStartupSummaryText()
+            applicationStartup: vless.nativeAppStartupState
+            profiles: root.nativeCatalog.profiles.filter(function(p) { return !p.missing && !p.compatibilityIssue }).map(function(p) { return root.nativeRecord(p) })
+            startup: vless.nativeSnapshot ? vless.nativeSnapshot.startup : {}
+            routingAvailable: !!(vless.nativeSnapshot && vless.nativeSnapshot.routing.storedPreset !== "")
+            coreReady: vless.nativeStartupAvailable
+            busy: !vless.nativeStartupAvailable
+            locale: root.uiLocale
+            foreground: root.foreground
+            dim: root.dim
+            urgent: root.urgent
+            fontFamily: root.fontFamily
+            onConfirmed: function(enabled, target, profileId, mode) {
+              root.saveStartup(enabled, target, profileId, mode)
+            }
+            onSetupRequested: {
+              startupPrompt.dismiss()
+              root.openOnboarding(1)
+            }
+            onCanceled: {
+              dismiss()
+              Qt.callLater(function() {
+                if (root.opened && root.page === "settings" && startupPrompt.focusTarget
+                    && startupPrompt.focusTarget.enabled)
+                  startupPrompt.focusTarget.forceActiveFocus()
+                else keyCatcher.forceActiveFocus()
+              })
+            }
+          }
           PanelSectionHeader { Layout.fillWidth: true; visible: root.page === "settings"; text: root.textFor("settings.appearance"); foreground: root.foreground; fontFamily: root.fontFamily }
           PlainText { Layout.fillWidth: true; visible: root.page === "settings" && root.nativeMetadataAction !== "" && root.nativeMetadataAction.indexOf("subscription-") !== 0 && root.nativeMetadataAction.indexOf("profile-") !== 0; text: root.nativeMetadataText; textFormat: Text.PlainText; color: Commons.Color.accent; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: root.page === "settings" && vless.nativeMetadataErrorCode !== "" && vless.nativeMetadataErrorAction.indexOf("subscription-") !== 0 && vless.nativeMetadataErrorAction.indexOf("profile-") !== 0; text: vless.nativeMetadataErrorCode ? root.textFor("error." + vless.nativeMetadataErrorCode) : ""; textFormat: Text.PlainText; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
@@ -1948,7 +2002,7 @@ Panel {
             actionText: root.textFor(vless.showBarThroughput ? "common.on" : "common.off")
             onAction: root.setWidgetSetting("showBarThroughput", !vless.showBarThroughput, true)
           }
-          PlainText { Layout.fillWidth: true; visible: vless.nativeSnapshotFailed && root.runtimePanelState === "" && !vless.nativeRuntimeRefreshing; text: root.textFor("native.refreshFailed"); textFormat: Text.PlainText; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
+          PlainText { Layout.fillWidth: true; visible: vless.nativeSnapshotFailed && !setupPage.needsAttention && root.runtimePanelState === "" && !vless.nativeRuntimeRefreshing; text: root.textFor("native.refreshFailed"); textFormat: Text.PlainText; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeActionRunning && root.nativeTransitionKind === "" && !vless.nativeMetadataBusy; text: root.textFor("native.pending"); textFormat: Text.PlainText; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeOutcomeUnknown; text: root.textFor("native.unknownOutcome"); textFormat: Text.PlainText; color: root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
           PlainText { Layout.fillWidth: true; visible: vless.nativeActionCode !== ""; text: vless.nativeActionCode ? root.textFor("error." + vless.nativeActionCode) : ""; textFormat: Text.PlainText; color: vless.nativeActionCode === "dns_pair_required" ? root.foreground : root.urgent; font.family: root.fontFamily; font.pixelSize: Style.font.body; wrapMode: Text.Wrap }
@@ -1992,7 +2046,7 @@ Panel {
           // reference frontend. Settings reuses this same action surface.
           RowLayout {
             id: nativeModeButtons
-            visible: root.page === "main" || root.page === "settings"
+            visible: (root.page === "main" && root.runtimePanelState === "") || root.page === "settings"
             opacity: root.runtimePanelState !== "" ? 0.45 : 1
             Layout.fillWidth: true
             spacing: Style.space(6)
@@ -2092,29 +2146,6 @@ Panel {
             onAction: root.openOnboarding(1)
           }
           SettingsActionRow {
-            id: nativeAppStartupRow
-            Layout.fillWidth: true
-            visible: root.page === "settings"
-            title: root.textFor("native.startup.app_title")
-            description: root.textFor(vless.nativeAppStartupState === "loading" ? "common.loading"
-              : "native.startup.app_" + vless.nativeAppStartupState) + "\n" + root.textFor(
-                vless.nativeAppStartupState === "off" ? "native.startup.app_enable_help" : "native.startup.app_scope")
-            actionText: root.textFor("native.setup.check_facts")
-            actionEnabled: vless.nativeAppStartupCanRead
-            onAction: vless.refreshNativeAppStartup()
-          }
-          SettingsActionRow {
-            id: nativeStartupSummaryRow
-            Layout.fillWidth: true
-            visible: root.page === "settings"
-            title: root.textFor("native.startup.vpn_title")
-            description: root.nativeStartupSummaryText() + "\n" + root.textFor(vless.nativeStartupAvailable ? "native.startup.configure_scope" : "native.startup.scope")
-            actionVisible: vless.nativeStartupAvailable
-            actionText: root.textFor("common.edit")
-            actionEnabled: vless.nativeStartupAvailable
-            onAction: startupPrompt.openWith(vless.nativeSnapshot.startup)
-          }
-          SettingsActionRow {
             id: nativeHelpersRefresh
             Layout.fillWidth: true
             visible: root.page === "settings"
@@ -2188,13 +2219,24 @@ Panel {
               txColor: root.trafficTxColor
               guideColor: Util.alpha(root.foreground, 0.16)
             }
-            PlainText { Layout.fillWidth: true; visible: root.showMainLatencySection && vless.nativeTrafficFresh; text: root.textFor("traffic.native_note"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
+          }
+          Button {
+            id: nativeConnectionChecks
+            Layout.fillWidth: true
+            visible: root.page === "main" && root.runtimePanelState === "" && root.nativeView.connected
+            text: root.textFor(root.checksExpanded ? "native.checks.hide" : "native.checks.show")
+            focusable: true
+            bordered: true
+            onClicked: root.checksExpanded = !root.checksExpanded
+            onVisibleChanged: if (!visible && root) root.checksExpanded = false
+            Keys.onPressed: function(event) { root.handlePanelControlKey(event) }
           }
           ColumnLayout {
             id: nativeConnectionTestSection
             visible: root.showMainConnectionTest && root.page === "main" && root.nativeView.connected
             Layout.fillWidth: true
             spacing: Style.space(8)
+            PlainText { Layout.fillWidth: true; visible: root.showMainLatencySection && vless.nativeTrafficFresh; text: root.textFor("traffic.native_note"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
             PanelSectionHeader { Layout.fillWidth: true; text: root.textFor("native.test.title"); foreground: root.foreground; fontFamily: root.fontFamily }
             RowLayout {
               Layout.fillWidth: true
@@ -2388,7 +2430,7 @@ Panel {
           }
           PlainText { Layout.fillWidth: true; visible: root.page === "subscription" && root.nativeSubscription !== null; text: root.textFor("native.probe.scope"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
           RowLayout {
-            visible: root.page === "main"
+            visible: root.page === "main" && root.runtimePanelState === ""
             Layout.fillWidth: true
             spacing: Style.space(6)
             PlainText { Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter; text: root.textFor("profiles.title"); color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.body }
@@ -2413,7 +2455,7 @@ Panel {
           BorderSurface {
             id: nativeProfilesFrame
             Layout.fillWidth: true
-            visible: root.page === "main" || root.page === "subscription"
+            visible: (root.page === "main" && root.runtimePanelState === "") || root.page === "subscription"
             implicitHeight: nativeProfilesContent.implicitHeight + Style.space(20)
             color: "transparent"
             radius: 0
@@ -2637,7 +2679,7 @@ Panel {
       BorderSurface {
         id: nativeProfileActions
         Keys.onPressed: function(event) { root.handleNativeNavigationKey(event) }
-        visible: !root.bootstrapRequired && (root.page === "main" || root.page === "subscription")
+        visible: root.runtimePanelState === "" && !root.bootstrapRequired && (root.page === "main" || root.page === "subscription")
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.rightMargin: root.scrollGutter
@@ -2692,7 +2734,7 @@ Panel {
       // below the fixed management dock and outside profile-list scrolling.
       ColumnLayout {
         id: nativeAppFooter
-        visible: !root.bootstrapRequired && root.page === "main"
+        visible: root.runtimePanelState === "" && !root.bootstrapRequired && root.page === "main"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.rightMargin: root.scrollGutter
@@ -2850,37 +2892,7 @@ Panel {
         onRecheckRequested: { setupPage.check(); vless.refresh() }
       }
 
-      StartupPrompt {
-        id: startupPrompt
-        anchors.fill: parent
-        applicationStartup: vless.nativeAppStartupState
-        profiles: root.nativeCatalog.profiles.filter(function(p) { return !p.missing && !p.compatibilityIssue }).map(function(p) { return root.nativeRecord(p) })
-        startup: vless.nativeSnapshot ? vless.nativeSnapshot.startup : {}
-        routingAvailable: !!(vless.nativeSnapshot && vless.nativeSnapshot.routing.storedPreset !== "")
-        coreReady: vless.nativeStartupAvailable
-        busy: !vless.nativeStartupAvailable
-        locale: root.uiLocale
-        foreground: root.foreground
-        dim: root.dim
-        urgent: root.urgent
-        fontFamily: root.fontFamily
-        onConfirmed: function(enabled, target, profileId, mode) {
-          root.saveStartup(enabled, target, profileId, mode)
-        }
-        onSetupRequested: {
-          startupPrompt.dismiss()
-          root.openOnboarding(1)
-        }
-        onCanceled: {
-          dismiss()
-          Qt.callLater(function() {
-            if (root.opened && root.page === "settings" && nativeStartupSummaryRow.focusTarget
-                && nativeStartupSummaryRow.focusTarget.enabled)
-              nativeStartupSummaryRow.focusTarget.forceActiveFocus()
-            else keyCatcher.forceActiveFocus()
-          })
-        }
-      }
+
 
       RoutingToolsPrompt {
         id: routingToolsPrompt

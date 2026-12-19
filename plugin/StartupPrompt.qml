@@ -3,18 +3,19 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "I18n.js" as I18n
 import "NativePresentation.js" as NativePresentation
 
-// Login behavior is edited in one focused sheet so the general Settings page
-// can describe the result in a single row.
+// Inline draft. Only Save enables a future connection. Turning it off is immediate.
 FocusScope {
   id: prompt
 
   property var profiles: []
+  property string lastProfileId: ""
   property var startup: ({ enabled: false, target: "last", profileId: "", mode: "rule" })
   property bool routingAvailable: false
   property bool coreReady: false
@@ -43,28 +44,38 @@ FocusScope {
   property string targetChoice: "last"
   property string profileChoice: ""
   property string modeChoice: "rule"
+  readonly property bool targetAvailable: profiles.some(function(profile) {
+    return profile.uuid === (prompt.targetChoice === "last" ? prompt.lastProfileId : prompt.profileChoice)
+  })
   readonly property bool valid: !enabledChoice || (coreReady && profiles.length > 0
-    && (targetChoice === "last" || profiles.some(function(profile) { return profile.uuid === prompt.profileChoice }))
+    && targetAvailable
     && (modeChoice !== "rule" || routingAvailable))
 
   signal confirmed(bool enabled, string target, string profileId, string mode)
   signal canceled()
   signal setupRequested()
 
-  visible: false
-  focus: visible
+  property string summary: ""
+  readonly property Item focusTarget: autoConnect
+  implicitHeight: body.implicitHeight
+  function toggle() {
+    if (busy) return
+    if (enabledChoice) { dismiss(); return }
+    if (startup.enabled) {
+      confirmed(false, startup.target, startup.profileId || "", startup.mode)
+    } else openWith(startup)
+  }
 
   function openWith(value) {
     var source = value || ({})
-    enabledChoice = source.enabled === true
+    enabledChoice = true
     targetChoice = source.target === "profile" ? "profile" : "last"
     profileChoice = String(source.profileId || "")
     modeChoice = source.mode === "global" ? "global" : "rule"
-    visible = true
-    Qt.callLater(function() { if (prompt.visible) autoConnect.firstControl.forceActiveFocus() })
+    if (!routingAvailable) modeChoice = "global"
   }
 
-  function dismiss() { visible = false }
+  function dismiss() { enabledChoice = false }
 
   ListModel { id: profileModel }
   onProfilesChanged: {
@@ -73,228 +84,209 @@ FocusScope {
   }
 
   function focusTargets() {
-    var targets = autoConnect.focusTargets.concat(serverChoice.focusTargets)
+    var targets = [autoConnect, configure]
+    if (!enabledChoice) return targets
+    targets = targets.concat(serverChoice.focusTargets)
     for (var i = 0; i < profileChoices.count; i++) targets.push(profileChoices.itemAt(i))
     return targets.concat(modeChoiceRow.focusTargets, [setupButton, cancelButton, saveButton])
   }
 
-  Keys.onEscapePressed: canceled()
-  Keys.onPressed: function(event) { NativePresentation.promptTab(event, focusTargets(), startupScroll, profileList) }
+  Keys.onEscapePressed: function(event) {
+    event.accepted = enabledChoice
+    if (enabledChoice) canceled()
+  }
+  Column {
+    id: body
+    width: parent.width
+    spacing: Style.space(10)
+    RowLayout {
+      width: parent.width
+      PlainText {
+        Layout.fillWidth: true
+        text: prompt.textFor("native.startup.vpn_title")
+        color: prompt.foreground
+        font.family: prompt.fontFamily
+        font.pixelSize: Style.font.body
+        wrapMode: Text.Wrap
+      }
+      Button {
+        id: configure
+        visible: prompt.startup.enabled === true && !prompt.enabledChoice
+        text: prompt.textFor("common.configure")
+        focusable: true
+        enabled: !prompt.busy
+        onClicked: prompt.openWith(prompt.startup)
+      }
+      ToggleSwitch {
+        id: autoConnect
+        activeFocusOnTab: enabled
+        checked: prompt.enabledChoice || prompt.startup.enabled === true
+        enabled: !prompt.busy
+        opacity: enabled ? 1 : 0.45
+        width: trackWidth + Style.space(12)
+        Layout.preferredWidth: trackWidth + Style.space(12)
+        Layout.preferredHeight: Style.space(32)
+        foreground: prompt.foreground
+        hasCursor: activeFocus
+        onToggled: prompt.toggle()
+        Keys.onReturnPressed: prompt.toggle()
+        Keys.onSpacePressed: prompt.toggle()
+      }
+    }
+    PlainText {
+      width: parent.width
+      text: prompt.enabledChoice ? prompt.textFor("native.startup.prompt_help")
+        : prompt.summary + (prompt.busy ? " · " + prompt.textFor("native.startup.scope") : "")
+      color: prompt.dim
+      font.family: prompt.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.Wrap
+    }
+    PlainText {
+      visible: prompt.enabledChoice && prompt.applicationStartup !== "on"
+      width: parent.width
+      text: prompt.textFor(prompt.applicationStartup === "off"
+        ? "native.startup.app_required_off" : "native.startup.app_required_check")
+      textFormat: Text.PlainText
+      color: prompt.applicationStartup === "off" ? prompt.urgent : prompt.dim
+      font.family: prompt.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+    }
 
-  Rectangle {
-    anchors.fill: parent
-    color: Util.alpha(Commons.Color.background, 0.80)
-    MouseArea { anchors.fill: parent; onClicked: prompt.canceled() }
+    Column {
+      width: parent.width
+      spacing: Style.space(9)
+      visible: prompt.enabledChoice
 
-    BorderSurface {
-      id: card
-      width: Math.min(parent.width - Style.space(24), Style.space(430))
-      height: Math.min(parent.height - Style.space(24), body.implicitHeight
-        + card.contentTopInset + card.contentBottomInset)
-      anchors.centerIn: parent
-      color: Commons.Color.background
-      borderSpec: Border.flat(Commons.Color.accent, Style.normalBorderWidth)
-      padding: Style.space(18)
-      radius: Style.cornerRadius
+      ChoiceRow {
+        id: serverChoice
+        label: prompt.textFor("startup_prompt.server")
+        leftText: prompt.textFor("startup.last_used")
+        rightText: prompt.textFor("common.choose")
+        rightSelected: prompt.targetChoice === "profile"
+        onLeftChosen: prompt.targetChoice = "last"
+        onRightChosen: prompt.targetChoice = "profile"
+      }
 
-      MouseArea { anchors.fill: parent; onClicked: {} }
+      BorderSurface {
+        visible: prompt.targetChoice === "profile"
+        width: parent.width
+        height: Math.min(Style.space(190), Math.max(Style.space(52), profileList.contentHeight))
+        color: "transparent"
+        borderSpec: Border.flat(Util.alpha(prompt.foreground, 0.28), Style.normalBorderWidth)
+        radius: Style.cornerRadius
 
-      Flickable {
-        id: startupScroll
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.topMargin: card.contentTopInset
-        anchors.bottomMargin: card.contentBottomInset
-        anchors.leftMargin: card.contentLeftInset
-        anchors.rightMargin: card.contentRightInset
-        contentWidth: width
-        contentHeight: body.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height
-        ScrollBar.vertical: OmaScrollBar { policy: ScrollBar.AsNeeded }
-
-        Column {
-          id: body
-          width: Math.max(0, parent.width - Style.space(16))
-          spacing: Style.space(11)
-
-          PlainText {
-            width: parent.width
-            text: prompt.textFor("startup_prompt.title")
-            color: prompt.foreground
-            font.family: prompt.fontFamily
-            font.pixelSize: Style.font.title
-          }
-
-          PlainText {
-            width: parent.width
-            text: prompt.textFor("native.startup.prompt_help")
-            color: prompt.dim
-            font.family: prompt.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-
-          ChoiceRow {
-            id: autoConnect
-            label: prompt.textFor("startup_prompt.autoconnect")
-            leftText: prompt.textFor("common.off")
-            rightText: prompt.textFor("common.on")
-            rightSelected: prompt.enabledChoice
-            onLeftChosen: prompt.enabledChoice = false
-            onRightChosen: prompt.enabledChoice = true
-          }
-
-          PlainText {
-            visible: prompt.enabledChoice && prompt.applicationStartup !== "on"
-            width: parent.width
-            text: prompt.textFor(prompt.applicationStartup === "off"
-              ? "native.startup.app_required_off" : "native.startup.app_required_check")
-            textFormat: Text.PlainText
-            color: prompt.applicationStartup === "off" ? prompt.urgent : prompt.dim
-            font.family: prompt.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
+        Flickable {
+          id: profileList
+          anchors.fill: parent
+          anchors.margins: Style.space(5)
+          contentWidth: width
+          contentHeight: profileColumn.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          interactive: contentHeight > height
+          ScrollBar.vertical: OmaScrollBar { policy: ScrollBar.AsNeeded }
 
           Column {
-            width: parent.width
-            spacing: Style.space(9)
-            visible: prompt.enabledChoice
-
-            ChoiceRow {
-              id: serverChoice
-              label: prompt.textFor("startup_prompt.server")
-              leftText: prompt.textFor("startup.last_used")
-              rightText: prompt.textFor("common.choose")
-              rightSelected: prompt.targetChoice === "profile"
-              onLeftChosen: prompt.targetChoice = "last"
-              onRightChosen: prompt.targetChoice = "profile"
-            }
-
-            BorderSurface {
-              visible: prompt.targetChoice === "profile"
-              width: parent.width
-              height: Math.min(Style.space(190), Math.max(Style.space(52), profileList.contentHeight))
-              color: "transparent"
-              borderSpec: Border.flat(Util.alpha(prompt.foreground, 0.28), Style.normalBorderWidth)
-              radius: Style.cornerRadius
-
-              Flickable {
-                id: profileList
-                anchors.fill: parent
-                anchors.margins: Style.space(5)
-                contentWidth: width
-                contentHeight: profileColumn.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: contentHeight > height
-                ScrollBar.vertical: OmaScrollBar { policy: ScrollBar.AsNeeded }
-
-                Column {
-                  id: profileColumn
-                  width: Math.max(0, parent.width - Style.space(16))
-                  spacing: Style.space(3)
-                  Repeater {
-                    id: profileChoices
-                    model: profileModel
-                    Button {
-                      required property string rowJson
-                      readonly property var modelData: JSON.parse(rowJson)
-                      focusable: true
-                      Keys.forwardTo: [prompt]
-                      width: profileColumn.width
-                      text: prompt.safeTooltip(modelData.name)
-                      tooltipText: prompt.safeTooltip(modelData.name)
-                      bordered: prompt.profileChoice === modelData.uuid
-                      foreground: prompt.profileChoice === modelData.uuid ? Commons.Color.accent : prompt.foreground
-                      fontFamily: prompt.fontFamily
-                      onClicked: prompt.profileChoice = modelData.uuid
-                    }
-                  }
-                }
-              }
-            }
-
-            PlainText {
-              visible: prompt.profiles.length === 0
-              width: parent.width
-              text: prompt.textFor("startup_prompt.profile_required")
-              color: prompt.urgent
-              font.family: prompt.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
-
-            ChoiceRow {
-              id: modeChoiceRow
-              label: prompt.textFor("startup_prompt.mode")
-              leftText: prompt.textFor("mode.full_vpn")
-              rightText: prompt.textFor("mode.routing")
-              rightSelected: prompt.modeChoice === "rule"
-              onLeftChosen: prompt.modeChoice = "global"
-              onRightChosen: prompt.modeChoice = "rule"
-            }
-
-            PlainText {
-              visible: prompt.modeChoice === "rule" && !prompt.routingAvailable
-              width: parent.width
-              text: prompt.textFor("startup_prompt.routing_required")
-              color: prompt.urgent
-              font.family: prompt.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
-
-            Button {
-              id: setupButton
-              visible: !prompt.coreReady
-              focusable: true
-              Keys.forwardTo: [prompt]
-              text: prompt.textFor("startup_prompt.open_mihomo_setup")
-              bordered: true
-              foreground: prompt.foreground
-              fontFamily: prompt.fontFamily
-              onClicked: prompt.setupRequested()
-            }
-          }
-
-          Item {
-            width: parent.width
-            implicitHeight: actions.implicitHeight
-            Row {
-              id: actions
-              anchors.right: parent.right
-              spacing: Style.space(8)
+            id: profileColumn
+            width: Math.max(0, parent.width - Style.space(16))
+            spacing: Style.space(3)
+            Repeater {
+              id: profileChoices
+              model: profileModel
               Button {
-                id: cancelButton
-                text: prompt.textFor("common.cancel")
+                required property string rowJson
+                readonly property var modelData: JSON.parse(rowJson)
                 focusable: true
                 Keys.forwardTo: [prompt]
-                bordered: true
-                foreground: prompt.foreground
+                width: profileColumn.width
+                text: prompt.safeTooltip(modelData.name)
+                tooltipText: prompt.safeTooltip(modelData.name)
+                bordered: prompt.profileChoice === modelData.uuid
+                foreground: prompt.profileChoice === modelData.uuid ? Commons.Color.accent : prompt.foreground
                 fontFamily: prompt.fontFamily
-                onClicked: prompt.canceled()
-              }
-              Button {
-                id: saveButton
-                text: prompt.textFor("common.save")
-                focusable: true
-                Keys.forwardTo: [prompt]
-                bordered: true
-                enabled: prompt.valid && !prompt.busy
-                foreground: enabled ? prompt.foreground : prompt.dim
-                fontFamily: prompt.fontFamily
-                onClicked: prompt.confirmed(
-                  prompt.enabledChoice, prompt.targetChoice,
-                  prompt.profileChoice, prompt.modeChoice
-                )
+                onClicked: prompt.profileChoice = modelData.uuid
               }
             }
           }
+        }
+      }
+
+      PlainText {
+        visible: !prompt.targetAvailable
+        width: parent.width
+        text: prompt.textFor(prompt.profiles.length ? "startup_prompt.choose_profile" : "startup_prompt.profile_required")
+        color: prompt.urgent
+        font.family: prompt.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+
+      ChoiceRow {
+        id: modeChoiceRow
+        label: prompt.textFor("startup_prompt.mode")
+        leftText: prompt.textFor("mode.full_vpn")
+        rightText: prompt.textFor("mode.routing")
+        rightSelected: prompt.modeChoice === "rule"
+        onLeftChosen: prompt.modeChoice = "global"
+        onRightChosen: prompt.modeChoice = "rule"
+      }
+
+      PlainText {
+        visible: prompt.modeChoice === "rule" && !prompt.routingAvailable
+        width: parent.width
+        text: prompt.textFor("startup_prompt.routing_required")
+        color: prompt.urgent
+        font.family: prompt.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+
+      Button {
+        id: setupButton
+        visible: !prompt.coreReady
+        focusable: true
+        Keys.forwardTo: [prompt]
+        text: prompt.textFor("startup_prompt.open_mihomo_setup")
+        bordered: true
+        foreground: prompt.foreground
+        fontFamily: prompt.fontFamily
+        onClicked: prompt.setupRequested()
+      }
+    }
+
+    Item {
+      width: parent.width
+      visible: prompt.enabledChoice
+      implicitHeight: actions.implicitHeight
+      Row {
+        id: actions
+        anchors.right: parent.right
+        spacing: Style.space(8)
+        Button {
+          id: cancelButton
+          text: prompt.textFor("common.cancel")
+          focusable: true
+          Keys.forwardTo: [prompt]
+          bordered: true
+          foreground: prompt.foreground
+          fontFamily: prompt.fontFamily
+          onClicked: prompt.canceled()
+        }
+        Button {
+          id: saveButton
+          text: prompt.textFor("common.save")
+          focusable: true
+          Keys.forwardTo: [prompt]
+          bordered: true
+          enabled: prompt.valid && !prompt.busy
+          foreground: enabled ? prompt.foreground : prompt.dim
+          fontFamily: prompt.fontFamily
+          onClicked: prompt.confirmed(
+            prompt.enabledChoice, prompt.targetChoice,
+            prompt.profileChoice, prompt.modeChoice
+          )
         }
       }
     }

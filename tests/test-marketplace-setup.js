@@ -149,7 +149,7 @@ test('only explicit package, activation, selection or stopped-broker states offe
 test('page never uses missing backend, never installs on load or check', () => {
   assert(page.includes('Component.onCompleted: check()'));
   assert(page.includes('command: ["/bin/bash", setup.script, "components"]'));
-  assert(page.includes('["omarchy", "launch", "terminal", "/bin/bash", setup.script, setup.launchAction'));
+  assert(page.includes('["/bin/bash", setup.script, "panel-launch", setup.launchAction'));
   assert(!/backendPath|execDetached|sudo|connect\(/.test(page));
   assert(page.includes('launching || terminalOpened'));
   assert(page.includes('terminalOpened = false; check()'));
@@ -163,7 +163,7 @@ test('terminal handoff closes only the panel and keeps its barrier until explici
   }
   let handedOff=0,checked=0;
   const c=vm.createContext({SetupState:state,facts:{state:'needs_package',coreInstalled:false},
-    busy:false,launching:false,terminalOpened:false,nativeEffectBlocked:false,
+    busy:false,launching:false,terminalTicket:"",terminalOpened:false,nativeEffectBlocked:false,
     launch:{running:false},terminalRequested(){handedOff++},check(){checked++}});
   vm.runInContext(method('install'),c);
   c.install('install');assert(c.launch.running);assert(c.launching);assert(c.terminalOpened);
@@ -184,7 +184,7 @@ test('terminal handoff closes only the panel and keeps its barrier until explici
   assert(!page.includes('setup.terminalOpened = code === 0'),'failure cannot silently clear closure barrier');
 });
 test('setup has separate navigation and cannot expose legacy mutation shortcuts', () => {
-  assert(panel.includes('readonly property bool bootstrapRequired: componentSetupReview || (runtimePanelState === "" && SetupState.bootstrapRequired('));
+  assert(panel.includes('readonly property bool bootstrapRequired: componentSetupReview || (setupPage.terminalOpened && !setupPage.nativeEffectBlocked) || (runtimePanelState === "" && SetupState.bootstrapRequired('));
   assert(panel.includes('vless.nativeActionRunning, vless.nativePending !== null, vless.nativeOutcomeUnknown'));
   assert(page.includes('readonly property bool appMissing: SetupState.appMissing(facts)'));
   assert(panel.includes('if (root.bootstrapRequired) return setupPage.focusTargets'));
@@ -215,7 +215,7 @@ test('missing app or unactivated account keeps setup shell after read-only launc
       value !== 'ready' && (appMissing || !nativeOwner || !nativeSnapshot || stopped));
   }
   assert(panel.includes('visible: !root.bootstrapRequired && root.page !== "diagnostics"'));
-  assert(panel.includes('visible: !root.bootstrapRequired && (root.page === "main" || root.page === "subscription")'));
+  assert(panel.includes('visible: root.runtimePanelState === "" && !root.bootstrapRequired && (root.page === "main" || root.page === "subscription")'));
 });
 test('known stopped facts supersede a stale snapshot but never waive pending or unknown work', () => {
   for (const value of ['needs_runtime_start','needs_broker_stopped']) {
@@ -434,3 +434,15 @@ test('prior stable upgrade is explicit and help remains navigational', () => {
     assert(!state.canRunAction({state:value,coreInstalled:true},'upgrade'));
 });
 console.log(`${count} marketplace setup contracts passed`);
+
+{
+  const handler=page.split('id: receipt')[1].match(/onExited: (function\(code\) \{[^}]+\})/)[1];
+  let closed=0;
+  const setup={terminalTicket:'current',terminalOpened:true,acknowledgeTerminalClosed(){closed++}};
+  const exit=(ticket,code)=>require('node:vm').runInNewContext('('+handler+')(code)',{setup,ticket,code});
+  exit('current',1);
+  exit('stale',0);
+  assert.equal(closed,0);
+  exit('current',0);
+  assert.equal(closed,1);
+}

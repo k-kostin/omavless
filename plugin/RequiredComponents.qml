@@ -81,7 +81,7 @@ ColumnLayout {
   BorderSurface {
     Layout.fillWidth: true
     implicitHeight: preparation.implicitHeight + Style.space(20)
-    visible: !card.checking && card.showPreparation
+    visible: !card.checking && card.showPreparation && !card.terminalOpened
     color: "transparent"; radius: 0
     borderSpec: Border.flat(Util.alpha(Commons.Color.foreground, 0.38), Style.normalBorderWidth)
     ColumnLayout {

@@ -122,6 +122,30 @@ curl() { echo UNEXPECTED_NETWORK_EFFECT >&2; return 99; }
             if slave != -1:
                 os.close(slave)
 
+    def test_terminal_receipt_is_bound_to_one_successful_run(self):
+        entry = self.directory / "setup-entry.sh"
+        entry.write_text((SCRIPT.parent / entry.name).read_text().replace(
+            "runtime=/run/user/$UID", "runtime=$TEST_DIR"))
+        shutil.copy(SCRIPT.parent / "setup-channel.sh", self.directory)
+        ticket = self.directory / "omavless-panel.A12345678901"
+
+        def consume(key="A12345678901"):
+            return subprocess.run(["bash", entry, "panel-consume", key],
+                                  env=self.env, capture_output=True).returncode
+
+        for status in (1, 0):
+            ticket.mkdir(mode=0o700)
+            self.assertNotEqual(consume(), 0)
+            (self.directory / SCRIPT.name).write_text(f"exit {status}\n")
+            code, _ = self.run_terminal(
+                'exec bash "$TEST_DIR/setup-entry.sh" panel-run A12345678901 start-broker en')
+            self.assertEqual(code, status)
+            self.assertNotEqual(consume("../A12345678901"), 0)
+            self.assertNotEqual(consume("B12345678901"), 0)
+            self.assertEqual(consume() == 0, status == 0)
+            self.assertNotEqual(consume(), 0)
+            self.assertFalse(ticket.exists())
+
     def terminal_fixture(self):
         store = self.directory / ".config/omavless/profiles.json"
         store.parent.mkdir(parents=True, exist_ok=True)
@@ -194,7 +218,7 @@ await_broker_ready() { system_broker_idle && broker_access_for_user; }
         self.assertEqual((self.directory / 'trace').read_text().splitlines(),
                          ['metadata', 'start-existing', 'dns-pair prepare-template', 'dns-pair select'])
         self.assertIn('Setup is complete', output)
-        self.assertIn('"Terminal and system prompts are closed"', output)
+        self.assertNotIn('"Terminal and system prompts are closed"', output)
         self.assertIn('"Start OmaVLESS"', output)
         self.assertEqual((self.directory / '.config/omavless/profiles.json').read_text(),
                          'synthetic existing profile data')
@@ -654,7 +678,7 @@ setup_status
             result = self.run_shell(f'setup_status() {{ echo {state}; }}; setup_completion')
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stderr, "")
-            self.assertIn('In the panel, confirm "Terminal and system prompts are closed"', result.stdout)
+            self.assertEqual('In the panel, confirm "Terminal and system prompts are closed"' in result.stdout, state == "ready")
             self.assertIn('This setup did not connect a VPN.', result.stdout)
             self.assertNotIn('VPN is off', result.stdout)
             self.assertNotIn('VPN stays off', result.stdout)
@@ -763,7 +787,7 @@ setup_completion
                 status, output = self.run_terminal(code, answer)
                 self.assertEqual(status, 0, output)
                 self.assertFalse((self.directory / 'login-trace').exists())
-                self.assertEqual('type LOGIN' in output, state == 'disabled')
+                self.assertEqual('LOGIN   Enable application startup' in output, state == 'disabled')
 
     def test_login_startup_rechecks_setup_and_enablement_after_consent(self):
         for drift in ['setup', 'preference', 'query-failed']:
@@ -862,13 +886,13 @@ setup_main resume-dns en
 '''
         status, output = self.run_terminal(code, 'START\nLOGIN\n')
         self.assertEqual(status, 1, output)
-        self.assertNotIn('type LOGIN', output)
+        self.assertNotIn('LOGIN   Enable application startup', output)
         self.assertFalse((self.directory / 'login-trace').exists())
         self.assertFalse((self.directory / 'omavless-first-run.lock').exists())
 
     def test_login_completion_prompt_is_localized_without_translating_consent(self):
-        for locale, expected in [('en', 'Application login startup is off.'),
-                                 ('ru', 'Запуск приложения при входе выключен.')]:
+        for locale, expected in [('en', 'Start OmaVLESS at login?'),
+                                 ('ru', 'Запускать OmaVLESS при входе?')]:
             with self.subTest(locale=locale):
                 code = f'''
 setup_locale={locale}

@@ -86,10 +86,10 @@ test('success and local rejection use existing exact action outcome fence',()=>{
  assert(parser.parseAction(JSON.stringify(p),pending).ok);p.result.instanceId='other';assert.equal(parser.parseAction(JSON.stringify(p),pending),null);
  assert.equal(parser.parseActionExit('',pending,74).code,'invalid_argument');
 });
-test('ordinary dialog uses native metadata, focus and localized scope',()=>{
- assert(panel.includes('actionVisible: vless.nativeStartupAvailable'));
- assert(panel.includes('nativeStartupSummaryRow.focusTarget'));
- assert(panel.includes('startupPrompt.openWith(vless.nativeSnapshot.startup)'));
+test('inline startup toggle uses native metadata, focus and localized scope',()=>{
+ assert(panel.includes('busy: !vless.nativeStartupAvailable'));
+ assert(panel.includes('startupPrompt.focusTarget'));
+ assert(panel.includes('startupPrompt.focusTargets()'));
  const prompt=fs.readFileSync(__dirname+'/../plugin/StartupPrompt.qml','utf8');
  assert(!/\bnativeContext\b/.test(prompt));
  assert(prompt.includes('prompt.textFor("native.startup.prompt_help")'));
@@ -101,3 +101,25 @@ test('ordinary dialog uses native metadata, focus and localized scope',()=>{
  }
 });
 console.log(`${count} native startup UI checks passed`);
+
+{
+ const qml=fs.readFileSync(__dirname+'/../plugin/StartupPrompt.qml','utf8');
+ const changes=[];
+ const c=vm.createContext({startup:{enabled:false,target:'profile',profileId:id,mode:'rule'},
+   busy:true,enabledChoice:false,routingAvailable:false,confirmed:(...args)=>changes.push(args)});
+ vm.runInContext(qml.slice(qml.indexOf('function toggle()'),qml.indexOf('function dismiss()'))+
+   qml.match(/function dismiss\(\) [^\n]+/)[0],c);
+ c.toggle();
+ assert.equal(c.enabledChoice,false);
+ c.busy=false;
+ c.toggle();
+ assert.equal(c.enabledChoice,true);
+ assert.equal(c.profileChoice,id);
+ assert.equal(c.modeChoice,'global');
+ c.dismiss();
+ assert.equal(c.enabledChoice,false);
+ assert.deepEqual(changes,[]);
+ c.startup.enabled=true;
+ c.toggle();
+ assert.deepEqual(changes,[[false,'profile',id,'rule']]);
+}

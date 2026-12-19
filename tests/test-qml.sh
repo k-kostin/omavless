@@ -128,7 +128,7 @@ grep -q 'label: wizard.textFor("onboarding.install_file_picker")' "$onboarding_w
 grep -q 'command: "omarchy pkg add zenity"' "$onboarding_wizard"
 grep -q 'import "I18n.js" as I18n' "$startup_prompt"
 grep -q 'property string locale: "en"' "$startup_prompt"
-grep -q 'text: prompt.textFor("startup_prompt.title")' "$startup_prompt"
+grep -q 'text: prompt.textFor("native.startup.vpn_title")' "$startup_prompt"
 grep -q 'leftText: prompt.textFor("mode.full_vpn")' "$startup_prompt"
 grep -q 'rightText: prompt.textFor("mode.routing")' "$startup_prompt"
 assert_absent -q 'Direct' "$startup_prompt"

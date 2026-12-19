@@ -200,7 +200,7 @@ test('actual panel traversal places statistics focus and reset confirmation in o
  const from=panel.indexOf('  function panelTabTargets()'),to=panel.indexOf('\n  function scrollPanelControlIntoView(',from);
  const code=panel.slice(from,to),names=Array.from(new Set(code.match(/\bnative[A-Z]\w*/g)));
  const ui=sectionContext();
- const c=vm.createContext({page:'settings',vless:{nativeOwner:true},bootstrapRequired:false,
+ const c=vm.createContext({page:'settings',startupPrompt:{focusTargets:()=>[]},vless:{nativeOwner:true},bootstrapRequired:false,
    Qt:{BacktabFocusReason:1,TabFocusReason:2},recordedTrafficSetting:ui});c.root=c;
  for(const name of names)c[name]={focusTarget:name,count:0,visible:true,enabled:true,activeFocus:false};
  vm.runInContext(code,c);

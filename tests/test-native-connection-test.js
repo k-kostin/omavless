@@ -30,7 +30,7 @@ for(const change of [c=>c.nativeCanAct=false,c=>c.nativeSnapshot=null,c=>c.nativ
 c.nativeTestGeneration=2;c.nativeTestStatus='loading';
 c.finishNativeConnectionTest(context,0,JSON.stringify(frame));assert.equal(c.nativeTestStatus,'loading','old generation must not overwrite new request');
 assert(source.includes('property Timer watchdog: Timer'));assert(source.includes('nativeSnapshot.revision !== nativeTestFence.revision'));
-const panel=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8');assert(panel.includes('targets.splice(5, 0, nativeTestButton)'));assert(panel.includes('vless.showExitIp'));assert(panel.includes('root.textFor("native.test.scope")'));
+const panel=fs.readFileSync(__dirname+'/../plugin/Panel.qml','utf8');assert(panel.includes('targets.splice(6, 0, nativeTestButton)'));assert(panel.includes('vless.showExitIp'));assert(panel.includes('root.textFor("native.test.scope")'));
 assert(panel.slice(panel.indexOf('function panelTabTargets()'),panel.indexOf('function availablePanelTabTargets()')).includes('nativeExitIpSetting.focusTarget'));
 const privacyRow=panel.slice(panel.indexOf('id: nativeExitIpSetting'),panel.indexOf('id: nativeExitIpSetting')+650);
 assert(privacyRow.includes('root.setWidgetSetting("showExitIp", !vless.showExitIp, true)'));

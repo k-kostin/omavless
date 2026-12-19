@@ -24,6 +24,8 @@ Item {
   property string reviewCoreState: "attention"
   property bool launching: false
   property bool terminalOpened: false
+  property string terminalTicket: ""
+  property int receiptChecks: 0
   property string launchAction: "install"
   property bool nativeEffectBlocked: false
   property bool probing: true
@@ -52,6 +54,7 @@ Item {
   }
   function acknowledgeTerminalClosed() {
     if (launch.running || launching) return
+    terminalTicket = ""
     terminalOpened = false; check()
   }
   function handOffTerminal() {
@@ -87,7 +90,33 @@ Item {
       }
     }
   }
-  onPanelOpenChanged: if (panelOpen) check()
+  onPanelOpenChanged: if (panelOpen) {
+    receiptChecks = 0
+    check()
+  }
+  Timer {
+    interval: 1500
+    triggeredOnStart: true
+    repeat: true
+    running: setup.panelOpen && setup.terminalOpened && setup.terminalTicket !== "" && setup.receiptChecks < 120
+    onTriggered: {
+      if (receipt.running || setup.busy) return
+      setup.receiptChecks++
+      receipt.ticket = setup.terminalTicket
+      receipt.running = true
+    }
+  }
+  Process {
+    id: receipt
+    property string ticket: ""
+    command: ["/bin/bash", setup.script, "panel-consume", ticket]
+    stdout: StdioCollector { waitForEnd: true }
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: function(code) {
+      if (code === 0 && ticket === setup.terminalTicket && setup.terminalOpened)
+        setup.acknowledgeTerminalClosed()
+    }
+  }
   Process {
     id: probe
     command: ["/bin/bash", setup.script, "components"]
@@ -104,12 +133,15 @@ Item {
   }
   Process {
     id: launch
-    command: ["omarchy", "launch", "terminal", "/bin/bash", setup.script, setup.launchAction, setup.locale === "ru" ? "ru" : "en"]
-    stdout: StdioCollector { waitForEnd: true }
+    command: ["/bin/bash", setup.script, "panel-launch", setup.launchAction, setup.locale === "ru" ? "ru" : "en"]
+    stdout: StdioCollector { id: launchOutput; waitForEnd: true }
     stderr: StdioCollector { waitForEnd: true }
     onStarted: setup.handOffTerminal()
     onExited: function(code) {
       setup.launching = false
+      setup.receiptChecks = 0
+      if (code === 0 && /^[a-zA-Z0-9]{12}\n$/.test(launchOutput.text))
+        setup.terminalTicket = launchOutput.text.trim()
       if (code !== 0) setup.facts = {state:"needs_attention", coreInstalled:setup.facts.coreInstalled}
     }
   }
@@ -131,7 +163,7 @@ Item {
     BorderSurface {
       Layout.fillWidth: true
       implicitHeight: profilesPlaceholder.implicitHeight + Style.space(20)
-      visible: !setup.probing && !setup.componentReview
+      visible: !setup.probing && !setup.componentReview && setup.appMissing
       color: "transparent"; radius: 0
       borderSpec: Border.flat(Util.alpha(Commons.Color.foreground, 0.38), Style.normalBorderWidth)
       ColumnLayout {
