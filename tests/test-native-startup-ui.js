@@ -120,6 +120,20 @@ console.log(`${count} native startup UI checks passed`);
  assert.equal(c.enabledChoice,false);
  assert.deepEqual(changes,[]);
  c.startup.enabled=true;
+ c.openWith(c.startup);
+ c.profileChoice='unsaved';
  c.toggle();
  assert.deepEqual(changes,[[false,'profile',id,'rule']]);
+
+ const list={contentItem:{},contentHeight:400,height:100,contentY:0};
+ const row={parent:list.contentItem,height:20,mapToItem(){return {y:this.y}}};
+ const focus=vm.createContext({activeFocus:true,profileList:list,NativePresentation:{},row});
+ vm.runInContext(fs.readFileSync(__dirname+'/../plugin/NativePresentation.js','utf8'),focus);
+ focus.NativePresentation.revealPromptControl=focus.revealPromptControl;
+ const handler=qml.split('id: profileChoices')[1].match(/onActiveFocusChanged: (.+)/)[1];
+ for(const [y,expected] of [[380,300],[310,300],[20,20]]){
+   row.y=y;
+   vm.runInContext('(function(){'+handler+'}).call(row)',focus);
+   assert.equal(list.contentY,expected);
+ }
 }

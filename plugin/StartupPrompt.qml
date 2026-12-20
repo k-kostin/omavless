@@ -60,9 +60,10 @@ FocusScope {
   implicitHeight: body.implicitHeight
   function toggle() {
     if (busy) return
-    if (enabledChoice) { dismiss(); return }
     if (startup.enabled) {
       confirmed(false, startup.target, startup.profileId || "", startup.mode)
+    } else if (enabledChoice) {
+      dismiss()
     } else openWith(startup)
   }
 
@@ -198,6 +199,7 @@ FocusScope {
               Button {
                 required property string rowJson
                 readonly property var modelData: JSON.parse(rowJson)
+                onActiveFocusChanged: if (activeFocus) NativePresentation.revealPromptControl(profileList, this)
                 focusable: true
                 Keys.forwardTo: [prompt]
                 width: profileColumn.width
