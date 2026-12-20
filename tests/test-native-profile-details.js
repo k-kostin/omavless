@@ -38,7 +38,7 @@ test('UI explicit expansion reuses old grid and clears on page change', () => {
     const start=panel.indexOf('  onPageChanged: {');
     assert(start>=0);
     const state={nativeExpandedDetailsId:'previous-profile',nativeQrRefusalCode:'previous-refusal',
-        nativeProtocolChoices:null,subscriptionUsagePrompt:null};
+        startupPrompt:null,nativeProtocolChoices:null,subscriptionUsagePrompt:null};
     vm.runInNewContext(panel.slice(start+'  onPageChanged: {'.length,panel.indexOf('\n  }',start)),state);
     assert.equal(state.nativeExpandedDetailsId,'');
     assert.equal(state.nativeQrRefusalCode,'');

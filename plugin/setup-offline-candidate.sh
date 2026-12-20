@@ -120,7 +120,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   candidate_main "$@" || result=$?
   case "${1:-}" in
     install|resume-dns|finish-selection|start-broker)
-      if [[ -t 0 ]]; then say 'Press Enter to close.' 'Нажмите Enter, чтобы закрыть.'; IFS= read -r _ || true; fi ;;
+      if [[ -t 0 ]]; then say 'Press Enter to close.' 'Нажмите Enter, чтобы закрыть.'; IFS= read -r _ || exit 1; fi ;;
   esac
   exit "$result"
 fi

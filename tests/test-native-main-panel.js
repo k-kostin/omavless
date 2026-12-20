@@ -247,7 +247,7 @@ test('visible checks have one Tab stop in screen order and hidden checks have no
     for(const name of ['rowPin','rowRename','rowEdit','rowQr','rowExport','rowDetails','rowDelete'])c[name]=name;
     c.nativeRequiredComponents={focusTargets:[]};c.nativeProtocolChoices={tabTargets:()=>[]};
     vm.runInContext(code,c);const targets=Array.from(c.panelTabTargets());
-    const expected=[c.nativeDirect];
+    const expected=[c.nativeDirect,c.nativeConnectionChecks];
     for(const [visible,target] of [[testVisible,c.nativeTestButton],[pingVisible,c.nativePingTest]]) {
       assert.equal(targets.filter(x=>x===target).length,page==='main'&&visible?1:0);
       if(visible)expected.push(target);
@@ -306,7 +306,7 @@ test('Subscriptions label distinguishes loading, failed reads and confirmed empt
     assert.equal(c.calls.length,0);
   }
   assert.match(source,/id: nativeRefresh;[^\n]*onClicked: vless.refresh\(\)/);
-  assert(source.includes('visible: vless.nativeSnapshotFailed && root.runtimePanelState === "" && !vless.nativeRuntimeRefreshing; text: root.textFor("native.refreshFailed")'));
+  assert(source.includes('visible: vless.nativeSnapshotFailed && !setupPage.needsAttention && root.runtimePanelState === "" && !vless.nativeRuntimeRefreshing; text: root.textFor("native.refreshFailed")'));
 });
 test('Subscriptions actions form one compact group and preserve actual targets and gates',()=>{
   const start=source.indexOf('id: nativeSubscriptionActions\n');
@@ -887,7 +887,7 @@ test('main has immediate equal-width mode actions before traffic and profiles',(
   assert(!source.includes('root.textFor("native.main.modeLabel")'));
   assert(!source.includes('text: root.nativeModeLabel(root.nativeView.mode)'));
   const modes=source.slice(source.indexOf('id: nativeModeButtons'),source.indexOf('PanelSectionHeader',source.indexOf('id: nativeModeButtons')));
-  assert.match(modes,/visible: root.page === "main" \|\| root.page === "settings"/);
+  assert(modes.includes('visible: (root.page === "main" && root.runtimePanelState === "") || root.page === "settings"'));
   assert(source.indexOf('id: nativeModeButtons')<source.indexOf('id: nativeTrafficSection'));
   for(const [id,mode] of [['nativeGlobal','global'],['nativeRule','rule'],['nativeDirect','direct']]) {
     const line=modes.split('\n').find(s=>s.includes('id: '+id+';'));
@@ -913,8 +913,8 @@ test('profile frame is square padded content under the existing single scroller'
   assert(!/Flickable\s*\{|ScrollView\s*\{/.test(frame));
 });
 test('restored checks follow traffic without claiming connection health',()=>{
-  assert.match(source,/readonly property bool showMainConnectionTest: true/);
-  assert.match(source,/readonly property bool showMainLatencySection: true/);
+  assert.match(source,/readonly property bool showMainConnectionTest: checksExpanded/);
+  assert.match(source,/readonly property bool showMainLatencySection: checksExpanded/);
   const start=source.indexOf('id: nativeConnectionTestSection');
   const ping=source.indexOf('id: nativeLatencySection');
   const block=source.slice(start,ping);
@@ -929,7 +929,7 @@ test('restored checks follow traffic without claiming connection health',()=>{
 });
 test('settings sections group related controls in a stable visual order',()=>{
   const region=source.slice(source.indexOf('id: nativeColumn'),source.indexOf('AdvancedDiagnostics {'));
-  const order=['settings.appearance','id: nativeLanguageRow','settings.connections','id: nativeModeButtons','id: nativeRoutingPresetSetting','id: nativeRoutingToolsSetting','id: nativeProvidersRefresh','id: nativeSubscriptionsSetting','settings.setup_startup','id: nativeCoreSetupRow','id: nativeOnboardingSetting','id: nativeStartupSummaryRow','id: nativeHelpersRefresh','settings.diagnostics_privacy','id: nativeDiagnosticsSetting','id: nativeSupportSetting','id: nativeSupportCopy','id: nativeSupportSave','id: nativeExitIpSetting','settings.application','id: nativeQuitSetting'];
+  const order=['id: nativeAppStartupRow','id: startupPrompt','settings.appearance','id: nativeLanguageRow','settings.connections','id: nativeModeButtons','id: nativeRoutingPresetSetting','id: nativeRoutingToolsSetting','id: nativeProvidersRefresh','id: nativeSubscriptionsSetting','settings.setup_startup','id: nativeCoreSetupRow','id: nativeOnboardingSetting','id: nativeHelpersRefresh','settings.diagnostics_privacy','id: nativeDiagnosticsSetting','id: nativeSupportSetting','id: nativeSupportCopy','id: nativeSupportSave','id: nativeExitIpSetting','settings.application','id: nativeQuitSetting'];
   let previous=-1;for(const marker of order){const at=region.indexOf(marker);assert(at>previous,marker);previous=at;}
 });
 test('Settings footer uses only installed public plugin metadata after Quit',()=>{
@@ -960,7 +960,7 @@ test('Settings footer uses only installed public plugin metadata after Quit',()=
 test('native Settings Tab order follows visual action order without hidden Test',()=>{
   const from=source.indexOf('  function panelTabTargets()'),to=source.indexOf('\n  function availablePanelTabTargets()',from);
   const names=Array.from(new Set(source.slice(from,to).match(/\bnative[A-Z]\w*/g)));
-  const c=vm.createContext({page:'settings',vless:{nativeOwner:true},showMainConnectionTest:false,showMainLatencySection:false});
+  const c=vm.createContext({page:'settings',startupPrompt:{focusTargets:()=>['startupSwitch']},vless:{nativeOwner:true},showMainConnectionTest:false,showMainLatencySection:false});
   c.root=c;c.bootstrapRequired=false;
   for(const name of names)c[name]={focusTarget:name,count:0};
   c.nativeSupportSetting.exportFocusTarget='nativeSupportSave';
@@ -969,7 +969,7 @@ test('native Settings Tab order follows visual action order without hidden Test'
   c.recordedTrafficSetting={focusTargets:['stats-toggle','stats-check','stats-reset']};
   vm.runInContext(source.slice(from,to),c);
   const result=Array.from(c.panelTabTargets());
-  assert.deepEqual(result.slice(0,31),['back','refresh','nativeLanguageRow','nativeThroughputSetting','global','rule','direct','nativeRoutingPresetSetting','dns-default','dns-google','dns-cloudflare','stats-toggle','stats-check','stats-reset','nativeRoutingToolsSetting','nativeProvidersRefresh','nativeSubscriptionsSetting','nativeCoreSetupRow','nativeOnboardingSetting','nativeAppStartupRow','nativeStartupSummaryRow','nativeHelpersRefresh','nativeFileImportRow','nativeProfileEditorRow','nativeQrExportRow','nativeDiagnosticsSetting','nativeHelpSetting','nativeSupportSetting','nativeSupportSave','nativeExitIpSetting','nativeQuitSetting']);
+  assert.deepEqual(result.slice(0,31),['back','refresh','nativeAppStartupRow','startupSwitch','nativeLanguageRow','nativeThroughputSetting','global','rule','direct','nativeRoutingPresetSetting','dns-default','dns-google','dns-cloudflare','stats-toggle','stats-check','stats-reset','nativeRoutingToolsSetting','nativeProvidersRefresh','nativeSubscriptionsSetting','nativeCoreSetupRow','nativeOnboardingSetting','nativeHelpersRefresh','nativeFileImportRow','nativeProfileEditorRow','nativeQrExportRow','nativeDiagnosticsSetting','nativeHelpSetting','nativeSupportSetting','nativeSupportSave','nativeExitIpSetting','nativeQuitSetting']);
   assert(!result.includes(c.nativeOpenAppButton));
   assert(!result.includes(c.nativeTestButton));
 });

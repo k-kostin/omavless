@@ -89,8 +89,8 @@ test('startup stored preference rendering is EN/RU, read-only and identity-free'
   c.vless.nativeSnapshotFailed=false; c.vless.nativeSnapshot=null; assert.equal(c.nativeStartupSummaryText(),i18n.translate('native.startup.unavailable',locale));
  }
  const fn=panel.slice(start,end); assert(!fn.includes('profileId')); assert(!fn.includes('.name')); assert(!fn.includes('requestNativeAction'));
- const row=panel.slice(panel.indexOf('id: nativeStartupSummaryRow'),panel.indexOf('id: nativeStartupSummaryRow')+400);
- assert(row.includes('actionVisible: vless.nativeStartupAvailable')); assert(row.includes('native.startup.scope'));
+ const row=panel.slice(panel.indexOf('id: startupPrompt'),panel.indexOf('id: startupPrompt')+800);
+ assert(row.includes('busy: !vless.nativeStartupAvailable')); assert(row.includes('root.nativeStartupSummaryText()'));
  assert(panel.includes('property bool actionVisible: true'));
  assert(panel.includes('focusable: settingRow.actionEnabled && settingRow.actionVisible'));
  assert(panel.includes('text: settingRow.description')); // Existing PlainText sink.

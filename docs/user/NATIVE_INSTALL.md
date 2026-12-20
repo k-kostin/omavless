@@ -153,7 +153,8 @@ reinstalling the helper will not change system policy. See
 
 ### Test, Ping and diagnostics
 
-The main panel offers an explicit HTTPS Test and a bounded Ping measurement.
+While connected, select **Show connection checks** on the main panel for
+an explicit HTTPS Test and a bounded Ping measurement.
 They are different checks. Read the displayed result and age; an unavailable
 or timed-out result is not a diagnosis of a bad key, provider or VPN.
 
@@ -293,8 +294,9 @@ The terminal offers separate choices:
 Enter cancels. Do not choose FIRST because START failed: failure does not prove
 access was never configured. If unsure, [inspect what completed](#when-setup-stops).
 
-After the terminal and system prompts finish, close and acknowledge them, then
-Check again. Choose **Start OmaVLESS** separately when offered. This continuation
+After setup succeeds, close the terminal as prompted. The panel checks again
+automatically. If it still asks for confirmation, close all system prompts,
+acknowledge closure and choose Check again. Choose **Start OmaVLESS** separately when offered. This continuation
 preserves existing profiles and VPN startup preferences and does not connect a VPN.
 At successful completion, if application login startup is off, the terminal
 offers `LOGIN` to enable it. Enter leaves it off. This choice is separate from
@@ -441,6 +443,8 @@ runtime. It is not recovery for an unresolved runtime operation.
 
 Re-enable the widget to reopen it, then use the offered DNS step and Start
 OmaVLESS. A new VPN connection is separate. Login autoconnect defaults to Off.
+In Settings, turn on **VPN auto-connect at login**, choose a profile and mode,
+then save. Turning it off takes effect immediately for future logins.
 When deliberately enabled, Last or a pinned profile applies at a new login;
 a confirmed Disconnect in the current login is retained across an application
 restart. Starting the application at login and connecting a VPN are different

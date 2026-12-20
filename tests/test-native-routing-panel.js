@@ -67,7 +67,7 @@ assert.deepEqual(calls.splice(0),['preset-dismiss']);assert.equal(c.requestRouti
 assert.match(source,/nativeRoutingToolsVisible: root.opened && routingToolsPrompt.visible/);
 assert.match(source,/refreshAvailable: false/);
 assert(source.includes('rulesUpdatedLabel: root.textFor("settings.rules_automatic")'));
-assert.match(source,/nativeRoutingPresetSetting\.focusTarget, nativeDnsDefault, nativeDnsGoogle, nativeDnsCloudflare\]\.concat\(recordedTrafficSetting\.focusTargets,\s+\[nativeRoutingToolsSetting\.focusTarget/);
+assert.match(source,/nativeRoutingPresetSetting\.focusTarget, nativeDnsDefault, nativeDnsGoogle, nativeDnsCloudflare\], recordedTrafficSetting\.focusTargets,\s+\[nativeRoutingToolsSetting\.focusTarget/);
 assert.match(source,/errorText: vless.nativeRoutingErrorCode !== "" \? root.textFor\(vless.nativeRoutingErrorCode\)/);
 assert.match(source,/accepted: selectedPreset !== "" && vless.nativeCanAct && !vless.nativeOutcomeUnknown/);
 console.log('native routing panel: 9 checks passed');

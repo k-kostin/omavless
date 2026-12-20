@@ -86,7 +86,7 @@ test('only original process may complete; errors never become disabled',()=>{
 test('separate localized application and VPN rows retain explicit read and edit roles',()=>{
  assert(panel.includes('id: nativeAppStartupRow'));assert(panel.includes('nativeAppStartupRow.focusTarget'));
  assert(panel.includes('onAction: vless.refreshNativeAppStartup()'));
- assert(panel.includes('title: root.textFor("native.startup.vpn_title")'));
+ assert(fs.readFileSync(__dirname+'/../plugin/StartupPrompt.qml','utf8').includes('text: prompt.textFor("native.startup.vpn_title")'));
  for(const locale of ['en','ru'])for(const key of ['native.startup.app_title','native.startup.vpn_title',
   'native.startup.app_scope','native.startup.app_not_checked','native.startup.app_on','native.startup.app_off','native.startup.app_unavailable']){
   const value=i18n.translate(key,locale);assert(value&&!value.includes('Missing translation'));assert(value.length<220);

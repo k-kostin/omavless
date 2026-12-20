@@ -208,6 +208,35 @@ pub fn run() -> std::result::Result<bool, &'static str> {
     result.map_err(|_| FAILURE)
 }
 
+// A disabled service may never have created its RuntimeDirectory this boot.
+// In that case there is nothing to lock. Only admit the same read-only no-op
+// as the locked path, and fail if a directory appeared during the unit queries.
+fn watch_directory_present(
+    directory: &Path,
+    stopped_and_disabled: impl FnOnce() -> bool,
+) -> Result<bool> {
+    let uid = Uid::current().as_raw();
+    let error = FullQuitError::PreconditionsFailed;
+    match crate::validate_client_directory(directory, uid) {
+        Ok(()) => Ok(true),
+        Err(crate::RuntimeError::SocketUnavailable) => {
+            crate::validate_client_directory(directory.parent().ok_or(error)?, uid)
+                .map_err(|_| error)?;
+            if stopped_and_disabled()
+                && matches!(
+                    crate::validate_client_directory(directory, uid),
+                    Err(crate::RuntimeError::SocketUnavailable)
+                )
+            {
+                Ok(false)
+            } else {
+                Err(error)
+            }
+        }
+        Err(_) => Err(error),
+    }
+}
+
 fn run_inner() -> Result<bool> {
     let error = FullQuitError::PreconditionsFailed;
     if crate::frontend_bridge::current_plugin_target().map_err(|_| error)?
@@ -216,8 +245,9 @@ fn run_inner() -> Result<bool> {
         return Ok(false);
     }
     let paths = RuntimePaths::current().map_err(|_| error)?;
-    crate::validate_client_directory(&paths.directory, Uid::current().as_raw())
-        .map_err(|_| error)?;
+    if !watch_directory_present(&paths.directory, || stopped_unit() && installed_unit(true))? {
+        return Ok(false);
+    }
     let _watch = match OwnerLock::acquire(
         &paths.directory.join("plugin-removal.lock"),
         Uid::current().as_raw(),
@@ -244,6 +274,32 @@ fn run_inner() -> Result<bool> {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn cold_boot_only_skips_a_verified_shutdown_with_no_directory() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let base = tempfile::tempdir().unwrap();
+        fs::set_permissions(base.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = base.path().join("omavless");
+        assert!(!watch_directory_present(&dir, || true).unwrap());
+        assert!(!dir.exists());
+        assert!(watch_directory_present(&dir, || false).is_err());
+        assert!(
+            watch_directory_present(&dir, || {
+                fs::create_dir(&dir).unwrap();
+                fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+                true
+            })
+            .is_err()
+        );
+        assert!(watch_directory_present(&dir, || panic!("must take lock first")).unwrap());
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(watch_directory_present(&dir, || true).is_err());
+        fs::remove_dir(&dir).unwrap();
+        symlink(base.path().join("missing"), &dir).unwrap();
+        assert!(watch_directory_present(&dir, || true).is_err());
+        assert!(watch_directory_present(&base.path().join("missing/omavless"), || true).is_err());
+    }
 
     #[test]
     fn only_proven_disable_or_complete_removal_admits_cleanup() {

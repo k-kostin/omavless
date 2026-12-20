@@ -19,6 +19,16 @@ readonly release_tag=v0.9.9
 readonly install_pair_program_sha256=532e737e17f5e15146627a011eac826ef8df417693f420009afe1a50343321d2
 
 say() { if [[ "$setup_locale" == ru ]]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
+# Keep noninteractive status and redirected output plain.
+section() {
+  local label=$1
+  [[ $setup_locale != ru ]] || label=$2
+  if [[ -t 1 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
+    printf '\n\033[1;36m%s\033[0m\n\n' "$label"
+  else
+    printf '\n%s\n\n' "$label"
+  fi
+}
 native() { /usr/bin/omavless "$@"; }
 native_quiet() { native "$@" >/dev/null 2>&1; }
 # Fixed public stage identifiers only; never print command arguments, private
@@ -819,13 +829,12 @@ complete_runtime_login_startup() {
     return 0
   fi
   [[ "$state" == disabled && -t 0 && -t 1 ]] || return 1
-  say 'Application login startup is off. Shut down OmaVLESS turns it off, including before an update.' \
-    'Запуск приложения при входе выключен. Действие «Выключить OmaVLESS» отключает его, в том числе перед обновлением.'
-  say 'To start the application at future logins, type LOGIN. Press Enter to leave this setting unchanged.' \
-    'Чтобы запускать приложение при следующих входах, введите LOGIN. Enter — оставить настройку без изменений.'
-  say 'This does not start the application now or change VPN login autoconnect.' \
-    'Это не запускает приложение сейчас и не меняет автоподключение VPN при входе.'
+  section 'Start OmaVLESS at login?' 'Запускать OmaVLESS при входе?'
+  say '  LOGIN   Enable application startup' '  LOGIN   Включить автозапуск приложения'
+  say '  Enter   Keep it off' '  Enter   Оставить выключенным'
+  say '  VPN login autoconnect is a separate setting.' '  Автоподключение VPN настраивается отдельно.'
   while true; do
+    printf "\n> "
     if ! IFS= read -r answer; then
       say 'Component setup is complete. No login startup choice was received; that setting was not changed. Start OmaVLESS starts only the current session.' \
         'Настройка компонентов завершена. Выбор запуска при входе не получен; эта настройка не менялась. «Запустить OmaVLESS» запускает его только в текущем сеансе.'
@@ -849,8 +858,8 @@ complete_runtime_login_startup() {
       'Изменение запуска при входе не подтверждено и могло примениться. Не повторяйте настройку; сначала проверьте текущее состояние автозапуска службы.'
     return 1
   fi
-  say 'Application login startup is enabled. The application was not started now; VPN login autoconnect was not changed.' \
-    'Запуск приложения при входе включён. Сейчас приложение не запускалось; автоподключение VPN не менялось.'
+  say 'Application login startup is enabled. VPN auto-connect is unchanged.' \
+    'Автозапуск приложения включён. Автоподключение VPN не изменилось.'
 }
 
 return_to_panel() {
@@ -868,9 +877,9 @@ setup_completion() {
     needs_runtime_start)
       setup_step application-login-startup complete_runtime_login_startup || return 1
       [[ $(setup_status) == needs_runtime_start ]] || return 1
-      say 'Setup is complete. This setup did not connect a VPN.' 'Настройка завершена. Эта настройка не подключала VPN.'
-      return_to_panel
-      say 'Then choose "Start OmaVLESS".' 'Затем выберите «Запустить OmaVLESS».' ;;
+      section 'Setup is complete' 'Настройка завершена'
+      say 'This setup did not connect a VPN.' 'Настройка не запускала VPN.'
+      say 'Open the panel and choose "Start OmaVLESS".' 'Откройте панель и выберите «Запустить OmaVLESS».' ;;
     *) return 1 ;;
   esac
 }
@@ -887,6 +896,7 @@ setup_main() {
   [[ -t 0 && -t 1 && $EUID -ne 0 ]] || return 2
   [[ ! ${OMAVLESS_HOME+x} ]] || return 2
   setup_failure_reported=false
+  section "OmaVLESS  ·  Setup" "OmaVLESS  ·  Настройка"
   local state
   state=$(setup_status)
   if [[ "$1" == install && "$state" == ready ]]; then
@@ -903,7 +913,7 @@ setup_main() {
     say 'Setup is unavailable. No changes made. Check the setup guide.' 'Установка недоступна. Ничего не изменено. Откройте руководство.'
     return 1
   fi
-  say 'The OmaVLESS DNS helper sets up website address lookup for VPN connections.' \
+  [[ $1 == start-broker ]] || say 'The OmaVLESS DNS helper sets up website address lookup for VPN connections.' \
       'DNS-помощник OmaVLESS настраивает поиск адресов сайтов для VPN-подключений.'
   if [[ "$1" == update-pair ]]; then
     say 'Update OmaVLESS, its VPN core and DNS helper. Your profiles and settings will be kept.' \
@@ -938,8 +948,8 @@ setup_main() {
     say 'Finish setting up the DNS helper. The application is stopped; no VPN will connect.' \
       'Завершение настройки DNS-помощника. Приложение остановлено; VPN не подключится.'
   elif [[ "$1" == start-broker ]]; then
-    say 'Start the DNS helper after an update or a completed shutdown. Existing access and profiles are kept; VPN stays off. Application login startup has a separate optional confirmation at completion.' \
-        'Запустить DNS-помощник после обновления или завершённого выключения. Доступ и профили сохраняются; VPN остаётся выключенным. Запуск приложения при входе можно отдельно подтвердить в конце.'
+    say 'Starting the DNS helper. Profiles and access stay unchanged.' \
+        'Запускаем DNS-помощник. Профили и доступ сохранятся.'
   elif [[ "$1" == restore-enrollment ]]; then
     say 'Restore helper access only if a clean reinstall removed it. This is not a retry for a failed Start. Profiles are kept; VPN stays off. Application login startup has a separate optional confirmation at completion.' \
         'Восстановить доступ к помощнику можно только если он был удалён при чистой переустановке. Это не повтор неудачного запуска. Профили сохраняются; VPN остаётся выключенным. Запуск приложения при входе можно отдельно подтвердить в конце.'
@@ -1050,8 +1060,8 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     offer_shell_reload
   fi
   if [[ ( "${1:-}" == install || "${1:-}" == upgrade || "${1:-}" == update-pair || "${1:-}" == finish-selection || "${1:-}" == start-broker || "${1:-}" == restore-enrollment || "${1:-}" == resume-dns ) && -t 0 ]]; then
-    say 'Press Enter to close.' 'Нажмите Enter, чтобы закрыть.'
-    IFS= read -r _ || true
+    say 'Close any system prompts, then press Enter to finish.' 'Закройте системные запросы и нажмите Enter для завершения.'
+    IFS= read -r _ || exit 1
   fi
   exit "$result"
 fi
