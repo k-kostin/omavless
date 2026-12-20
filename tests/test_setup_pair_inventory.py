@@ -171,7 +171,7 @@ class PairInventoryTests(unittest.TestCase):
         app = json.loads((ROOT / 'plugin/runtime-release.json').read_text())
         dns = json.loads((ROOT / 'plugin/dns-release.json').read_text())
         self.assertEqual(metadata['schemaVersion'], 2)
-        self.assertEqual(metadata['sourceCommit'], '9992a4b969d6666a7206ee448e5cc0bbbb489844')
+        self.assertEqual(metadata['sourceCommit'], '05f1ef4260dc187126d7389952010f55588a1360')
         self.assertIs(metadata['updatePair'], True)
         self.assertEqual(set(metadata['identities']), {'x86_64', 'aarch64'})
         for arch in ('x86_64', 'aarch64'):
@@ -187,7 +187,8 @@ class PairInventoryTests(unittest.TestCase):
             self.assertEqual(result.stdout, expected)
             # Prior nonpublic deliveries remain removable. Published
             # predecessors and the exact selected target own updater admission.
-            for source in ('75e523ba0d272062fe27a3ad5b8b6f9384d661ba',
+            for source in ('9992a4b969d6666a7206ee448e5cc0bbbb489844',
+                           '75e523ba0d272062fe27a3ad5b8b6f9384d661ba',
                            '5281e02fb89b61e39859b0d4085d34599b848c1c',
                            '81b6de529ee30954232c18bff5c2379292775300',
                            'a43798f78f9a3c3fad04b42fe6b8f4038c1474b5',
